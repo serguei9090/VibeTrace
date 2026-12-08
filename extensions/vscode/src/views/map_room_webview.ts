@@ -1,5 +1,19 @@
+import * as crypto from "node:crypto";
 import * as vscode from "vscode";
 import type { ProjectStatus, VibeTraceApiClient } from "../client/api_client.js";
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function generateNonce(): string {
+  return crypto.randomBytes(16).toString("hex");
+}
 
 interface ActiveFileSymbol {
   name: string;
@@ -42,7 +56,7 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
       enableForms: true,
     };
 
-    webviewView.webview.onDidReceiveMessage(async (message) => {
+    const messageDisposable = webviewView.webview.onDidReceiveMessage(async (message) => {
       switch (message.command) {
         case "openMapRoomTab": {
           this.onOpenTabRequested();
@@ -74,6 +88,13 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
           await this.refresh();
           break;
         }
+      }
+    });
+
+    webviewView.onDidDispose(() => {
+      messageDisposable.dispose();
+      if (this.view === webviewView) {
+        this.view = undefined;
       }
     });
 
@@ -198,14 +219,15 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
                 ? "badge-high"
                 : "badge-med";
           const label = s.totalCallers === 0 ? "0 Callers (Leaf)" : `▲ ${s.totalCallers} Callers`;
+          const safeName = escapeHtml(s.name);
           return `
-          <div class="symbol-row">
-            <div class="symbol-name" onclick="send('jumpToLine', { line: ${s.line} })" title="Jump to line ${s.line + 1}">
-              <code>${s.name}</code>
+          <div class="symbol-row" data-symbol-name="${safeName}">
+            <div class="symbol-name" data-cmd="jumpToLine" data-line="${s.line}" title="Jump to line ${s.line + 1}">
+              <code>${safeName}</code>
             </div>
             <div class="symbol-actions">
               <span class="badge ${badgeClass}">${label}</span>
-              <button class="btn-icon" onclick="send('inspectCallers', { symbol: '${s.name}' })" title="Inspect Callers">🔍</button>
+              <button class="btn-icon" type="button" data-cmd="inspectCallers" data-symbol="${safeName}" title="Inspect Callers">🔍</button>
             </div>
           </div>`;
         })
@@ -220,10 +242,12 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
 
     let workspaceHtml = "";
     if (isFederated && project) {
-      const pills = project.members.map((m) => `<span class="pill">📁 ${m.name}</span>`).join(" ");
+      const pills = project.members
+        .map((m) => `<span class="pill">📁 ${escapeHtml(m.name)}</span>`)
+        .join(" ");
       workspaceHtml = `
         <div class="card">
-          <div class="card-title">🌐 Federated Workspace: <strong>${project.project_name}</strong></div>
+          <div class="card-title">🌐 Federated Workspace: <strong>${escapeHtml(project.project_name)}</strong></div>
           <div class="pill-group">${pills}</div>
         </div>`;
     } else {
@@ -237,10 +261,12 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
         </div>`;
     }
 
+    const nonce = generateNonce();
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>VibeTrace Control Panel</title>
   <style>
@@ -435,21 +461,21 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
       <div class="status-dot"></div>
       <span>${statusText}</span>
     </div>
-    <span style="opacity: 0.7;">${this.daemonUrl.replace("http://", "")}</span>
+    <span style="opacity: 0.7;">${escapeHtml(this.daemonUrl.replace("http://", ""))}</span>
   </div>
 
-  <button class="primary-btn" onclick="send('openMapRoomTab')">
+  <button class="primary-btn" type="button" data-cmd="openMapRoomTab">
     🗺️ Open Architecture Map (Full Tab)
   </button>
 
   <div class="btn-row">
-    <button onclick="send('reindex')">🔄 Reindex AST...</button>
-    <button onclick="send('openMapRoomExternal')">🌐 In Browser</button>
+    <button type="button" data-cmd="reindex">🔄 Reindex AST...</button>
+    <button type="button" data-cmd="openMapRoomExternal">🌐 In Browser</button>
   </div>
 
   <div class="section-header">
     <span>Active File Symbols</span>
-    <span class="file-tag">${activeFile ? activeFile.fileName : ""}</span>
+    <span class="file-tag">${activeFile ? escapeHtml(activeFile.fileName) : ""}</span>
   </div>
   <div class="symbol-list">
     ${symbolRows}
@@ -458,11 +484,35 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
   <div style="margin-top: 12px;"></div>
   ${workspaceHtml}
 
-  <script>
+  <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     function send(cmd, data = {}) {
       vscode.postMessage({ command: cmd, ...data });
     }
+    document.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target.closest("[data-cmd]") : null;
+      if (!target) return;
+      const cmd = target.getAttribute("data-cmd");
+      if (!cmd) return;
+      const data = {};
+      const lineAttr = target.getAttribute("data-line");
+      if (lineAttr !== null) {
+        data.line = Number(lineAttr);
+      }
+      const symbolAttr = target.getAttribute("data-symbol");
+      if (symbolAttr !== null) {
+        data.symbol = symbolAttr;
+      }
+      send(cmd, data);
+    });
+    window.addEventListener("message", (event) => {
+      const msg = event.data;
+      if (!msg || msg.type !== "agent_focus" || !msg.symbol) return;
+      document.querySelectorAll(".symbol-row").forEach((row) => {
+        const isMatch = row.getAttribute("data-symbol-name") === msg.symbol;
+        row.style.outline = isMatch ? "1px solid var(--vscode-focusBorder, #007fd4)" : "";
+      });
+    });
   </script>
 </body>
 </html>`;

@@ -100,7 +100,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
     setTraceError(null);
     setSelectedRouteIdx(0);
     try {
-      const res = await axios.get<TracePathResponse>(`${apiUrl}/trace`, {
+      const res = await axios.get<TracePathResponse>(`${apiUrl}/api/trace`, {
         params: {
           from_symbol: from.trim(),
           to_symbol: to.trim(),

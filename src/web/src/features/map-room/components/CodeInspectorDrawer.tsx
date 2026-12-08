@@ -105,7 +105,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
     setErrText(null);
 
     axios
-      .get<SourceResponse>(`${apiUrl}/source`, {
+      .get<SourceResponse>(`${apiUrl}/api/source`, {
         params: {
           file_path: targetNode.file_path,
           start_line: Math.max(1, (targetNode.start_line || 1) - 1),

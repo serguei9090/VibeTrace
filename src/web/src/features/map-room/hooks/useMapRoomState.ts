@@ -90,6 +90,7 @@ export function useMapRoomState() {
   });
 
   const rawData = useRef<GraphData>({ nodes: [], edges: [] });
+  const [rawGraphData, setRawGraphData] = useState<GraphData>({ nodes: [], edges: [] });
   const securityFindings = useRef<SecurityFindingUI[]>([]);
   const [selectedElement, setSelectedElement] = useState<SelectedElement | null>(null);
   const cachedLayout = useRef<{
@@ -128,7 +129,7 @@ export function useMapRoomState() {
     async (from: string, to: string) => {
       if (!from || !to) return;
       try {
-        const res = await axios.get<TracePathResponse>(`${API_URL}/trace`, {
+        const res = await axios.get<TracePathResponse>(`${API_URL}/api/trace`, {
           params: { from_symbol: from, to_symbol: to, max_depth: 8, detect_splits: true },
         });
         handleTraceResult(res.data);
@@ -509,12 +510,13 @@ export function useMapRoomState() {
     }
     setError(null);
     try {
-      const res = await axios.get(`${API_URL}/graph`);
+      const res = await axios.get(`${API_URL}/api/graph`);
       if (!res.data?.nodes) {
         setError("Invalid data format received from API");
         return;
       }
       rawData.current = res.data;
+      setRawGraphData(res.data);
       cachedLayout.current = null;
       setLastUpdate(new Date().toLocaleTimeString());
 
@@ -662,6 +664,7 @@ export function useMapRoomState() {
     onEdgeClick,
     onPaneClick,
     rawData,
+    rawGraphData,
     fetchGraph,
     showTracePath,
   };

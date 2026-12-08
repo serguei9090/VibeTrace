@@ -127,12 +127,17 @@ export class VibeTraceWsClient {
 
   private cleanupSocket(): void {
     if (this.ws) {
+      const sock = this.ws;
+      this.ws = null;
+      sock.onopen = null;
+      sock.onmessage = null;
+      sock.onclose = null;
+      sock.onerror = null;
       try {
-        this.ws.close();
+        sock.close();
       } catch {
         // Safe close
       }
-      this.ws = null;
     }
   }
 

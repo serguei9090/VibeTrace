@@ -2,7 +2,7 @@ import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./App.css";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DashboardView } from "./features/dashboard/components/DashboardView";
 import { DocsWorkspaceView } from "./features/docs/components/DocsWorkspaceView";
 import { CanvasAutoFitter } from "./features/map-room/components/CanvasAutoFitter";
@@ -76,9 +76,18 @@ export default function App() {
     onNodeDoubleClick,
     onEdgeClick,
     onPaneClick,
-    rawData,
+    rawGraphData,
     fetchGraph,
   } = useMapRoomState();
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current) {
+        clearTimeout(focusTimerRef.current);
+      }
+    };
+  }, []);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("map");
   const [webGpuTurbo, setWebGpuTurbo] = useState(false);
   const [gpuBackend, setGpuBackend] = useState<RendererBackend>("canvas2d");
@@ -105,7 +114,11 @@ export default function App() {
   const handleSwitchToMapAndFocus = useCallback(
     (nodeId: string) => {
       setWorkspaceMode("map");
-      setTimeout(() => {
+      if (focusTimerRef.current) {
+        clearTimeout(focusTimerRef.current);
+      }
+      focusTimerRef.current = setTimeout(() => {
+        focusTimerRef.current = null;
         onFocusNode(nodeId);
       }, 60);
     },
@@ -121,8 +134,8 @@ export default function App() {
         onFilterChange={setFilter}
         loading={loading}
         onRefresh={() => fetchGraph()}
-        totalSymbols={rawData.current.nodes.length}
-        totalEdges={rawData.current.edges.length}
+        totalSymbols={rawGraphData.nodes.length}
+        totalEdges={rawGraphData.edges.length}
         visibleSymbols={
           nodes.filter((n) => n.type !== "districtGroup" && n.type !== "fileGroup").length
         }
@@ -139,8 +152,8 @@ export default function App() {
         onToggleFollowAgent={setFollowAgent}
         lastAgentEvent={lastAgentEvent}
         selectedElement={selectedElement}
-        rawNodes={rawData.current.nodes}
-        rawEdges={rawData.current.edges}
+        rawNodes={rawGraphData.nodes}
+        rawEdges={rawGraphData.edges}
         revealedNodeIds={revealedNodeIds}
         onFocusNode={onFocusNode}
         webGpuTurbo={webGpuTurbo}
@@ -152,7 +165,7 @@ export default function App() {
       {workspaceMode === "dashboard" && (
         <DashboardView
           apiUrl={API_URL}
-          rawNodes={rawData.current.nodes}
+          rawNodes={rawGraphData.nodes}
           onSwitchToMapAndFocus={handleSwitchToMapAndFocus}
         />
       )}
@@ -164,8 +177,8 @@ export default function App() {
           <TreeSidebar
             isOpen={isSidebarOpen}
             onClose={() => setIsSidebarOpen(false)}
-            rawNodes={rawData.current.nodes}
-            rawEdges={rawData.current.edges}
+            rawNodes={rawGraphData.nodes}
+            rawEdges={rawGraphData.edges}
             revealedNodeIds={revealedNodeIds}
             onToggleNodeVisibility={onToggleNodeVisibility}
             onFocusNode={onFocusNode}
@@ -194,8 +207,8 @@ export default function App() {
           >
             {webGpuTurbo && (
               <WebGPUCanvas
-                rawNodes={rawData.current.nodes}
-                rawEdges={rawData.current.edges}
+                rawNodes={rawGraphData.nodes}
+                rawEdges={rawGraphData.edges}
                 nodePositions={nodePositions}
                 activeTrace={activeTrace}
                 onSelectNode={(id) => onFocusNode(id)}
@@ -233,7 +246,7 @@ export default function App() {
 
             <TracePathBar
               apiUrl={API_URL}
-              nodes={rawData.current.nodes}
+              nodes={rawGraphData.nodes}
               activeTrace={activeTrace}
               onTraceResult={handleTraceResult}
               isSidebarOpen={isSidebarOpen}
@@ -242,8 +255,8 @@ export default function App() {
             <CodeInspectorDrawer
               apiUrl={API_URL}
               selectedElement={selectedElement}
-              rawNodes={rawData.current.nodes}
-              rawEdges={rawData.current.edges}
+              rawNodes={rawGraphData.nodes}
+              rawEdges={rawGraphData.edges}
               revealedNodeIds={revealedNodeIds}
               onClose={() => setSelectedElement(null)}
               onFocusNode={onFocusNode}

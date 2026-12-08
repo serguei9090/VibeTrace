@@ -1,41 +1,22 @@
 import * as vscode from "vscode";
 
 let activePanel: vscode.WebviewPanel | null = null;
+let activePanelUrl: string | null = null;
 
-export function openMapRoomTab(
-  context: vscode.ExtensionContext,
-  daemonUrl: string,
-  title = "VibeTrace: Map Room & Quality Gate"
-): vscode.WebviewPanel {
-  if (activePanel) {
-    activePanel.title = title;
-    activePanel.reveal(vscode.ViewColumn.One);
-    return activePanel;
-  }
-
-  activePanel = vscode.window.createWebviewPanel(
-    "vibetrace.mapRoomTab",
-    title,
-    vscode.ViewColumn.One,
-    {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-    }
-  );
-
-  activePanel.iconPath = vscode.Uri.joinPath(context.extensionUri, "resources", "icon.svg");
-
-  let safeUrl = "http://localhost:4000";
+function sanitizeDaemonUrl(daemonUrl: string): string {
   try {
     const parsed = new URL(daemonUrl);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      safeUrl = parsed.toString();
+      return parsed.toString();
     }
   } catch {
-    safeUrl = "http://localhost:4000";
+    // Fallback to default
   }
+  return "http://localhost:4000";
+}
 
-  activePanel.webview.html = `<!DOCTYPE html>
+function buildMapRoomTabHtml(safeUrl: string): string {
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -62,9 +43,42 @@ export function openMapRoomTab(
   <iframe src="${encodeURI(safeUrl)}" allow="cross-origin-isolated; fullscreen"></iframe>
 </body>
 </html>`;
+}
+
+export function openMapRoomTab(
+  context: vscode.ExtensionContext,
+  daemonUrl: string,
+  title = "VibeTrace: Map Room & Quality Gate"
+): vscode.WebviewPanel {
+  const safeUrl = sanitizeDaemonUrl(daemonUrl);
+
+  if (activePanel) {
+    activePanel.title = title;
+    if (activePanelUrl !== safeUrl) {
+      activePanelUrl = safeUrl;
+      activePanel.webview.html = buildMapRoomTabHtml(safeUrl);
+    }
+    activePanel.reveal(vscode.ViewColumn.One);
+    return activePanel;
+  }
+
+  activePanel = vscode.window.createWebviewPanel(
+    "vibetrace.mapRoomTab",
+    title,
+    vscode.ViewColumn.One,
+    {
+      enableScripts: false,
+      retainContextWhenHidden: true,
+    }
+  );
+
+  activePanel.iconPath = vscode.Uri.joinPath(context.extensionUri, "resources", "icon.svg");
+  activePanelUrl = safeUrl;
+  activePanel.webview.html = buildMapRoomTabHtml(safeUrl);
 
   activePanel.onDidDispose(() => {
     activePanel = null;
+    activePanelUrl = null;
   });
 
   return activePanel;

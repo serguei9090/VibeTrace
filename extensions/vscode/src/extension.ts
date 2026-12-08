@@ -36,6 +36,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const apiClient = new VibeTraceApiClient(daemonUrl);
   wsClient = new VibeTraceWsClient(wsUrl);
+  context.subscriptions.push(wsClient);
 
   // Managed Daemon Lifecycle
   daemonManager = new VibeTraceDaemonManager(apiClient);
@@ -55,6 +56,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // In-Editor & CodeLens Providers
   const codeLensProvider = new VibeTraceCodeLensProvider(apiClient);
   diagnosticsProvider = new VibeTraceDiagnosticsProvider(apiClient);
+  context.subscriptions.push(diagnosticsProvider);
   const contextMenuProvider = new VibeTraceContextMenuProvider(
     apiClient,
     () => {
@@ -216,18 +218,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         e.affectsConfiguration("vibetrace.port") ||
         e.affectsConfiguration("vibetrace.daemonUrl")
       ) {
-        const newPort = vscode.workspace.getConfiguration("vibetrace").get<number>("port", 8000);
-        const newDaemon = vscode.workspace
-          .getConfiguration("vibetrace")
-          .get<string>("daemonUrl", `http://127.0.0.1:${newPort}`);
+        const cfg = vscode.workspace.getConfiguration("vibetrace");
+        const newPort = cfg.get<number>("port", 8000);
+        const newDaemon = cfg.get<string>("daemonUrl", `http://127.0.0.1:${newPort}`);
         apiClient.updateBaseUrl(newDaemon);
         mapRoomProvider.updateDaemonUrl(newDaemon);
+        if (e.affectsConfiguration("vibetrace.port") && wsClient) {
+          const newWs = cfg.get<string>("wsUrl", `ws://127.0.0.1:${newPort}/ws`);
+          wsClient.updateUrl(newWs);
+        }
         await updateStatus();
       }
       if (e.affectsConfiguration("vibetrace.wsUrl")) {
-        const newWs = vscode.workspace
-          .getConfiguration("vibetrace")
-          .get<string>("wsUrl", "ws://127.0.0.1:8000/ws");
+        const cfg = vscode.workspace.getConfiguration("vibetrace");
+        const newPort = cfg.get<number>("port", 8000);
+        const newWs = cfg.get<string>("wsUrl", `ws://127.0.0.1:${newPort}/ws`);
         if (wsClient) {
           wsClient.updateUrl(newWs);
         }
@@ -237,20 +242,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 }
 
 export function deactivate(): void {
-  if (wsClient) {
-    wsClient.dispose();
-    wsClient = null;
-  }
-  if (diagnosticsProvider) {
-    diagnosticsProvider.dispose();
-    diagnosticsProvider = null;
-  }
-  if (statusBarItem) {
-    statusBarItem.dispose();
-    statusBarItem = null;
-  }
-  if (daemonManager) {
-    daemonManager.dispose();
-    daemonManager = null;
-  }
+  // All disposables are registered in context.subscriptions and disposed by VS Code.
+  wsClient = null;
+  diagnosticsProvider = null;
+  statusBarItem = null;
+  daemonManager = null;
 }

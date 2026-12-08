@@ -9,7 +9,7 @@ import {
   TestTube2,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RawGraphNode, SecurityFindingUI, UnifiedReviewReportUI } from "../../map-room/types";
 import { DashboardTriageTables, type SplitItemUI } from "./DashboardTriageTables";
 
@@ -29,28 +29,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [scope, setScope] = useState<"changed" | "full">("changed");
   const [checkDeps, setCheckDeps] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [report, setReport] = useState<UnifiedReviewReportUI | null>(
     () => reviewCache.get("changed:false") || null
   );
+  const fetchSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const fetchReview = useCallback(
     async (targetScope: "changed" | "full", includeDeps: boolean, force = false) => {
+      const seq = ++fetchSeqRef.current;
+      abortRef.current?.abort();
       const cacheKey = `${targetScope}:${includeDeps}`;
       if (!force && reviewCache.has(cacheKey)) {
         setReport(reviewCache.get(cacheKey) || null);
+        setLoading(false);
         return;
       }
+      const controller = new AbortController();
+      abortRef.current = controller;
       setLoading(true);
       try {
         const revRes = await axios.get<UnifiedReviewReportUI>(`${apiUrl}/api/review`, {
           params: { scope: targetScope, check_dependencies: includeDeps },
+          signal: controller.signal,
         });
+        if (seq !== fetchSeqRef.current) return;
         reviewCache.set(cacheKey, revRes.data);
         setReport(revRes.data);
-      } catch {
+      } catch (err) {
+        if (axios.isCancel(err) || seq !== fetchSeqRef.current) return;
         // keep last report if offline
       } finally {
-        setLoading(false);
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [apiUrl]
@@ -58,6 +71,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   useEffect(() => {
     fetchReview(scope, checkDeps);
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [scope, checkDeps, fetchReview]);
 
   const handleInspectOnMap = (sym: string, filePath?: string) => {
@@ -72,34 +88,46 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const handleApproveSplit = async (split: SplitItemUI, status: "approved" | "risk") => {
-    await axios.post(`${apiUrl}/api/splits/approve`, {
-      symbol: split.symbol,
-      qualified_name: split.qualified_name,
-      file_path: split.file_path,
-      code_hash: split.code_hash,
-      branches: split.branches || [],
-      status,
-      rationale: "Verified via Quality Gate Dashboard",
-    });
-    reviewCache.clear();
-    await fetchReview(scope, checkDeps, true);
+    setActionError(null);
+    try {
+      await axios.post(`${apiUrl}/api/splits/approve`, {
+        symbol: split.symbol,
+        qualified_name: split.qualified_name,
+        file_path: split.file_path,
+        code_hash: split.code_hash,
+        branches: split.branches || [],
+        status,
+        rationale: "Verified via Quality Gate Dashboard",
+      });
+      reviewCache.clear();
+      await fetchReview(scope, checkDeps, true);
+    } catch (err) {
+      console.error("Failed to approve split:", err);
+      setActionError(err instanceof Error ? err.message : "Failed to update split status.");
+    }
   };
 
   const handleApproveSecurity = async (finding: SecurityFindingUI, tag: string) => {
-    await axios.post(`${apiUrl}/api/security/approve`, {
-      finding_id: finding.id,
-      rule_id: finding.rule_id,
-      file_path: finding.file_path,
-      code_hash: finding.code_hash,
-      severity: finding.severity,
-      category: finding.category,
-      symbol_name: finding.symbol_name,
-      status: "APPROVED",
-      tag,
-      rationale: "Accepted via Quality Gate Dashboard",
-    });
-    reviewCache.clear();
-    await fetchReview(scope, checkDeps, true);
+    setActionError(null);
+    try {
+      await axios.post(`${apiUrl}/api/security/approve`, {
+        finding_id: finding.id,
+        rule_id: finding.rule_id,
+        file_path: finding.file_path,
+        code_hash: finding.code_hash,
+        severity: finding.severity,
+        category: finding.category,
+        symbol_name: finding.symbol_name,
+        status: "APPROVED",
+        tag,
+        rationale: "Accepted via Quality Gate Dashboard",
+      });
+      reviewCache.clear();
+      await fetchReview(scope, checkDeps, true);
+    } catch (err) {
+      console.error("Failed to approve security finding:", err);
+      setActionError(err instanceof Error ? err.message : "Failed to approve security finding.");
+    }
   };
 
   const cg = report?.coverage_gate;
@@ -130,6 +158,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         overflow: "hidden",
       }}
     >
+      {actionError && (
+        <div
+          role="alert"
+          style={{
+            padding: "8px 14px",
+            borderRadius: 8,
+            background: "rgba(239, 68, 68, 0.15)",
+            border: "1px solid rgba(239, 68, 68, 0.4)",
+            color: "#fca5a5",
+            fontSize: 12,
+          }}
+        >
+          {actionError}
+        </div>
+      )}
       {/* Top Control & Verdict Bar */}
       <div
         className="glass-panel"

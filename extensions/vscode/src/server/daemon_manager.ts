@@ -89,7 +89,7 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
         cwd: workspaceRoot || process.cwd(),
         env: { ...process.env, PYTHONUNBUFFERED: "1" },
         stdio: ["ignore", "pipe", "pipe"],
-        shell: process.platform === "win32",
+        shell: false,
       });
 
       this.daemonProcess.stdout?.on("data", (chunk: Buffer) => {
@@ -117,6 +117,7 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
         return { success: true, port };
       }
       this.outputChannel.appendLine("[Error] Timed out waiting for VibeTrace daemon to start.");
+      this.terminateDaemonProcess();
       return { success: false, port };
     } catch (err) {
       this.outputChannel.appendLine(`[Error] Failed to spawn VibeTrace daemon: ${err}`);
@@ -205,22 +206,27 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
     return undefined;
   }
 
+  private terminateDaemonProcess(): void {
+    if (!this.daemonProcess) return;
+    try {
+      if (process.platform === "win32" && this.daemonProcess.pid) {
+        cp.execFileSync("taskkill", ["/F", "/T", "/PID", String(this.daemonProcess.pid)], {
+          stdio: "ignore",
+        });
+      } else {
+        this.daemonProcess.kill("SIGTERM");
+      }
+    } catch {
+      // Safe kill
+    }
+    this.daemonProcess = null;
+  }
+
   public dispose(): void {
     this.isShuttingDown = true;
     if (this.daemonProcess) {
       this.outputChannel.appendLine("[Info] Terminating VibeTrace background daemon...");
-      try {
-        if (process.platform === "win32" && this.daemonProcess.pid) {
-          cp.execFileSync("taskkill", ["/F", "/T", "/PID", String(this.daemonProcess.pid)], {
-            stdio: "ignore",
-          });
-        } else {
-          this.daemonProcess.kill("SIGTERM");
-        }
-      } catch {
-        // Safe kill
-      }
-      this.daemonProcess = null;
+      this.terminateDaemonProcess();
     }
     this.outputChannel.dispose();
   }

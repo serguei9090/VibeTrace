@@ -102,6 +102,8 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
       cachedCatalogs = null;
       cachedSearches.clear();
       await fetchCatalogs(true);
+    } catch (err) {
+      console.error("Failed to index doc catalog:", err);
     } finally {
       setIndexingCatalog(null);
     }
