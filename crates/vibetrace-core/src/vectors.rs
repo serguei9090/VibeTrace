@@ -715,8 +715,9 @@ pub fn search_vectors_parallel(
                 return None;
             }
             let mut dot = 0.0f32;
-            for (q_val, chunk) in query.iter().zip(blob[..min_bytes].chunks_exact(4)) {
-                let c_val = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            let (chunks, _) = blob[..min_bytes].as_chunks::<4>();
+            for (q_val, chunk) in query.iter().zip(chunks) {
+                let c_val = f32::from_le_bytes(*chunk);
                 dot += q_val * c_val;
             }
             Some((id.clone(), dot))
