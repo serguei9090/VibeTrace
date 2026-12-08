@@ -13,6 +13,8 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
+
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.indexer.main import reindex_all
 
@@ -26,7 +28,7 @@ def test_production_python_ast_vs_lsp_100pct(tmp_path: Path) -> None:
         or shutil.which("pyright") is not None
     )
     if not has_pyright:
-        return
+        pytest.skip("pyright / basedpyright language server not installed")
 
     proj = tmp_path / "py_workspace"
     proj.mkdir(parents=True)
@@ -136,7 +138,7 @@ def test_production_typescript_ast_vs_lsp_100pct(tmp_path: Path) -> None:
     """Verifies TypeScript polymorphism reaches 100% with native Go `tsc --lsp`."""
     has_tsc = shutil.which("tsc") is not None
     if not has_tsc:
-        return
+        pytest.skip("tsc not installed")
 
     proj = tmp_path / "ts_workspace"
     proj.mkdir(parents=True)

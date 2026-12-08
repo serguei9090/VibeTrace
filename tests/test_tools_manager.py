@@ -63,20 +63,20 @@ def test_tools_manager_install_unsupported(tmp_path: Path):
     assert "Unknown language" in msg
 
 
-@patch("urllib.request.urlretrieve")
-def test_tools_manager_install_php_mocked(mock_retrieve: MagicMock, tmp_path: Path, monkeypatch):
+@patch("vibetrace.tools_manager._download_file")
+def test_tools_manager_install_php_mocked(mock_download: MagicMock, tmp_path: Path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
 
-    def fake_retrieve(url, filename):
-        p = Path(filename)
+    def fake_download(url, dest, **_kwargs):
+        p = Path(dest)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"x" * 150_000)
 
-    mock_retrieve.side_effect = fake_retrieve
+    mock_download.side_effect = fake_download
     ok, msg = ToolsManager.install("php", tmp_path)
     assert ok
     assert "phpstan.phar" in msg
-    mock_retrieve.assert_called_once()
+    mock_download.assert_called_once()
 
 
 def test_tools_manager_install_sonar_from_ide_extension(tmp_path: Path, monkeypatch):

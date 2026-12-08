@@ -18,6 +18,12 @@ pre-commit:
       glob: "{src/web,extensions/vscode}/**/*.{ts,tsx,js,json,css}"
       run: biome check --write {staged_files}
       stage_fixed: true
+    rust-format:
+      glob: "crates/**/*.rs"
+      run: cargo fmt --all -- --check
+    rust-lint:
+      glob: "crates/**/*.rs"
+      run: cargo clippy --workspace --all-targets -- -D warnings
 
 # --- VibeTrace Automated Sync ---
 post-commit:

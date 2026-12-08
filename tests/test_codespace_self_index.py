@@ -105,10 +105,10 @@ def test_codespace_recursive_cte_pathfinding(indexed_codespace_db):
 
     path = db.find_path_recursive_cte(start_id, target_id, max_depth=6)
     # trace_execution_path calls db.find_path_recursive_cte
-    if path:
-        assert len(path) >= 2
-        assert path[0]["name"] == "trace_execution_path"
-        assert path[-1]["name"] == "find_path_recursive_cte"
+    assert path, "Expected recursive CTE path from trace_execution_path to find_path_recursive_cte"
+    assert len(path) >= 2
+    assert path[0]["name"] == "trace_execution_path"
+    assert path[-1]["name"] == "find_path_recursive_cte"
 
 
 def test_codespace_bidirectional_trace(indexed_codespace_db):

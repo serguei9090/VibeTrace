@@ -31,9 +31,6 @@
       "complexity": {
         "noImportantStyles": "off"
       },
-      "a11y": {
-        "useButtonType": "off"
-      },
       "correctness": {
         "useExhaustiveDependencies": "error"
       }

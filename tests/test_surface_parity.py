@@ -160,7 +160,7 @@ SHARED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "pr_taint": CapabilitySpec(
         cli=("audit pr-taint",),
         mcp=("vibetrace_audit_pr_taint",),
-        rest=("GET /api/security/pr-taint",),
+        rest=("GET /api/security/pr-taint", "POST /api/security/pr-taint/apply"),
     ),
     "review": CapabilitySpec(
         cli=("review",),
@@ -362,8 +362,9 @@ def test_shared_endpoint_argument_parity() -> None:
     assert docs_shared <= mcp_tools["vibetrace_search_docs"]
     assert docs_shared <= rest_routes["GET /api/docs/search"]
 
-    pr_shared = {"base_ref", "staged", "pr_number", "apply"}
-    assert pr_shared <= mcp_tools["vibetrace_audit_pr_taint"]
-    assert pr_shared <= rest_routes["GET /api/security/pr-taint"]
+    pr_read_shared = {"base_ref", "staged", "pr_number"}
+    assert (pr_read_shared | {"apply"}) <= mcp_tools["vibetrace_audit_pr_taint"]
+    assert pr_read_shared <= rest_routes["GET /api/security/pr-taint"]
+    assert "POST /api/security/pr-taint/apply" in rest_routes
 
     assert {"device", "force", "use_lsp", "embed"} <= mcp_tools["vibetrace_reindex_project"]

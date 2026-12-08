@@ -8,6 +8,13 @@ on:
       - 'src/vibetrace/indexer/lsp_bridge.py'
       - '.github/workflows/go-integration.yml'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   go-without-lsp:
     name: Go Index & Dead-Code (No LSP)
@@ -30,6 +37,7 @@ jobs:
 
       - name: Init, Index & Check Dead-Code (No LSP)
         run: |
+          set -euo pipefail
           uv run vibetrace init /tmp/go_repo --yes
           test -f /tmp/go_repo/.agents/skills/vibetrace-navigator/SKILL.md
           test -d /tmp/go_repo/.vibetrace
@@ -65,6 +73,7 @@ jobs:
 
       - name: Init, Index & Check Dead-Code (With gopls)
         run: |
+          set -euo pipefail
           which gopls && gopls version
           uv run vibetrace init /tmp/go_repo --yes
           test -f /tmp/go_repo/.agents/skills/vibetrace-navigator/SKILL.md

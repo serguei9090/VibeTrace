@@ -41,6 +41,29 @@ jobs:
       - name: Type check with pyright
         run: uv run pyright
 
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache Rust toolchain and dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "crates/vibetrace-core -> target"
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint Rust with clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Set up Biome
+        uses: biomejs/setup-biome@v2
+
+      - name: Lint web & VS Code extension with Biome
+        run: biome check src/web extensions/vscode
+
   test:
     name: Test (${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -92,7 +115,7 @@ jobs:
         run: uv sync --all-groups --all-extras
 
       - name: Run tests
-        run: uv run python -m pytest
+        run: uv run python -m pytest --benchmark-disable
 
       - name: Verify package build
         run: uv build

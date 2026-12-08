@@ -9,7 +9,7 @@ on:
         default: "https://github.com/fastapi/fastapi.git"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   bench-vibetrace:
@@ -24,7 +24,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Clone target repo
-        run: git clone --depth 1 "${{ inputs.target_repo || 'https://github.com/fastapi/fastapi.git' }}" /tmp/bench_repo
+        env:
+          TARGET_REPO: ${{ inputs.target_repo || 'https://github.com/fastapi/fastapi.git' }}
+        run: git clone --depth 1 -- "$TARGET_REPO" /tmp/bench_repo
 
       - name: Benchmark VibeTrace
         run: |
@@ -63,7 +65,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Clone target repo
-        run: git clone --depth 1 "${{ inputs.target_repo || 'https://github.com/fastapi/fastapi.git' }}" /tmp/bench_repo
+        env:
+          TARGET_REPO: ${{ inputs.target_repo || 'https://github.com/fastapi/fastapi.git' }}
+        run: git clone --depth 1 -- "$TARGET_REPO" /tmp/bench_repo
 
       - name: Benchmark Codanna
         run: |
@@ -105,7 +109,9 @@ jobs:
           node-version: "22"
 
       - name: Clone target repo
-        run: git clone --depth 1 "${{ inputs.target_repo || 'https://github.com/fastapi/fastapi.git' }}" /tmp/bench_repo
+        env:
+          TARGET_REPO: ${{ inputs.target_repo || 'https://github.com/fastapi/fastapi.git' }}
+        run: git clone --depth 1 -- "$TARGET_REPO" /tmp/bench_repo
 
       - name: Benchmark GitNexus
         run: |
@@ -141,6 +147,8 @@ jobs:
     needs: [bench-vibetrace, bench-codanna, bench-gitnexus]
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -150,13 +158,17 @@ jobs:
           merge-multiple: true
 
       - name: Generate comparison report
+        env:
+          TARGET_REPO: ${{ inputs.target_repo || 'https://github.com/fastapi/fastapi.git' }}
         run: |
           mkdir -p docs/benchmarks
           python3 - << 'EOF'
           import json
+          import os
           from datetime import datetime, timezone
           from pathlib import Path
 
+          target_repo = os.environ.get("TARGET_REPO", "https://github.com/fastapi/fastapi.git")
           rows = []
           for name in ("bench-vibetrace.json", "bench-codanna.json", "bench-gitnexus.json"):
               p = Path("bench-results") / name
@@ -166,7 +178,7 @@ jobs:
           lines = [
               "# Benchmark Comparison (VibeTrace vs Codanna vs GitNexus)",
               f"- **Run:** {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
-              f"- **Target:** `${{ inputs.target_repo || 'https://github.com/fastapi/fastapi.git' }}`",
+              f"- **Target:** `{target_repo}`",
               "",
               "| Tool | Status | Install (s) | Cold Index (s) | Query (ms) | Query Hits | Index Size (KB) |",
               "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |",
