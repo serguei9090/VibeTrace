@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.28] - 2026-12-08
+
+### Fixed
+- **Rust Core Safety (`crates/vibetrace-core`)**: Hardened vector similarity search, file walker boundary handling, and model validation.
+- **Python Core Security & Data Integrity**: Hardened subprocess invocation, SQL query construction, and path traversal checks across `cli_project`, `config`, `docs/db`, `federation/storage*`, `indexer`, `quality/codemods`, `security/*`, `skill_installer`, and `tools_manager`.
+- **REST API & MCP Server Hardening**: Improved input validation, schema enforcement, and error handling across `server_api*` and `mcp/*` endpoints.
+- **Web UI & VS Code Extension**: Hardened WebSocket client, daemon manager, webview message handling, and Map Room / Docs / Dashboard UI components.
+- **CI, Lint & Repo Hygiene**: Hardened GitHub Actions workflows (`ci.yml`, `publish.yml`, `benchmark.yml`, `go-integration.yml`), tightened `biome.json` and `lefthook.yml`, cleaned up stale root scripts and PNG artifacts, and moved `concepts_brief.md` to `docs/concepts_brief.md`.
+
 ## [0.1.27] - 2026-11-21
 
 ### Added
