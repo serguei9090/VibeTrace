@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mcp.types import ToolAnnotations
+
 from vibetrace.docs.symbol_linker import SymbolDocLinker
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.mcp.schemas import (
@@ -134,19 +136,21 @@ def vibetrace_patch_dependency(params: PatchDependencyInput) -> str:
         if not db_path.is_file():
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
-
-        report_sec = SecurityService.audit_project(
-            db=db,
-            project_root=root,
-            check_dependencies=True,
-            scan_all=True,
-        )
-        plan = DependencyAutoPatcher.build_patch_plan(
-            project_root=root,
-            findings=report_sec.findings,
-            db=db,
-            package_filter=params.package_name,
-        )
+        try:
+            report_sec = SecurityService.audit_project(
+                db=db,
+                project_root=root,
+                check_dependencies=True,
+                scan_all=True,
+            )
+            plan = DependencyAutoPatcher.build_patch_plan(
+                project_root=root,
+                findings=report_sec.findings,
+                db=db,
+                package_filter=params.package_name,
+            )
+        finally:
+            db.close()
 
         if params.apply or params.suppress_unpatched:
             plan = DependencyAutoPatcher.apply_patch_plan(
@@ -191,12 +195,14 @@ def vibetrace_check_docs_drift(params: CheckDocsDriftInput) -> str:
         if not db_path.is_file():
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
+        try:
+            synced_count = 0
+            if params.sync:
+                synced_count = SymbolDocLinker.sync_links(root, db)
 
-        synced_count = 0
-        if params.sync:
-            synced_count = SymbolDocLinker.sync_links(root, db)
-
-        report = SymbolDocLinker.audit_doc_links(root, db)
+            report = SymbolDocLinker.audit_doc_links(root, db)
+        finally:
+            db.close()
         if params.response_format == ResponseFormat.JSON:
             data = report.model_dump()
             data["synced_links"] = synced_count
@@ -230,14 +236,16 @@ def vibetrace_diagnose_symbol(params: DiagnoseSymbolInput) -> str:
         if not db_path.is_file():
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
-
-        report = DiagnoseService.diagnose_symbol(
-            db=db,
-            project_root=root,
-            symbol_name=params.symbol_name,
-            max_depth=params.max_depth,
-            include_code=params.include_code,
-        )
+        try:
+            report = DiagnoseService.diagnose_symbol(
+                db=db,
+                project_root=root,
+                symbol_name=params.symbol_name,
+                max_depth=params.max_depth,
+                include_code=params.include_code,
+            )
+        finally:
+            db.close()
 
         if params.response_format == ResponseFormat.JSON:
             return report.model_dump_json(indent=2)
@@ -257,20 +265,22 @@ def vibetrace_dead_code(params: DeadCodeInput) -> str:
         if not db_path.is_file():
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
-
-        cfg = load_config(root)
-        exclude_exp = (
-            cfg.deadcode.exclude_exported
-            if params.exclude_exported is None
-            else params.exclude_exported
-        )
-        results = find_dead_symbols(
-            db=db,
-            limit=params.limit,
-            include_tests=params.include_tests,
-            ignore_symbols=cfg.deadcode.ignore_symbols,
-            exclude_exported=bool(exclude_exp),
-        )
+        try:
+            cfg = load_config(root)
+            exclude_exp = (
+                cfg.deadcode.exclude_exported
+                if params.exclude_exported is None
+                else params.exclude_exported
+            )
+            results = find_dead_symbols(
+                db=db,
+                limit=params.limit,
+                include_tests=params.include_tests,
+                ignore_symbols=cfg.deadcode.ignore_symbols,
+                exclude_exported=bool(exclude_exp),
+            )
+        finally:
+            db.close()
         if params.response_format == ResponseFormat.JSON:
             return json.dumps({"total": len(results), "symbols": results}, indent=2)
         if not results:
@@ -294,14 +304,16 @@ def vibetrace_audit_pr_taint(params: AuditPRTaintInput) -> str:
         if not db_path.is_file():
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
-
-        report = PRTaintBot.analyze_pr_diff(
-            project_root=root,
-            db=db,
-            base_ref=params.base_ref,
-            staged=params.staged,
-            pr_number=params.pr_number,
-        )
+        try:
+            report = PRTaintBot.analyze_pr_diff(
+                project_root=root,
+                db=db,
+                base_ref=params.base_ref,
+                staged=params.staged,
+                pr_number=params.pr_number,
+            )
+        finally:
+            db.close()
         if params.apply and report.comments:
             PRTaintBot.apply_remediations(root, report)
 
@@ -312,11 +324,19 @@ def vibetrace_audit_pr_taint(params: AuditPRTaintInput) -> str:
         return handle_error(e, "auditing PR taint diff")
 
 
+_READ_ONLY = ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
+_MUTATION = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
+
+
 def register_engineering_tools(mcp: FastMCP) -> None:
     """Register engineering, dependency, PR taint, and dead-code tools onto FastMCP."""
-    mcp.tool()(vibetrace_explain_dependency)
-    mcp.tool()(vibetrace_patch_dependency)
-    mcp.tool()(vibetrace_check_docs_drift)
-    mcp.tool()(vibetrace_diagnose_symbol)
-    mcp.tool()(vibetrace_dead_code)
-    mcp.tool()(vibetrace_audit_pr_taint)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_explain_dependency)
+    mcp.tool(annotations=_MUTATION)(vibetrace_patch_dependency)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_check_docs_drift)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_diagnose_symbol)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_dead_code)
+    mcp.tool(annotations=_MUTATION)(vibetrace_audit_pr_taint)

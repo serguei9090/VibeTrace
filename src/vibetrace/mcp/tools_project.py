@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mcp.types import ToolAnnotations
+
 from vibetrace.federation.config import find_project_root
 from vibetrace.federation.project import ProjectWorkspace
 from vibetrace.mcp.schemas import (
@@ -150,9 +152,14 @@ def vibetrace_project_links(params: ProjectLinksInput) -> str:
         return handle_error(e, "discovering cross-repo links")
 
 
+_READ_ONLY = ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
+
+
 def register_project_tools(mcp: FastMCP) -> None:
     """Register federated project workspace tools onto the FastMCP server."""
-    mcp.tool()(vibetrace_project_status)
-    mcp.tool()(vibetrace_project_search)
-    mcp.tool()(vibetrace_project_guard)
-    mcp.tool()(vibetrace_project_links)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_status)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_search)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_guard)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_links)

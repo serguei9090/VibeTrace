@@ -1,5 +1,7 @@
 import asyncio
+import hmac
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -184,10 +186,35 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     return JSONResponse(status_code=500, content=payload)
 
 
+_LOOPBACK_ORIGIN_PATTERN = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+_LOOPBACK_ORIGIN_RE = re.compile(_LOOPBACK_ORIGIN_PATTERN)
+_MUTATING_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def get_active_project_root() -> Path:
+    """Resolve the active project root, honoring VIBETRACE_PROJECT_ROOT if set."""
+    env_root = os.environ.get("VIBETRACE_PROJECT_ROOT")
+    if env_root and Path(env_root).is_dir():
+        return Path(env_root).resolve()
+    return Path(project_root).resolve()
+
+
+@app.middleware("http")
+async def _optional_api_token_middleware(request: Request, call_next):
+    """Enforce Bearer token auth on mutating routes when VIBETRACE_API_TOKEN is configured."""
+    expected_token = os.environ.get("VIBETRACE_API_TOKEN", "").strip()
+    if expected_token and request.method in _MUTATING_HTTP_METHODS:
+        auth_header = request.headers.get("authorization", "")
+        provided = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+        if not hmac.compare_digest(provided, expected_token):
+            return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     # Loopback only: a wildcard would let any website read project source via the API.
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$",
+    allow_origin_regex=_LOOPBACK_ORIGIN_PATTERN,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -917,6 +944,21 @@ def post_skill_endpoint(global_install: bool = Query(default=False)):
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    origin = websocket.headers.get("origin")
+    if origin and not _LOOPBACK_ORIGIN_RE.match(origin):
+        await websocket.close(code=1008)
+        return
+    expected_token = os.environ.get("VIBETRACE_API_TOKEN", "").strip()
+    if expected_token:
+        auth_header = websocket.headers.get("authorization", "")
+        provided = (
+            auth_header[7:].strip()
+            if auth_header.lower().startswith("bearer ")
+            else websocket.query_params.get("token", "")
+        )
+        if not hmac.compare_digest(provided, expected_token):
+            await websocket.close(code=1008)
+            return
     await manager.connect(websocket)
     try:
         while True:

@@ -331,9 +331,9 @@ class TracePathInput(BaseModel):
         default=None,
         description="Execute a persistent named saved trace query (e.g. 'AuthFlow')",
     )
-    max_depth: int = Field(
-        default=6,
-        description="Maximum hop depth for Bidirectional BFS",
+    max_depth: int | None = Field(
+        default=None,
+        description="Maximum hop depth for Bidirectional BFS (defaults to saved trace depth or 6)",
         ge=1,
         le=15,
     )

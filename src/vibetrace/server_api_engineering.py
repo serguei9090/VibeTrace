@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -10,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from vibetrace.config import resolve_project_root
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.security.auto_patcher import DependencyAutoPatcher
 from vibetrace.security.dep_graph import (
@@ -22,16 +22,19 @@ from vibetrace.services.diagnose_service import DiagnoseService
 
 
 def _get_project_root() -> Path:
-    env_root = os.environ.get("VIBETRACE_PROJECT_ROOT")
-    if env_root and Path(env_root).is_dir():
-        return Path(env_root).resolve()
-    return Path.cwd().resolve()
+    return resolve_project_root()
 
 
 class PatchDepsRequest(BaseModel):
     package: str | None = None
     apply: bool = False
     suppress_unpatched: bool = False
+
+
+class PRTaintApplyRequest(BaseModel):
+    base_ref: str = "main"
+    staged: bool = False
+    pr_number: int | None = None
 
 
 def get_engineering_router(get_db: Callable[[], IndexerDB]) -> APIRouter:
@@ -107,9 +110,8 @@ def get_engineering_router(get_db: Callable[[], IndexerDB]) -> APIRouter:
         base_ref: str = Query(default="main"),
         staged: bool = Query(default=False),
         pr_number: int | None = Query(default=None),
-        apply: bool = Query(default=False),
     ) -> dict[str, Any]:
-        """Generate PR-scoped taint review report with inline suggestions."""
+        """Generate read-only PR-scoped taint review report with inline suggestions."""
         root = _get_project_root()
         db = get_db()
         report = PRTaintBot.analyze_pr_diff(
@@ -119,7 +121,21 @@ def get_engineering_router(get_db: Callable[[], IndexerDB]) -> APIRouter:
             staged=staged,
             pr_number=pr_number,
         )
-        if apply and report.comments:
+        return report.model_dump()
+
+    @router.post("/api/security/pr-taint/apply")
+    def post_pr_taint_apply(body: PRTaintApplyRequest) -> dict[str, Any]:
+        """Analyze PR diff for taint findings and apply automated remediations."""
+        root = _get_project_root()
+        db = get_db()
+        report = PRTaintBot.analyze_pr_diff(
+            project_root=root,
+            db=db,
+            base_ref=body.base_ref,
+            staged=body.staged,
+            pr_number=body.pr_number,
+        )
+        if report.comments:
             PRTaintBot.apply_remediations(root, report)
         return report.model_dump()
 

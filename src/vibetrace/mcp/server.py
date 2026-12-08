@@ -392,7 +392,11 @@ async def vibetrace_trace_path(params: TracePathInput) -> str:
                 return f"Error: Saved trace '{params.saved_name}' not found."
             from_sym = saved.from_symbol
             to_sym = saved.to_symbol
-            depth = params.max_depth if params.max_depth != 6 else saved.max_depth
+            if depth is None:
+                depth = saved.max_depth
+
+        if depth is None:
+            depth = 6
 
         if not from_sym or not to_sym:
             return "Error: Specify both from_symbol and to_symbol, or provide saved_name."
@@ -563,7 +567,7 @@ async def vibetrace_reindex_project(params: ReindexInput) -> str:
         return handle_error(e, f"reindexing {params.path}", verbose=params.verbose)
 
 
-@mcp.tool()
+@mcp.tool(name="vibetrace_search_docs", annotations=_READ_ONLY)
 async def vibetrace_search_docs(params: DocSearchInput) -> str:
     """
     Search documentation files (.md, .txt, .pdf) across local and global catalogs
@@ -588,7 +592,7 @@ async def vibetrace_search_docs(params: DocSearchInput) -> str:
         return handle_error(e, f"searching documentation for '{params.query}'")
 
 
-@mcp.tool()
+@mcp.tool(name="vibetrace_list_doc_catalogs", annotations=_READ_ONLY)
 async def vibetrace_list_doc_catalogs(params: DocCatalogsInput) -> str:
     """List available local and global documentation catalogs with folder paths and chunk counts."""
     try:
@@ -703,7 +707,7 @@ async def vibetrace_index_docs(params: IndexDocsInput) -> str:
         return handle_error(e, "indexing documentation catalogs")
 
 
-@mcp.tool()
+@mcp.tool(name="vibetrace_check_caller_guard", annotations=_READ_ONLY)
 async def vibetrace_check_caller_guard(params: CallerGuardInput) -> str:
     """
     Pre-flight blast-radius guard: inspect all incoming callers, signatures, and call
@@ -734,7 +738,7 @@ async def vibetrace_check_caller_guard(params: CallerGuardInput) -> str:
         return handle_error(e, f"inspecting callers for '{params.symbol_name}'")
 
 
-@mcp.tool()
+@mcp.tool(name="vibetrace_get_vibe_bundle", annotations=_READ_ONLY)
 async def vibetrace_get_vibe_bundle(params: VibeBundleInput) -> str:
     """
     One-shot task context bundle: pack relevant docs, target code slice, callee

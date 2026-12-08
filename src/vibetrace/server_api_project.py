@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
+from vibetrace.config import resolve_project_root
 from vibetrace.federation.config import find_project_root
 from vibetrace.federation.project import ProjectWorkspace
 
@@ -17,13 +17,12 @@ def get_project_router() -> APIRouter:
     router = APIRouter(prefix="/api/project", tags=["project-federation"])
 
     def _resolve_project_root() -> Path | None:
-        active_root = Path(os.environ.get("VIBETRACE_PROJECT_ROOT", Path.cwd())).resolve()
-        return find_project_root(active_root)
+        return find_project_root(resolve_project_root())
 
     @router.get("")
     def get_project_status_endpoint() -> dict[str, Any]:
         """Return project manifest and member repository health status."""
-        active_root = Path(os.environ.get("VIBETRACE_PROJECT_ROOT", Path.cwd())).resolve()
+        active_root = resolve_project_root()
         found = _resolve_project_root()
         if not found:
             return {

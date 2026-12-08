@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from vibetrace.config import resolve_project_root
 from vibetrace.docs.db import get_global_doc_db, get_local_doc_db
 from vibetrace.docs.schemas import DocCatalogInfo, DocChunkItem
 from vibetrace.docs.service import DocCatalogManager, DocIndexService, DocSearchService
@@ -17,10 +17,7 @@ docs_router = APIRouter(prefix="/api/docs", tags=["docs"])
 
 
 def _get_project_root() -> Path:
-    env_root = os.environ.get("VIBETRACE_PROJECT_ROOT")
-    if env_root and Path(env_root).is_dir():
-        return Path(env_root).resolve()
-    return Path.cwd().resolve()
+    return resolve_project_root()
 
 
 class AddCatalogRequest(BaseModel):
@@ -43,27 +40,42 @@ def list_catalogs() -> list[DocCatalogInfo]:
 
 @docs_router.post("/catalogs")
 def add_catalog(body: AddCatalogRequest) -> dict[str, Any]:
-    """Add a directory path to a local or global documentation catalog."""
+    """Add a directory path to a local documentation catalog."""
+    if body.global_scope:
+        raise HTTPException(
+            status_code=403,
+            detail="Global documentation catalogs cannot be modified over HTTP.",
+        )
     root = _get_project_root()
+    candidate = Path(body.path)
+    resolved = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+    if not resolved.is_relative_to(root):
+        raise HTTPException(
+            status_code=403,
+            detail="Documentation catalog path must reside within the project root.",
+        )
     DocCatalogManager.add_path(
         catalog_name=body.name,
         path_str=body.path,
-        global_scope=body.global_scope,
+        global_scope=False,
         project_root=root,
     )
-    return {"status": "ok", "catalog": body.name, "path": body.path, "global": body.global_scope}
+    return {"status": "ok", "catalog": body.name, "path": body.path, "global": False}
 
 
 @docs_router.delete("/catalogs/{name}")
 def remove_catalog(name: str, global_scope: bool = False) -> dict[str, Any]:
     """Remove a documentation catalog from configuration."""
+    if global_scope:
+        raise HTTPException(
+            status_code=403,
+            detail="Global documentation catalogs cannot be modified over HTTP.",
+        )
     root = _get_project_root()
-    ok = DocCatalogManager.remove_catalog(
-        catalog_name=name, global_scope=global_scope, project_root=root
-    )
+    ok = DocCatalogManager.remove_catalog(catalog_name=name, global_scope=False, project_root=root)
     if not ok:
         raise HTTPException(status_code=404, detail=f"Catalog '{name}' not found")
-    return {"status": "ok", "catalog": name, "global": global_scope}
+    return {"status": "ok", "catalog": name, "global": False}
 
 
 @docs_router.post("/index")
@@ -130,8 +142,11 @@ def check_docs_drift() -> dict[str, Any]:
     if not db_path.is_file():
         raise HTTPException(status_code=400, detail="VibeTrace index not found. Run index first.")
     db = IndexerDB(db_path)
-    report = SymbolDocLinker.audit_doc_links(root, db)
-    return report.model_dump()
+    try:
+        report = SymbolDocLinker.audit_doc_links(root, db)
+        return report.model_dump()
+    finally:
+        db.close()
 
 
 @docs_router.post("/sync-links")
@@ -145,5 +160,8 @@ def sync_doc_links() -> dict[str, Any]:
     if not db_path.is_file():
         raise HTTPException(status_code=400, detail="VibeTrace index not found. Run index first.")
     db = IndexerDB(db_path)
-    count = SymbolDocLinker.sync_links(root, db)
-    return {"status": "ok", "synced_links": count}
+    try:
+        count = SymbolDocLinker.sync_links(root, db)
+        return {"status": "ok", "synced_links": count}
+    finally:
+        db.close()
