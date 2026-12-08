@@ -63,9 +63,15 @@ pub fn py_embed_texts_parallel(
 /// Report EmbeddingGemma 2 cache status and active ONNX Runtime execution provider.
 #[pyfunction]
 #[pyo3(signature = (model_dir=None))]
-pub fn py_embedding_runtime_info(model_dir: Option<String>) -> PyResult<HashMap<String, String>> {
-    let dir_path = model_dir.as_deref().map(Path::new);
-    Ok(vectors::embedding_runtime_info(dir_path))
+pub fn py_embedding_runtime_info(
+    py: Python<'_>,
+    model_dir: Option<String>,
+) -> PyResult<HashMap<String, String>> {
+    let info = py.allow_threads(move || {
+        let dir_path = model_dir.as_deref().map(Path::new);
+        vectors::embedding_runtime_info(dir_path)
+    });
+    Ok(info)
 }
 
 /// Search packed little-endian `f32` embedding blobs via parallel cosine similarity without the GIL.

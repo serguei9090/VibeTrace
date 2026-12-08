@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokenizers::{Tokenizer, TruncationParams};
 
 const MODEL_REPO_ID: &str = "onnx-community/embeddinggemma-2-ONNX";
@@ -46,11 +46,12 @@ struct EmbeddingGemma2Engine {
     cache_dir: PathBuf,
 }
 
-static ENGINE_CACHE: OnceLock<Mutex<HashMap<(PathBuf, String), EmbeddingGemma2Engine>>> =
-    OnceLock::new();
+type EngineCacheMap = HashMap<(PathBuf, String), Arc<Mutex<EmbeddingGemma2Engine>>>;
+
+static ENGINE_CACHE: OnceLock<Mutex<EngineCacheMap>> = OnceLock::new();
 static LAST_ACTIVE_PROVIDER: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
 
-fn engine_cache() -> &'static Mutex<HashMap<(PathBuf, String), EmbeddingGemma2Engine>> {
+fn engine_cache() -> &'static Mutex<EngineCacheMap> {
     ENGINE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -127,6 +128,12 @@ fn is_offline_mode() -> bool {
         .unwrap_or(false)
 }
 
+fn is_verbose_logging() -> bool {
+    std::env::var("VIBETRACE_VERBOSE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
 fn ensure_model_files(cache_dir: &Path) -> Result<(), String> {
     let missing = missing_model_files(cache_dir);
     if missing.is_empty() {
@@ -156,16 +163,26 @@ fn ensure_model_files(cache_dir: &Path) -> Result<(), String> {
         .timeout_write(Duration::from_secs(20))
         .build();
 
+    let pid = std::process::id();
     for (filename, url) in missing {
         let final_path = cache_dir.join(filename);
-        let part_path = cache_dir.join(format!("{filename}.part"));
-        eprintln!("[vibetrace] Downloading {filename} from {url} ...");
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let part_path = cache_dir.join(format!("{filename}.{pid}.{nonce}.part"));
+        if is_verbose_logging() {
+            eprintln!("[vibetrace] Downloading {filename} from {url} ...");
+        }
 
         let download_result: Result<(), String> = (|| {
             let resp = agent
                 .get(url)
                 .call()
                 .map_err(|e| format!("HTTP request failed: {e}"))?;
+            let expected_len: Option<u64> = resp
+                .header("Content-Length")
+                .and_then(|v| v.trim().parse::<u64>().ok());
             let mut reader = resp.into_reader();
             let file = fs::File::create(&part_path)
                 .map_err(|e| format!("failed to create {}: {e}", part_path.display()))?;
@@ -174,6 +191,13 @@ fn ensure_model_files(cache_dir: &Path) -> Result<(), String> {
                 .map_err(|e| format!("stream copy failed: {e}"))?;
             if bytes == 0 {
                 return Err("downloaded 0 bytes".to_string());
+            }
+            if let Some(exp) = expected_len {
+                if bytes != exp {
+                    return Err(format!(
+                        "incomplete download: expected {exp} bytes, got {bytes} bytes"
+                    ));
+                }
             }
             use std::io::Write;
             writer.flush().map_err(|e| format!("flush failed: {e}"))?;
@@ -328,6 +352,12 @@ impl EmbeddingGemma2Engine {
             let mat = view
                 .into_dimensionality::<Ix2>()
                 .map_err(|e| format!("Expected 2D sentence_embedding tensor: {e}"))?;
+            if mat.nrows() != rows {
+                return Err(format!(
+                    "sentence_embedding batch size mismatch: expected {rows}, got {}",
+                    mat.nrows()
+                ));
+            }
             let mut batch_vecs = Vec::with_capacity(rows);
             for r in 0..mat.nrows() {
                 let row = mat.row(r);
@@ -349,7 +379,13 @@ impl EmbeddingGemma2Engine {
             let tensor = view
                 .into_dimensionality::<Ix3>()
                 .map_err(|e| format!("Expected 3D last_hidden_state tensor: {e}"))?;
-            let (_, seq_len, hidden_dim) = tensor.dim();
+            let (batch_dim, seq_len, hidden_dim) = tensor.dim();
+            if batch_dim != rows || seq_len != attention_mask.ncols() {
+                return Err(format!(
+                    "last_hidden_state shape mismatch: expected ({rows}, {}), got ({batch_dim}, {seq_len})",
+                    attention_mask.ncols()
+                ));
+            }
             let copy_dim = hidden_dim.min(dimensions);
             let mut batch_vecs = Vec::with_capacity(rows);
             for r in 0..rows {
@@ -476,10 +512,12 @@ impl EmbeddingGemma2Engine {
                 // DirectML can reject dynamic sequence shapes or quantized ops on first inference.
                 // Re-initialize once on CPU EP so inference completes reliably without falling back
                 // to synthetic hash vectors.
-                eprintln!(
-                    "[vibetrace] {} execution failed ({dml_err}); switching EmbeddingGemma 2 session to CPU EP.",
-                    self.active_provider
-                );
+                if is_verbose_logging() {
+                    eprintln!(
+                        "[vibetrace] {} execution failed ({dml_err}); switching EmbeddingGemma 2 session to CPU EP.",
+                        self.active_provider
+                    );
+                }
                 self.session = build_cpu_session(&self.model_path)?;
                 self.active_provider = "cpu".to_string();
                 let retry_inputs =
@@ -569,22 +607,36 @@ pub fn embed_texts_parallel(
     let canonical_dir = fs::canonicalize(&resolved_dir).unwrap_or_else(|_| resolved_dir.clone());
     let cache_key = (canonical_dir.clone(), dev_key.clone());
 
-    let mut guard = engine_cache()
+    let cached = {
+        let guard = engine_cache()
+            .lock()
+            .map_err(|_| "EmbeddingGemma 2 engine lock poisoned".to_string())?;
+        guard.get(&cache_key).cloned()
+    };
+
+    let engine_arc: Arc<Mutex<EmbeddingGemma2Engine>> = match cached {
+        Some(arc) => arc,
+        None => {
+            // Load model & download files outside the global cache lock.
+            let loaded = EmbeddingGemma2Engine::load(resolved_dir, &dev_key)?;
+            let mut guard = engine_cache()
+                .lock()
+                .map_err(|_| "EmbeddingGemma 2 engine lock poisoned".to_string())?;
+            guard
+                .entry(cache_key)
+                .or_insert_with(|| Arc::new(Mutex::new(loaded)))
+                .clone()
+        }
+    };
+
+    let mut engine = engine_arc
         .lock()
         .map_err(|_| "EmbeddingGemma 2 engine lock poisoned".to_string())?;
-
-    if !guard.contains_key(&cache_key) {
-        let engine = EmbeddingGemma2Engine::load(resolved_dir, &dev_key)?;
-        guard.insert(cache_key.clone(), engine);
-    }
-
-    let engine = guard
-        .get_mut(&cache_key)
-        .ok_or_else(|| "EmbeddingGemma 2 engine missing from cache".to_string())?;
+    let result = engine.embed_batch(texts, dimensions);
     if let Ok(mut prov_map) = last_active_provider_map().lock() {
         prov_map.insert(canonical_dir, engine.active_provider.clone());
     }
-    engine.embed_batch(texts, dimensions)
+    result
 }
 
 /// Report EmbeddingGemma 2 cache status and active ONNX Runtime execution provider.
@@ -603,8 +655,12 @@ pub fn embedding_runtime_info(model_dir: Option<&Path>) -> HashMap<String, Strin
         }
     }
     if active_provider == "uninitialized" {
-        if let Ok(guard) = engine_cache().lock() {
-            for engine in guard.values() {
+        let arcs: Vec<Arc<Mutex<EmbeddingGemma2Engine>>> = engine_cache()
+            .lock()
+            .map(|guard| guard.values().cloned().collect())
+            .unwrap_or_default();
+        for engine_arc in arcs {
+            if let Ok(engine) = engine_arc.try_lock() {
                 let eng_canon = fs::canonicalize(&engine.cache_dir)
                     .unwrap_or_else(|_| engine.cache_dir.clone());
                 if eng_canon == canonical_dir || engine.cache_dir == resolved_dir {
@@ -649,7 +705,9 @@ pub fn search_vectors_parallel(
     if limit == 0 || query.is_empty() || dimensions == 0 || query.len() != dimensions {
         return Vec::new();
     }
-    let min_bytes = dimensions * 4;
+    let Some(min_bytes) = dimensions.checked_mul(4) else {
+        return Vec::new();
+    };
     let mut scored: Vec<(String, f32)> = candidates
         .par_iter()
         .filter_map(|(id, blob)| {
@@ -665,8 +723,11 @@ pub fn search_vectors_parallel(
         })
         .collect();
 
+    if limit < scored.len() {
+        scored.select_nth_unstable_by(limit, |a, b| b.1.total_cmp(&a.1));
+        scored.truncate(limit);
+    }
     scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-    scored.truncate(limit);
     scored
 }
 

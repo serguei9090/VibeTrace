@@ -28,6 +28,8 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
     "rb", "php",
 ];
 
+const MAX_SOURCE_FILE_BYTES: u64 = 10 * 1024 * 1024; // 10 MiB guard against OOM on huge generated files
+
 /// Returns true if the file has a supported source code extension for VibeTrace AST indexing.
 pub fn is_supported_source_file(rel_path: &str) -> bool {
     let lower = rel_path.to_ascii_lowercase();
@@ -40,22 +42,19 @@ pub fn is_supported_source_file(rel_path: &str) -> bool {
 
 /// Checks if any directory segment in `rel_path` matches `SKIP_DIRS` or starts with `.`.
 pub fn has_skipped_dir_component(rel_path: &str, is_dir: bool) -> bool {
-    let clean = rel_path.replace('\\', "/");
-    let trimmed = clean.trim_matches('/');
-    if trimmed.is_empty() {
-        return false;
+    let mut parts = rel_path
+        .split(['/', '\\'])
+        .filter(|p| !p.is_empty())
+        .peekable();
+    while let Some(part) = parts.next() {
+        if !is_dir && parts.peek().is_none() {
+            break;
+        }
+        if SKIP_DIRS.contains(&part) || part.starts_with('.') {
+            return true;
+        }
     }
-    let parts: Vec<&str> = trimmed.split('/').collect();
-    let dir_parts = if is_dir {
-        &parts[..]
-    } else if parts.len() > 1 {
-        &parts[..parts.len() - 1]
-    } else {
-        &[]
-    };
-    dir_parts
-        .iter()
-        .any(|p| SKIP_DIRS.contains(p) || p.starts_with('.'))
+    false
 }
 
 fn build_exclude_globset(extra_excludes: &[String]) -> Option<GlobSet> {
@@ -112,7 +111,8 @@ pub fn scan_and_hash_workspace(
 
     if target_path.is_file() {
         let rel = normalize_rel_path(target_path, project_root);
-        if !has_skipped_dir_component(&rel, false) && is_supported_source_file(&rel) {
+        let excluded = glob_excludes.as_ref().is_some_and(|gs| gs.is_match(&rel));
+        if !excluded && !has_skipped_dir_component(&rel, false) && is_supported_source_file(&rel) {
             candidate_files.push((target_path.to_path_buf(), rel));
         }
     } else if target_path.is_dir() {
@@ -173,12 +173,15 @@ pub fn scan_and_hash_workspace(
     }
 
     let seen_set: HashSet<String> = candidate_files.iter().map(|(_, r)| r.clone()).collect();
-    let total_seen = seen_set.len();
 
     // Parallel SHA-256 hashing and diff classification via Rayon
     let processed: Vec<Result<RustFileDelta, String>> = candidate_files
         .into_par_iter()
         .filter_map(|(full_p, rel)| {
+            let meta = fs::metadata(&full_p).ok()?;
+            if meta.len() > MAX_SOURCE_FILE_BYTES {
+                return None;
+            }
             let bytes = fs::read(&full_p).ok()?;
             let mut hasher = Sha256::new();
             hasher.update(&bytes);
@@ -208,6 +211,7 @@ pub fn scan_and_hash_workspace(
             Err(unchanged_rel) => unchanged_files.push(unchanged_rel),
         }
     }
+    let total_seen = dirty_files.len() + unchanged_files.len();
 
     // Reconcile deleted files within target scope
     let mut deleted_files = Vec::new();
