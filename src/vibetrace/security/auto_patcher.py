@@ -113,7 +113,8 @@ def check_package_reachability(
         )
     ]
 
-    import_pattern = re.compile(rf"^\s*(?:import\s+{normalized_name}\b|from\s+{normalized_name}\b)")
+    escaped_name = re.escape(normalized_name)
+    import_pattern = re.compile(rf"^\s*(?:import\s+{escaped_name}\b|from\s+{escaped_name}\b)")
 
     for py_file in py_files:
         try:

@@ -643,6 +643,10 @@ class RuleCatalogManager:
             if fetcher is not None:
                 payload = fetcher(feed_url)
             else:
+                from urllib.parse import urlparse
+
+                if urlparse(feed_url).scheme not in ("http", "https"):
+                    raise ValueError(f"Unsupported rule feed URL scheme: {feed_url}")
                 req = urllib.request.Request(feed_url, headers={"User-Agent": "VibeTrace/1.0"})
                 with urllib.request.urlopen(req, timeout=2.5) as resp:  # nosec
                     raw_bytes = resp.read()

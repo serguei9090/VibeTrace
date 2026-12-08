@@ -78,10 +78,9 @@ class IndexerDB(DBQueriesMixin):
 
         conn = sqlite3.connect(self.db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.execute("PRAGMA busy_timeout = 30000")
         try:
+            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute("PRAGMA synchronous = NORMAL")
             with conn:
                 yield conn
         finally:
@@ -103,6 +102,8 @@ class IndexerDB(DBQueriesMixin):
             raise FileNotFoundError(f"Schema file not found at {schema_path}")
 
         with self._get_conn() as conn:
+            if not self._is_memory:
+                conn.execute("PRAGMA journal_mode = WAL")
             # Check if existing tables need column migrations before creating indexes
             try:
                 cursor = conn.execute("PRAGMA table_info(nodes)")

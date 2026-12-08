@@ -292,6 +292,16 @@ class VibeTraceConfig(BaseModel):
     security: SecurityConfig = Field(default_factory=SecurityConfig)
 
 
+def resolve_project_root(fallback: Path | str | None = None) -> Path:
+    """Resolve the active project root from VIBETRACE_PROJECT_ROOT or fallback/CWD."""
+    env_root = os.environ.get("VIBETRACE_PROJECT_ROOT")
+    if env_root and Path(env_root).is_dir():
+        return Path(env_root).resolve()
+    if fallback is not None:
+        return Path(fallback).resolve()
+    return Path.cwd().resolve()
+
+
 def get_config_path(project_root: Path) -> Path | None:
     """Locate the configuration file using hierarchical discovery."""
     candidates = [

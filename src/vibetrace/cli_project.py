@@ -82,7 +82,7 @@ def cmd_project(args: argparse.Namespace) -> int:
     action = getattr(args, "project_action", None)
     if not action:
         print(
-            "Usage: vibetrace project {init,list,add,remove,index,search,guard} ...",
+            "Usage: vibetrace project {init,list,add,remove,index,search,guard,links} ...",
             file=sys.stderr,
         )
         return 1

@@ -6,6 +6,7 @@ quality engines and linters outside of project initialization.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -15,6 +16,30 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PHPSTAN_PHAR_URL = "https://github.com/phpstan/phpstan/releases/latest/download/phpstan.phar"
+_DOWNLOAD_TIMEOUT_SECONDS = 60.0
+
+
+def _download_file(
+    url: str,
+    dest: Path,
+    *,
+    timeout: float = _DOWNLOAD_TIMEOUT_SECONDS,
+    expected_sha256: str | None = None,
+) -> None:
+    """Download a file with an explicit timeout and optional SHA-256 verification."""
+    hasher = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=timeout) as resp, dest.open("wb") as out:
+        while chunk := resp.read(65536):
+            out.write(chunk)
+            hasher.update(chunk)
+    if expected_sha256 is not None:
+        actual = hasher.hexdigest().lower()
+        if actual != expected_sha256.lower():
+            dest.unlink(missing_ok=True)
+            raise ValueError(
+                f"SHA-256 mismatch for {url}: expected {expected_sha256}, got {actual}"
+            )
+
 
 PINNED_LSP_VERSIONS: dict[str, str] = {
     "basedpyright": "1.40.2",
@@ -318,9 +343,16 @@ class ToolsManager:
         if lang == "python":
             which_uv = shutil.which("uv")
             if which_uv:
-                subprocess.run(["uv", "tool", "install", "ruff"], check=False)
-                subprocess.run(["uv", "tool", "install", "pyright"], check=False)
-                return True, "Installed Ruff and Pyright via uv tool."
+                res_ruff = subprocess.run([which_uv, "tool", "install", "ruff"], check=False)
+                res_pyright = subprocess.run([which_uv, "tool", "install", "pyright"], check=False)
+                if res_ruff.returncode == 0 and res_pyright.returncode == 0:
+                    return True, "Installed Ruff and Pyright via uv tool."
+                failed = [
+                    name
+                    for name, r in (("ruff", res_ruff), ("pyright", res_pyright))
+                    if r.returncode != 0
+                ]
+                return False, f"Failed to install {', '.join(failed)} via uv tool."
             return False, "uv not found. Install uv first: https://docs.astral.sh/uv/"
 
         if lang in ("typescript", "javascript", "ts", "js"):
@@ -383,7 +415,7 @@ class ToolsManager:
             target_phar = target_dir / "phpstan.phar"
 
             try:
-                urllib.request.urlretrieve(PHPSTAN_PHAR_URL, str(target_phar))
+                _download_file(PHPSTAN_PHAR_URL, target_phar)
                 # Validate downloaded phar is not empty or corrupted HTML error page
                 if not target_phar.is_file() or target_phar.stat().st_size < 100_000:
                     target_phar.unlink(missing_ok=True)
@@ -459,9 +491,14 @@ class ToolsManager:
                         "https://github.com/koalaman/shellcheck/releases/download/"
                         "v0.10.0/shellcheck-v0.10.0.zip"
                     )
-                    urllib.request.urlretrieve(url, zip_path)
+                    _download_file(url, zip_path)
+                    resolved_bin = bin_dir.resolve()
                     with zipfile.ZipFile(zip_path, "r") as zf:
-                        zf.extractall(bin_dir)
+                        for member in zf.namelist():
+                            member_dest = (bin_dir / member).resolve()
+                            if not member_dest.is_relative_to(resolved_bin):
+                                raise ValueError(f"Unsafe zip member path: {member}")
+                            zf.extract(member, bin_dir)
                     if zip_path.is_file():
                         zip_path.unlink()
                     return True, f"Downloaded and extracted standalone ShellCheck to {bin_dir}."
@@ -923,7 +960,7 @@ class ToolsManager:
         ext_dir = target_root / "extension"
         resolved_target = target_root.resolve()
         try:
-            urllib.request.urlretrieve(vsix_url, str(vsix_tmp))
+            _download_file(vsix_url, vsix_tmp)
             if not vsix_tmp.is_file() or vsix_tmp.stat().st_size < 1_000_000:
                 vsix_tmp.unlink(missing_ok=True)
                 return False, "Downloaded SonarLint VSIX bundle failed size integrity check."

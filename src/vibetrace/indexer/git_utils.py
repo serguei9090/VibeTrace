@@ -105,7 +105,7 @@ def get_git_changed_and_untracked_files(repo_root: Path) -> set[str] | None:
     changed, _deleted = _parse_git_status_porcelain(res.stdout)
     filtered: set[str] = set()
     for p in changed:
-        clean = p.lstrip("./")
+        clean = p.removeprefix("./").lstrip("/")
         if (
             not clean
             or clean in (".vibetrace", "vibetrace_context")
@@ -129,9 +129,9 @@ def filter_paths_to_git_changed(repo_root: Path, candidates: list[Path]) -> list
     for cand in candidates:
         abs_p = cand if cand.is_absolute() else (proj_res / cand)
         try:
-            rel = abs_p.resolve().relative_to(proj_res).as_posix().lstrip("./")
+            rel = abs_p.resolve().relative_to(proj_res).as_posix().removeprefix("./").lstrip("/")
         except ValueError:
-            rel = str(cand).replace("\\", "/").lstrip("./")
+            rel = str(cand).replace("\\", "/").removeprefix("./").lstrip("/")
         if rel in changed:
             matched.append(cand)
     return matched

@@ -37,15 +37,15 @@ class DocDB:
         )
         conn.row_factory = sqlite3.Row
         try:
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
             conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute("PRAGMA synchronous = NORMAL")
             yield conn
         finally:
             conn.close()
 
     def _init_schema(self) -> None:
         with self._get_conn() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             # Check if all required tables exist
             tables = {
                 r[0]

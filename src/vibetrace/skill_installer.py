@@ -197,13 +197,7 @@ def install_skill(
     installed_paths: list[Path] = []
 
     if global_install:
-        home = Path.home()
-        global_dirs = [
-            home / ".gemini" / "antigravity" / "skills" / "vibetrace-navigator",
-            home / ".config" / "antigravity" / "skills" / "vibetrace-navigator",
-        ]
-        # Choose or create the first available global directory
-        target_dir = global_dirs[0]
+        target_dir = Path.home() / ".gemini" / "antigravity" / "skills" / "vibetrace-navigator"
         target_dir.mkdir(parents=True, exist_ok=True)
         skill_file = target_dir / "SKILL.md"
         skill_file.write_text(content, encoding="utf-8")
@@ -275,18 +269,21 @@ def _init_docs_catalog(root: Path, db_path: Path, no_index: bool) -> tuple[bool,
 def _run_initial_indexing(db_path: Path, root: Path, use_lsp: bool = True) -> tuple[int, int, int]:
     """Runs initial AST + LSP indexing and rule catalog synchronization."""
     db = IndexerDB(str(db_path))
-    reindex_all(db, str(root), verbose=False, project_root=root, use_lsp=use_lsp)
-    db.prune_orphaned_edges()
-    db.update_centrality_scores()
-    stats = db.get_statistics()
-    indexed_nodes = int(stats.get("nodes", 0))
-    indexed_edges = int(stats.get("edges", 0))
     try:
-        from vibetrace.security.rule_sync import RuleCatalogManager
+        reindex_all(db, str(root), verbose=False, project_root=root, use_lsp=use_lsp)
+        db.prune_orphaned_edges()
+        db.update_centrality_scores()
+        stats = db.get_statistics()
+        indexed_nodes = int(stats.get("nodes", 0))
+        indexed_edges = int(stats.get("edges", 0))
+        try:
+            from vibetrace.security.rule_sync import RuleCatalogManager
 
-        RuleCatalogManager.sync_and_load_rules(db, root)
-    except Exception:
-        pass
+            RuleCatalogManager.sync_and_load_rules(db, root)
+        except Exception:
+            pass
+    finally:
+        db.close()
 
     from vibetrace.quality.rules import QUALITY_RULES_CATALOG
 

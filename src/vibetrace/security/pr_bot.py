@@ -458,6 +458,12 @@ class PRTaintBot:
                 "error": "Missing GITHUB_TOKEN, GITHUB_REPOSITORY, or PR number.",
             }
 
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", gh_repo):
+            return {
+                "success": False,
+                "error": f"Invalid GITHUB_REPOSITORY format: {gh_repo!r}",
+            }
+
         url = f"https://api.github.com/repos/{gh_repo}/pulls/{gh_pr}/reviews"
 
         api_comments: list[dict[str, Any]] = []

@@ -100,6 +100,12 @@ class PostgresStorageBackend:
             cur.execute(POSTGRES_SCHEMA_SQL)
         conn.commit()
 
+    def __enter__(self) -> PostgresStorageBackend:
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
+
     def close(self) -> None:
         """Close active PostgreSQL connection."""
         if self._conn is not None:
@@ -261,15 +267,16 @@ class PostgresStorageBackend:
         total_callers = 0
 
         try:
+            escaped_sym = symbol_name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             with conn.cursor() as cur:
                 sql = (
                     "SELECT e.repo_id, e.call_line, n.name, n.file_path, n.kind "
                     "FROM vibetrace_edges e "
                     "JOIN vibetrace_nodes n "
                     "  ON e.from_node_id = n.id AND e.project_id = n.project_id "
-                    "WHERE e.project_id = %s AND "
+                    "WHERE e.project_id = %s AND e.relation_type != 'defines' AND "
                     "(e.to_node_id = %s OR e.to_node_id = %s "
-                    " OR e.to_node_id LIKE %s OR e.to_node_id LIKE %s) "
+                    " OR e.to_node_id LIKE %s ESCAPE '\\' OR e.to_node_id LIKE %s ESCAPE '\\') "
                     "ORDER BY e.call_line ASC"
                 )
                 cur.execute(
@@ -278,8 +285,8 @@ class PostgresStorageBackend:
                         self.project_id,
                         target_id or symbol_name,
                         symbol_name,
-                        f"%::{symbol_name}",
-                        f"%.{symbol_name}",
+                        f"%::{escaped_sym}",
+                        f"%.{escaped_sym}",
                     ),
                 )
                 for r_id, call_l, caller_name, caller_file, caller_kind in cur.fetchall():

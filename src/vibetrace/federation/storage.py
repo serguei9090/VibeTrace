@@ -35,6 +35,22 @@ class FederatedSQLiteEngine:
         self._conn: sqlite3.Connection | None = None
         self._attached: dict[str, str] = {}  # repo_name -> schema_alias
 
+    def __enter__(self) -> FederatedSQLiteEngine:
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
+
+    def _resolve_member_paths(self, member: RepoMember) -> tuple[Path, Path] | None:
+        """Resolve member repo and DB paths, rejecting any traversal outside project_root."""
+        repo_dir = (self.project_root / member.path).resolve()
+        if not repo_dir.is_relative_to(self.project_root):
+            return None
+        db_path = (repo_dir / member.storage_path).resolve()
+        if not db_path.is_relative_to(self.project_root):
+            return None
+        return repo_dir, db_path
+
     def _get_conn(self) -> sqlite3.Connection:
         if self._conn is None:
             conn = sqlite3.connect(":memory:")
@@ -42,12 +58,10 @@ class FederatedSQLiteEngine:
             attached: dict[str, str] = {}
 
             for member in self.members:
-                repo_dir = (self.project_root / member.path).resolve()
-                if not repo_dir.is_relative_to(self.project_root.resolve()):
+                resolved = self._resolve_member_paths(member)
+                if resolved is None:
                     continue
-                db_path = (repo_dir / member.storage_path).resolve()
-                if not db_path.is_relative_to(self.project_root.resolve()):
-                    continue
+                _repo_dir, db_path = resolved
                 if db_path.exists():
                     alias = _sanitize_alias(member.name)
                     # Deduplicate alias if collision occurs
@@ -83,8 +97,10 @@ class FederatedSQLiteEngine:
         conn = self._get_conn()
 
         for member in self.members:
-            repo_dir = (self.project_root / member.path).resolve()
-            db_path = (repo_dir / member.storage_path).resolve()
+            resolved = self._resolve_member_paths(member)
+            if resolved is None:
+                continue
+            repo_dir, db_path = resolved
             is_indexed = db_path.exists()
             node_count = 0
             edge_count = 0
@@ -234,14 +250,16 @@ class FederatedSQLiteEngine:
         total_callers = 0
 
         # 2. Search edges in EVERY attached repository for calls referencing target
+        escaped_sym = symbol_name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         for r_name, alias in self._attached.items():
             repo_callers: list[dict[str, Any]] = []
             try:
                 where_clause = (
                     "WHERE e.relation_type != 'defines' "
                     "AND (e.to_node_id = ? OR e.to_node_id = ? "
-                    "OR e.to_node_id LIKE ? OR e.to_node_id LIKE ? "
-                    "OR tn.name = ? OR et.target_symbol = ? OR et.target_symbol LIKE ?)"
+                    "OR e.to_node_id LIKE ? ESCAPE '\\' OR e.to_node_id LIKE ? ESCAPE '\\' "
+                    "OR tn.name = ? OR et.target_symbol = ? "
+                    "OR et.target_symbol LIKE ? ESCAPE '\\')"
                 )
                 cursor = conn.execute(
                     f"SELECT DISTINCT e.from_node_id, e.call_line, n.name AS caller_name, "
@@ -255,11 +273,11 @@ class FederatedSQLiteEngine:
                     (
                         target_id or symbol_name,
                         symbol_name,
-                        f"%::{symbol_name}",
-                        f"%.{symbol_name}",
+                        f"%::{escaped_sym}",
+                        f"%.{escaped_sym}",
                         symbol_name,
                         symbol_name,
-                        f"%.{symbol_name}",
+                        f"%.{escaped_sym}",
                     ),
                 )
                 for row in cursor.fetchall():
