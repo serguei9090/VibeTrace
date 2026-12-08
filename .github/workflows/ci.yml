@@ -60,6 +60,8 @@ jobs:
 
       - name: Set up Biome
         uses: biomejs/setup-biome@v2
+        with:
+          version: "2.4.15"
 
       - name: Lint web & VS Code extension with Biome
         run: biome check src/web extensions/vscode
