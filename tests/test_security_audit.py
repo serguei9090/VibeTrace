@@ -188,8 +188,7 @@ def test_osv_client_caching_and_mapping(tmp_path: Path):
 def test_security_api_endpoints(tmp_path: Path):
     from unittest.mock import patch
 
-    from fastapi.testclient import TestClient
-
+    from tests.api_test_helpers import AuthenticatedTestClient as TestClient
     from vibetrace.indexer.db import IndexerDB
     from vibetrace.server_api import app
 

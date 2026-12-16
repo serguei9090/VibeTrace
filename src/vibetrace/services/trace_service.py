@@ -605,12 +605,17 @@ def notify_ui_focus(
         }
     ).encode("utf-8")
 
+    headers = {"Content-Type": "application/json"}
+    api_token = os.getenv("VIBETRACE_API_TOKEN", "").strip()
+    if api_token:
+        headers["Authorization"] = f"Bearer {api_token}"
+
     def _send() -> None:
         try:
             req = urllib.request.Request(
                 focus_url,
                 data=payload,
-                headers={"Content-Type": "application/json"},
+                headers=headers,
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=0.15):

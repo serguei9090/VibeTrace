@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
+from tests.api_test_helpers import AuthenticatedTestClient as TestClient
 from vibetrace.cli import main
 from vibetrace.docs.chunker import chunk_markdown, chunk_text
 from vibetrace.docs.db import DocDB

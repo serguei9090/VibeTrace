@@ -481,11 +481,20 @@ def cmd_hooks(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
+    import secrets
+
     import uvicorn
 
     proj_root = getattr(args, "root", None) or getattr(args, "path", None)
     if proj_root:
         os.environ["VIBETRACE_PROJECT_ROOT"] = str(Path(proj_root).resolve())
+
+    if not os.environ.get("VIBETRACE_API_TOKEN", "").strip():
+        os.environ["VIBETRACE_API_TOKEN"] = secrets.token_urlsafe(32)
+
+    bind_host = (getattr(args, "host", "127.0.0.1") or "127.0.0.1").strip()
+    if bind_host.lower() not in {"127.0.0.1", "localhost", "::1", "[::1]"}:
+        os.environ["VIBETRACE_BIND_HOST"] = bind_host
 
     uvicorn.run("vibetrace.server_api:app", host=args.host, port=args.port)
     return 0

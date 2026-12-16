@@ -8,8 +8,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
+from tests.api_test_helpers import AuthenticatedTestClient as TestClient
 from vibetrace.cli import main
 from vibetrace.cli import main as cli_main
 from vibetrace.cli_commands import cmd_index, cmd_search
@@ -449,7 +449,7 @@ def test_rest_api_hooks_status_and_actions(setup_parity_workspace):
     assert "git" in data
 
     # 2. POST /api/hooks (uninstall default)
-    res_un = client.post("/api/hooks?action=uninstall")
+    res_un = client.post("/api/hooks", json={"action": "uninstall"})
     assert res_un.status_code == 200
     assert res_un.json()["action"] == "uninstall"
 
@@ -1627,7 +1627,7 @@ def test_skill_endpoints(tmp_path: Path):
         assert get_data["installed"] is False
 
         # 2. POST /api/skill (installs into project root)
-        resp_post = client.post("/api/skill?global_install=false")
+        resp_post = client.post("/api/skill", json={"global_install": False})
         assert resp_post.status_code == 200
         post_data = resp_post.json()
         assert post_data["status"] == "ok"

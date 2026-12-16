@@ -189,9 +189,11 @@ export interface SymbolSearchResult {
 
 export class VibeTraceApiClient {
   private baseUrl: string;
+  private apiToken: string;
 
-  constructor(baseUrl = "http://127.0.0.1:8000") {
+  constructor(baseUrl = "http://127.0.0.1:8000", apiToken = process.env.VIBETRACE_API_TOKEN ?? "") {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.apiToken = apiToken.trim();
   }
 
   public updateBaseUrl(baseUrl: string): void {
@@ -202,9 +204,26 @@ export class VibeTraceApiClient {
     return this.baseUrl;
   }
 
+  public updateApiToken(token: string): void {
+    this.apiToken = token.trim();
+  }
+
+  public getApiToken(): string {
+    return this.apiToken;
+  }
+
+  private buildHeaders(extra?: Record<string, string>): Record<string, string> {
+    const headers: Record<string, string> = { ...extra };
+    if (this.apiToken) {
+      headers.Authorization = `Bearer ${this.apiToken}`;
+    }
+    return headers;
+  }
+
   public async isAvailable(): Promise<boolean> {
     try {
       const resp = await fetch(`${this.baseUrl}/api/graph`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(2000),
       });
       return resp.ok;
@@ -223,6 +242,7 @@ export class VibeTraceApiClient {
         params.set("file_path", filePath);
       }
       const resp = await fetch(`${this.baseUrl}/api/vibe/guard?${params.toString()}`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(4000),
       });
       if (!resp.ok) {
@@ -246,6 +266,7 @@ export class VibeTraceApiClient {
         strict: strict ? "true" : "false",
       });
       const resp = await fetch(`${this.baseUrl}/api/vibe/guard?${params.toString()}`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(6000),
       });
       if (!resp.ok) {
@@ -280,6 +301,7 @@ export class VibeTraceApiClient {
         params.set("no_callees", "true");
       }
       const resp = await fetch(`${this.baseUrl}/api/slice?${params.toString()}`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(5000),
       });
       if (!resp.ok) {
@@ -305,6 +327,7 @@ export class VibeTraceApiClient {
         params.set("symbol", symbol);
       }
       const resp = await fetch(`${this.baseUrl}/api/vibe/bundle?${params.toString()}`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(8000),
       });
       if (!resp.ok) {
@@ -319,6 +342,7 @@ export class VibeTraceApiClient {
   public async getProjectStatus(): Promise<ProjectStatus | null> {
     try {
       const resp = await fetch(`${this.baseUrl}/api/project`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(4000),
       });
       if (!resp.ok) {
@@ -333,6 +357,7 @@ export class VibeTraceApiClient {
   public async getProjectLinks(): Promise<CrossRepoLink[]> {
     try {
       const resp = await fetch(`${this.baseUrl}/api/project/links`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(5000),
       });
       if (!resp.ok) {
@@ -352,7 +377,7 @@ export class VibeTraceApiClient {
     try {
       const resp = await fetch(`${this.baseUrl}/api/reindex`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.buildHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ file_path: filePath, force, docs: true }),
         signal: AbortSignal.timeout(30000),
       });
@@ -380,6 +405,7 @@ export class VibeTraceApiClient {
         detect_splits: "true",
       });
       const resp = await fetch(`${this.baseUrl}/api/trace?${params.toString()}`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(10000),
       });
       if (!resp.ok) {
@@ -395,6 +421,7 @@ export class VibeTraceApiClient {
     try {
       const params = new URLSearchParams({ scope });
       const resp = await fetch(`${this.baseUrl}/api/review?${params.toString()}`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(15000),
       });
       if (!resp.ok) {
@@ -416,6 +443,7 @@ export class VibeTraceApiClient {
         file_path: scope,
       });
       const resp = await fetch(`${this.baseUrl}/api/summary?${params.toString()}`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(10000),
       });
       if (!resp.ok) {
@@ -435,7 +463,7 @@ export class VibeTraceApiClient {
     try {
       const resp = await fetch(`${this.baseUrl}/api/splits/approve`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.buildHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           symbol,
           file_path: filePath,
@@ -457,6 +485,7 @@ export class VibeTraceApiClient {
         limit: String(limit),
       });
       const resp = await fetch(`${this.baseUrl}/api/search?${params.toString()}`, {
+        headers: this.buildHeaders(),
         signal: AbortSignal.timeout(4000),
       });
       if (!resp.ok) {
