@@ -5,13 +5,21 @@ import {
   FileCode2,
   GitFork,
   RefreshCw,
-  Search,
   ShieldAlert,
   ShieldCheck,
   TestTube2,
 } from "lucide-react";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
+import {
+  AccessibleTabPanel,
+  AccessibleTabs,
+  getTabElementId,
+  getTabPanelElementId,
+  SearchInput,
+  ToggleButton,
+  ToggleGroup,
+} from "../../../components/ui";
 import type {
   SecurityFindingUI,
   UnifiedReviewReportUI,
@@ -58,6 +66,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
   const [secFilter, setSecFilter] = useState<"all" | "actionable">("all");
   const [secCategoryFilter, setSecCategoryFilter] = useState<string>("all");
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const tabPrefix = useId();
 
   const untestedList: UntestedSymbolUI[] = report.coverage_gate?.untested_symbols || [];
 
@@ -121,95 +130,93 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
           flexWrap: "wrap",
         }}
       >
-        <div
-          role="tablist"
-          aria-label="Quality Gate Triage Categories"
+        <AccessibleTabs
+          label="Quality Gate Triage Categories"
+          idPrefix={tabPrefix}
+          activeId={activeTab}
+          onChange={setActiveTab}
           style={{ display: "flex", gap: 6 }}
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "coverage"}
-            className={`vibe-btn vibe-btn-sm ${activeTab === "coverage" ? "vibe-btn-active" : ""}`}
-            onClick={() => setActiveTab("coverage")}
-          >
-            <TestTube2 size={14} color="#fbbf24" />
-            Untested Symbols ({untestedList.length})
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "splits"}
-            className={`vibe-btn vibe-btn-sm ${activeTab === "splits" ? "vibe-btn-active" : ""}`}
-            onClick={() => setActiveTab("splits")}
-          >
-            <GitFork size={14} color="#a78bfa" />
-            Architectural Splits ({allSplits.length})
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "security"}
-            className={`vibe-btn vibe-btn-sm ${activeTab === "security" ? "vibe-btn-active" : ""}`}
-            onClick={() => setActiveTab("security")}
-          >
-            <ShieldAlert size={14} color="#34d399" />
-            Security, IaC & Secrets ({allSecurityFindings.length})
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "checklist"}
-            className={`vibe-btn vibe-btn-sm ${activeTab === "checklist" ? "vibe-btn-active" : ""}`}
-            onClick={() => setActiveTab("checklist")}
-          >
-            <CheckCircle2 size={14} color="#38bdf8" />
-            AI Remediation Checklist ({report.actions_required?.length || 0})
-          </button>
-        </div>
+          tabClassName="vibe-btn vibe-btn-sm"
+          activeTabClassName="vibe-btn-active"
+          tabs={[
+            {
+              id: "coverage",
+              label: (
+                <>
+                  <TestTube2 size={14} color="#fbbf24" aria-hidden="true" />
+                  Untested Symbols ({untestedList.length})
+                </>
+              ),
+            },
+            {
+              id: "splits",
+              label: (
+                <>
+                  <GitFork size={14} color="#a78bfa" aria-hidden="true" />
+                  Architectural Splits ({allSplits.length})
+                </>
+              ),
+            },
+            {
+              id: "security",
+              label: (
+                <>
+                  <ShieldAlert size={14} color="#34d399" aria-hidden="true" />
+                  Security, IaC & Secrets ({allSecurityFindings.length})
+                </>
+              ),
+            },
+            {
+              id: "checklist",
+              label: (
+                <>
+                  <CheckCircle2 size={14} color="#38bdf8" aria-hidden="true" />
+                  AI Remediation Checklist ({report.actions_required?.length || 0})
+                </>
+              ),
+            },
+          ]}
+        />
 
         {/* Search & Quick Filter */}
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           {activeTab === "splits" && (
-            <div className="vibe-segmented-control" style={{ height: 28 }}>
-              <button
-                type="button"
+            <ToggleGroup label="Filter architectural splits" style={{ height: 28 }}>
+              <ToggleButton
+                pressed={splitFilter === "all"}
                 className={`vibe-segment-btn ${splitFilter === "all" ? "active" : ""}`}
                 onClick={() => setSplitFilter("all")}
               >
                 All ({allSplits.length})
-              </button>
-              <button
-                type="button"
+              </ToggleButton>
+              <ToggleButton
+                pressed={splitFilter === "actionable"}
                 className={`vibe-segment-btn ${splitFilter === "actionable" ? "active" : ""}`}
                 onClick={() => setSplitFilter("actionable")}
               >
                 Unapproved ({allSplits.filter((s) => s.status !== "APPROVED").length})
-              </button>
-            </div>
+              </ToggleButton>
+            </ToggleGroup>
           )}
 
           {activeTab === "security" && (
-            <div className="vibe-segmented-control" style={{ height: 28 }}>
-              <button
-                type="button"
+            <ToggleGroup label="Filter security findings" style={{ height: 28 }}>
+              <ToggleButton
+                pressed={secFilter === "all"}
                 className={`vibe-segment-btn ${secFilter === "all" ? "active" : ""}`}
                 onClick={() => setSecFilter("all")}
               >
                 All ({allSecurityFindings.length})
-              </button>
-              <button
-                type="button"
+              </ToggleButton>
+              <ToggleButton
+                pressed={secFilter === "actionable"}
                 className={`vibe-segment-btn ${secFilter === "actionable" ? "active" : ""}`}
                 onClick={() => setSecFilter("actionable")}
               >
                 Unapproved ({allSecurityFindings.filter((f) => f.status !== "APPROVED").length})
-              </button>
-              <button
-                type="button"
+              </ToggleButton>
+              <ToggleButton
+                pressed={secCategoryFilter === "package_cve"}
                 className={`vibe-segment-btn ${secCategoryFilter === "package_cve" ? "active" : ""}`}
                 onClick={() =>
                   setSecCategoryFilter(secCategoryFilter === "package_cve" ? "all" : "package_cve")
@@ -217,29 +224,29 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                 title="Toggle OSV Dependency CVEs Only"
               >
                 CVEs ({allSecurityFindings.filter((f) => f.category === "package_cve").length})
-              </button>
-            </div>
+              </ToggleButton>
+            </ToggleGroup>
           )}
 
-          <div style={{ position: "relative", width: 240 }}>
-            <Search
-              size={13}
-              style={{ position: "absolute", left: 10, top: 8, color: "var(--text-dim)" }}
-            />
-            <input
-              type="text"
-              placeholder="Filter symbols or files..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="vibe-input"
-              style={{ height: 28, fontSize: 12, paddingLeft: 30, width: "100%" }}
-            />
-          </div>
+          <SearchInput
+            label="Filter symbols or files"
+            placeholder="Filter symbols or files..."
+            clearLabel="Clear triage filter"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            iconSize={13}
+            containerStyle={{ width: 240 }}
+            inputStyle={{ height: 28, fontSize: 12, paddingLeft: 30 }}
+          />
         </div>
       </div>
 
       {/* Tab Content Area */}
-      <div style={{ flex: 1, overflowY: "auto", padding: "14px 18px" }}>
+      <AccessibleTabPanel
+        id={getTabPanelElementId(tabPrefix, activeTab)}
+        labelledBy={getTabElementId(tabPrefix, activeTab)}
+        style={{ flex: 1, overflowY: "auto", padding: "14px 18px" }}
+      >
         {activeTab === "coverage" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {filteredUntested.length === 0 ? (
@@ -539,7 +546,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
             )}
           </div>
         )}
-      </div>
+      </AccessibleTabPanel>
     </div>
   );
 };

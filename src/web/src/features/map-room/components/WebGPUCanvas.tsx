@@ -41,6 +41,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   const rendererRef = useRef<WebGPURenderer | null>(null);
   const viewport = useViewport();
   const [hoveredNode, setHoveredNode] = useState<GPUNodeData | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState<number>(-1);
 
   const traceNodeIds = useMemo(() => {
     if (!activeTrace?.node_ids) return new Set<string>();
@@ -197,10 +198,49 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     }
   };
 
+  const activeKeyboardNode =
+    focusedIndex >= 0 && focusedIndex < gpuNodes.length ? gpuNodes[focusedIndex] : null;
+  const displayedNode = hoveredNode ?? activeKeyboardNode;
+
+  const handleNavigatorFocus = () => {
+    if (gpuNodes.length > 0 && focusedIndex < 0) {
+      setFocusedIndex(0);
+    }
+  };
+
+  const handleNavigatorBlur = () => {
+    setFocusedIndex(-1);
+  };
+
+  const handleNavigatorKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (gpuNodes.length === 0) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      e.preventDefault();
+      setFocusedIndex((prev) => (prev + 1) % gpuNodes.length);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setFocusedIndex((prev) => (prev <= 0 ? gpuNodes.length - 1 : prev - 1));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setFocusedIndex(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      setFocusedIndex(gpuNodes.length - 1);
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      const target = gpuNodes[focusedIndex >= 0 ? focusedIndex : 0];
+      if (target) {
+        onSelectNode?.(target.id);
+      }
+    }
+  };
+
   return (
     <div style={{ position: "absolute", inset: 0, pointerEvents: "auto", zIndex: 1 }}>
       <canvas
         ref={canvasRef}
+        role="img"
+        aria-label={`Interactive architecture graph canvas displaying ${gpuNodes.length} symbols and ${gpuEdges.length} connections`}
         onMouseMove={handleMouseMove}
         onClick={handleClick}
         style={{
@@ -210,12 +250,48 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
           cursor: hoveredNode ? "pointer" : "default",
         }}
       />
-      {hoveredNode && (
+      {gpuNodes.length > 0 && (
+        <button
+          type="button"
+          className="sr-only-focusable vibe-btn vibe-btn-sm glass-panel"
+          aria-label={
+            activeKeyboardNode
+              ? `Graph symbol ${focusedIndex + 1} of ${gpuNodes.length}: ${activeKeyboardNode.label} (${activeKeyboardNode.kind}). Use arrow keys to browse symbols, press Enter to inspect.`
+              : `Keyboard graph symbol navigator (${gpuNodes.length} symbols). Use arrow keys to browse, Enter to inspect.`
+          }
+          onFocus={handleNavigatorFocus}
+          onBlur={handleNavigatorBlur}
+          onKeyDown={handleNavigatorKeyDown}
+          onClick={() => {
+            const target = gpuNodes[focusedIndex >= 0 ? focusedIndex : 0];
+            if (target) onSelectNode?.(target.id);
+          }}
+          style={{
+            position: "absolute",
+            bottom: 24,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 20,
+            padding: "6px 12px",
+            fontSize: 12,
+          }}
+        >
+          {activeKeyboardNode
+            ? `${activeKeyboardNode.label} (${activeKeyboardNode.kind}) · ${focusedIndex + 1}/${gpuNodes.length} · Arrow keys to browse, Enter to inspect`
+            : `Browse ${gpuNodes.length} graph symbols (Arrow keys, Enter)`}
+        </button>
+      )}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {activeKeyboardNode
+          ? `${activeKeyboardNode.label}, ${activeKeyboardNode.kind}, ${focusedIndex + 1} of ${gpuNodes.length}`
+          : ""}
+      </div>
+      {displayedNode && (
         <div
           style={{
             position: "absolute",
-            left: hoveredNode.x * viewport.zoom + viewport.x + 15,
-            top: hoveredNode.y * viewport.zoom + viewport.y - 15,
+            left: displayedNode.x * viewport.zoom + viewport.x + 15,
+            top: displayedNode.y * viewport.zoom + viewport.y - 15,
             backgroundColor: "rgba(15, 23, 42, 0.95)",
             border: "1px solid rgba(99, 102, 241, 0.5)",
             borderRadius: 6,
@@ -228,8 +304,8 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
             zIndex: 10,
           }}
         >
-          <div style={{ fontWeight: 600 }}>{hoveredNode.label}</div>
-          <div style={{ color: "#94a3b8", fontSize: 10 }}>Kind: {hoveredNode.kind}</div>
+          <div style={{ fontWeight: 600 }}>{displayedNode.label}</div>
+          <div style={{ color: "#94a3b8", fontSize: 10 }}>Kind: {displayedNode.kind}</div>
         </div>
       )}
     </div>

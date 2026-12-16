@@ -3,6 +3,7 @@ import axios from "axios";
 import { ArrowRight, Bookmark, GitBranch, GitFork, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { IconButton, LabeledField, ToggleButton, ToggleGroup } from "../../../components/ui";
 import type {
   RawGraphNode,
   ReachableSymbolsResponse,
@@ -229,70 +230,83 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
 
         {savedTraces.length > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <select
-              value={selectedSavedId}
-              onChange={handleSelectSaved}
-              className="vibe-input"
-              style={{
-                fontSize: "11px",
-                padding: "0 8px",
-                height: "var(--control-height-sm)",
-                background: "rgba(16, 185, 129, 0.1)",
-                borderColor: "rgba(16, 185, 129, 0.3)",
-                color: "#6ee7b7",
-                cursor: "pointer",
-                maxWidth: 160,
-              }}
-              title="Saved Architectural Traces"
-            >
-              <option value="">★ Bookmarks ({savedTraces.length})</option>
-              {savedTraces.map((t) => (
-                <option key={t.id} value={String(t.id)}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+            <LabeledField label="Saved Architectural Traces" visuallyHidden>
+              {(fieldId) => (
+                <select
+                  id={fieldId}
+                  value={selectedSavedId}
+                  onChange={handleSelectSaved}
+                  className="vibe-input"
+                  style={{
+                    fontSize: "11px",
+                    padding: "0 8px",
+                    height: "var(--control-height-sm)",
+                    background: "rgba(16, 185, 129, 0.1)",
+                    borderColor: "rgba(16, 185, 129, 0.3)",
+                    color: "#6ee7b7",
+                    cursor: "pointer",
+                    maxWidth: 160,
+                  }}
+                  title="Saved Architectural Traces"
+                >
+                  <option value="">★ Bookmarks ({savedTraces.length})</option>
+                  {savedTraces.map((t) => (
+                    <option key={t.id} value={String(t.id)}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </LabeledField>
             {selectedSavedId && (
-              <button
-                type="button"
+              <IconButton
+                label="Delete saved bookmark"
                 onClick={handleDeleteSaved}
                 className="vibe-btn vibe-btn-icon-sm"
                 style={{ color: "#f87171" }}
-                title="Delete saved bookmark"
-              >
-                <Trash2 size={12} />
-              </button>
+                icon={<Trash2 size={12} />}
+              />
             )}
           </div>
         )}
 
-        <input
-          list="vibetrace-from-symbols"
-          className="vibe-input"
-          style={{
-            width: 155,
-            padding: "0 8px",
-            height: "var(--control-height-sm)",
-            fontSize: "12px",
-          }}
-          placeholder="From symbol..."
-          value={fromSymbol}
-          onChange={(e) => setFromSymbol(e.target.value)}
-        />
-        <ArrowRight size={13} style={{ opacity: 0.6 }} />
-        <input
-          list="vibetrace-to-symbols"
-          className="vibe-input"
-          style={{
-            width: 155,
-            padding: "0 8px",
-            height: "var(--control-height-sm)",
-            fontSize: "12px",
-          }}
-          placeholder="To symbol..."
-          value={toSymbol}
-          onChange={(e) => setToSymbol(e.target.value)}
-        />
+        <LabeledField label="From symbol" visuallyHidden>
+          {(fieldId) => (
+            <input
+              id={fieldId}
+              list="vibetrace-from-symbols"
+              className="vibe-input"
+              style={{
+                width: 155,
+                padding: "0 8px",
+                height: "var(--control-height-sm)",
+                fontSize: "12px",
+              }}
+              placeholder="From symbol..."
+              value={fromSymbol}
+              onChange={(e) => setFromSymbol(e.target.value)}
+            />
+          )}
+        </LabeledField>
+        <ArrowRight size={13} style={{ opacity: 0.6 }} aria-hidden="true" />
+        <LabeledField label="To symbol" visuallyHidden>
+          {(fieldId) => (
+            <input
+              id={fieldId}
+              list="vibetrace-to-symbols"
+              className="vibe-input"
+              style={{
+                width: 155,
+                padding: "0 8px",
+                height: "var(--control-height-sm)",
+                fontSize: "12px",
+              }}
+              placeholder="To symbol..."
+              value={toSymbol}
+              onChange={(e) => setToSymbol(e.target.value)}
+            />
+          )}
+        </LabeledField>
 
         <datalist id="vibetrace-from-symbols">
           {symbolOptions.map((sym) => (
@@ -338,14 +352,12 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
         )}
 
         {(activeTrace || traceError) && (
-          <button
-            type="button"
+          <IconButton
+            label="Clear tracepath"
             onClick={handleClear}
             className="vibe-btn vibe-btn-icon-sm"
-            title="Clear tracepath"
-          >
-            <X size={13} />
-          </button>
+            icon={<X size={13} />}
+          />
         )}
       </form>
 
@@ -432,14 +444,18 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
             borderRadius: 6,
           }}
         >
-          <span style={{ fontSize: "11px", color: "#fbbf24" }}>Bookmark Name:</span>
-          <input
-            className="vibe-input"
-            style={{ width: 180, fontSize: "11px", padding: "3px 8px" }}
-            placeholder="e.g. AuthToDBFlow"
-            value={saveName}
-            onChange={(e) => setSaveName(e.target.value)}
-          />
+          <LabeledField label="Bookmark Name:" labelStyle={{ fontSize: "11px", color: "#fbbf24" }}>
+            {(fieldId) => (
+              <input
+                id={fieldId}
+                className="vibe-input"
+                style={{ width: 180, fontSize: "11px", padding: "3px 8px" }}
+                placeholder="e.g. AuthToDBFlow"
+                value={saveName}
+                onChange={(e) => setSaveName(e.target.value)}
+              />
+            )}
+          </LabeledField>
           <button
             type="submit"
             className="vibe-btn vibe-btn-sm"
@@ -454,9 +470,10 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
           >
             Save
           </button>
-          <button
-            type="button"
+          <IconButton
+            label="Cancel bookmark"
             onClick={() => setShowSavePrompt(false)}
+            icon={<X size={13} />}
             style={{
               background: "transparent",
               border: "none",
@@ -464,9 +481,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
               cursor: "pointer",
               padding: "2px",
             }}
-          >
-            <X size={13} />
-          </button>
+          />
         </form>
       )}
 
@@ -486,28 +501,34 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
           <span style={{ fontSize: "11px", color: "var(--text-dim)", fontWeight: 600 }}>
             Alternative Routes ({activeTrace.paths.length}):
           </span>
-          {activeTrace.paths.map((p, idx) => {
-            const isSelected = (activeTrace.activeRouteIndex ?? selectedRouteIdx) === idx;
-            const routeColor = idx === 1 ? "#f59e0b" : idx === 2 ? "#ec4899" : "#6366f1";
-            return (
-              <button
-                key={p.map((h) => `${h.from_node.id}->${h.to_node.id}`).join("|")}
-                type="button"
-                onClick={() => selectRoute(idx)}
-                className={`vibe-btn vibe-btn-sm ${isSelected ? "vibe-btn-active" : ""}`}
-                style={{
-                  fontSize: "11px",
-                  padding: "2px 8px",
-                  background: isSelected ? routeColor : "rgba(255, 255, 255, 0.06)",
-                  borderColor: isSelected ? routeColor : "rgba(255, 255, 255, 0.12)",
-                  color: isSelected ? "#ffffff" : "var(--text-main)",
-                  fontWeight: isSelected ? 700 : 500,
-                }}
-              >
-                Route {idx + 1} ({p.length} {p.length === 1 ? "hop" : "hops"})
-              </button>
-            );
-          })}
+          <ToggleGroup
+            label="Alternative Routes"
+            className=""
+            style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+          >
+            {activeTrace.paths.map((p, idx) => {
+              const isSelected = (activeTrace.activeRouteIndex ?? selectedRouteIdx) === idx;
+              const routeColor = idx === 1 ? "#f59e0b" : idx === 2 ? "#ec4899" : "#6366f1";
+              return (
+                <ToggleButton
+                  key={p.map((h) => `${h.from_node.id}->${h.to_node.id}`).join("|")}
+                  pressed={isSelected}
+                  onClick={() => selectRoute(idx)}
+                  className={`vibe-btn vibe-btn-sm ${isSelected ? "vibe-btn-active" : ""}`}
+                  style={{
+                    fontSize: "11px",
+                    padding: "2px 8px",
+                    background: isSelected ? routeColor : "rgba(255, 255, 255, 0.06)",
+                    borderColor: isSelected ? routeColor : "rgba(255, 255, 255, 0.12)",
+                    color: isSelected ? "#ffffff" : "var(--text-main)",
+                    fontWeight: isSelected ? 700 : 500,
+                  }}
+                >
+                  Route {idx + 1} ({p.length} {p.length === 1 ? "hop" : "hops"})
+                </ToggleButton>
+              );
+            })}
+          </ToggleGroup>
         </div>
       )}
 

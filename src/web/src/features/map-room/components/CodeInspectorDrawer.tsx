@@ -3,6 +3,7 @@ import axios from "axios";
 import { ArrowDownRight, ArrowUpRight, Code2, FileCode, Network, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
+import { IconButton } from "../../../components/ui";
 import type { RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
 import { CallerGuardBadge } from "./CallerGuardBadge";
 import { QualityAuditCard } from "./QualityAuditCard";
@@ -129,6 +130,17 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
     };
   }, [apiUrl, targetNode]);
 
+  useEffect(() => {
+    if (!selectedElement || !targetNode) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedElement, targetNode, onClose]);
+
   if (!selectedElement || !targetNode) return null;
 
   return (
@@ -182,9 +194,10 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
+        <IconButton
+          label="Close code inspector"
           onClick={onClose}
+          icon={<X size={15} />}
           style={{
             background: "transparent",
             border: "none",
@@ -192,9 +205,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
             cursor: "pointer",
             padding: 4,
           }}
-        >
-          <X size={15} />
-        </button>
+        />
       </div>
 
       <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>

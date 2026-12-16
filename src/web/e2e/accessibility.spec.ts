@@ -1,0 +1,557 @@
+import { expect, type Page, test } from "@playwright/test";
+
+const mockNodes = [
+  {
+    id: "node-app",
+    name: "App",
+    qualified_name: "src.App",
+    kind: "function",
+    file_path: "src/web/src/App.tsx",
+    start_line: 31,
+    end_line: 120,
+    docstring: "Root application component.",
+  },
+  {
+    id: "node-drawer",
+    name: "CodeInspectorDrawer",
+    qualified_name: "src.CodeInspectorDrawer",
+    kind: "function",
+    file_path: "src/web/src/features/map-room/components/CodeInspectorDrawer.tsx",
+    start_line: 34,
+    end_line: 140,
+    docstring: "Displays code details for a selected symbol.",
+  },
+  {
+    id: "node-endpoint",
+    name: "get_graph",
+    qualified_name: "api.get_graph",
+    kind: "endpoint",
+    file_path: "src/vibetrace/server_api.py",
+    start_line: 10,
+    end_line: 45,
+    docstring: "Returns the architecture graph.",
+  },
+];
+
+const mockEdges = [
+  {
+    from_node_id: "node-app",
+    to_node_id: "node-drawer",
+    relation_type: "calls",
+    call_line: 80,
+  },
+  {
+    from_node_id: "node-endpoint",
+    to_node_id: "node-app",
+    relation_type: "routes",
+    call_line: 22,
+  },
+];
+
+async function mockVibeTraceApis(page: Page) {
+  await page.route("**/api/graph**", async (route) => {
+    await route.fulfill({ json: { nodes: mockNodes, edges: mockEdges } });
+  });
+
+  await page.route("**/api/project**", async (route) => {
+    await route.fulfill({
+      json: {
+        project_name: "VibeTrace",
+        is_federated: false,
+        member_count: 1,
+        storage: "sqlite",
+        cross_repo_link_count: 0,
+        members: [{ name: "VibeTrace", exists: true, node_count: 3 }],
+      },
+    });
+  });
+
+  await page.route("**/api/saved-traces**", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        json: [
+          {
+            id: 1,
+            name: "AppToDrawer",
+            from_symbol: "src.App",
+            to_symbol: "src.CodeInspectorDrawer",
+          },
+        ],
+      });
+    } else {
+      await route.fulfill({ json: { ok: true } });
+    }
+  });
+
+  await page.route("**/api/reachable**", async (route) => {
+    await route.fulfill({ json: { reachable_symbols: ["src.CodeInspectorDrawer"] } });
+  });
+
+  await page.route("**/api/trace**", async (route) => {
+    await route.fulfill({
+      json: {
+        found: true,
+        from_symbol: "src.App",
+        to_symbol: "src.CodeInspectorDrawer",
+        node_ids: ["node-app", "node-drawer"],
+        activeRouteIndex: 0,
+        hops: [
+          {
+            step_index: 1,
+            from_node: mockNodes[0],
+            to_node: mockNodes[1],
+            call_line: 80,
+          },
+        ],
+        paths: [
+          [
+            {
+              step_index: 1,
+              from_node: mockNodes[0],
+              to_node: mockNodes[1],
+              call_line: 80,
+            },
+          ],
+          [
+            {
+              step_index: 1,
+              from_node: mockNodes[2],
+              to_node: mockNodes[0],
+              call_line: 22,
+            },
+            {
+              step_index: 2,
+              from_node: mockNodes[0],
+              to_node: mockNodes[1],
+              call_line: 80,
+            },
+          ],
+        ],
+        split_points: [],
+      },
+    });
+  });
+
+  await page.route("**/api/source**", async (route) => {
+    await route.fulfill({
+      json: {
+        file_path: "src/web/src/App.tsx",
+        start_line: 30,
+        end_line: 35,
+        source_code: "30: export default function App() {\n31:   return <main />;\n32: }",
+      },
+    });
+  });
+
+  await page.route("**/api/vibe/guard**", async (route) => {
+    await route.fulfill({
+      json: {
+        found: true,
+        symbol: "App",
+        total_callers: 1,
+        callers: [
+          {
+            caller_name: "get_graph",
+            caller_file: "src/vibetrace/server_api.py",
+            call_line: 22,
+            call_snippet: "App()",
+          },
+        ],
+        safety_advisory: "1 caller",
+      },
+    });
+  });
+
+  await page.route("**/api/splits/audit**", async (route) => {
+    await route.fulfill({
+      json: {
+        total_splits: 1,
+        approved_count: 0,
+        modified_count: 0,
+        new_unapproved_count: 1,
+        splits: [
+          {
+            node_id: "node-app",
+            symbol: "App",
+            qualified_name: "src.App",
+            file_path: "src/web/src/App.tsx",
+            start_line: 31,
+            end_line: 120,
+            code_hash: "abcdef1234567890",
+            branches_count: 2,
+            branches: [
+              {
+                target_name: "CodeInspectorDrawer",
+                target_file: "src/web/src/features/map-room/components/CodeInspectorDrawer.tsx",
+                relation_type: "calls",
+                call_line: 80,
+              },
+            ],
+            status: "NEW_UNAPPROVED",
+          },
+        ],
+      },
+    });
+  });
+
+  await page.route("**/api/security/audit**", async (route) => {
+    await route.fulfill({
+      json: {
+        total_findings: 0,
+        critical_count: 0,
+        high_count: 0,
+        medium_count: 0,
+        low_count: 0,
+        unapproved_count: 0,
+        modified_count: 0,
+        approved_count: 0,
+        findings: [],
+      },
+    });
+  });
+
+  await page.route("**/api/quality/audit**", async (route) => {
+    await route.fulfill({ json: { findings: [], complexities: [] } });
+  });
+
+  await page.route("**/api/review**", async (route) => {
+    await route.fulfill({
+      json: {
+        passed: false,
+        scope: "changed",
+        changed_files: ["src/web/src/App.tsx"],
+        unapproved_security_count: 1,
+        modified_security_count: 0,
+        total_security_count: 1,
+        new_splits_count: 1,
+        modified_splits_count: 0,
+        total_splits_count: 1,
+        approved_splits_count: 0,
+        modified_symbols_with_callers: 1,
+        coverage_gate: {
+          passed: false,
+          enforced: true,
+          threshold_pct: 80,
+          ast_symbol_coverage_pct: 72,
+          effective_coverage_pct: 72,
+          total_target_symbols: 25,
+          tested_symbols_count: 18,
+          coverage_source: "ast_call_graph",
+          untested_symbols: [
+            { symbol: "App", file_path: "src/web/src/App.tsx", start_line: 31 },
+            {
+              symbol: "CodeInspectorDrawer",
+              file_path: "src/web/src/features/map-room/components/CodeInspectorDrawer.tsx",
+              start_line: 34,
+            },
+          ],
+        },
+        all_splits: [
+          {
+            node_id: "node-app",
+            symbol: "App",
+            qualified_name: "src.App",
+            file_path: "src/web/src/App.tsx",
+            start_line: 31,
+            end_line: 120,
+            code_hash: "abcdef12",
+            branches_count: 2,
+            status: "NEW_UNAPPROVED",
+          },
+        ],
+        all_security_findings: [
+          {
+            id: "SEC-1",
+            rule_id: "ts:CWE-79",
+            cwe_id: "CWE-79",
+            category: "package_cve",
+            severity: "HIGH",
+            title: "Example Vulnerability",
+            message: "Check input sanitization.",
+            file_path: "src/web/src/App.tsx",
+            start_line: 42,
+            end_line: 45,
+            code_hash: "deadbeef",
+            status: "UNAPPROVED",
+            symbol_name: "App",
+          },
+        ],
+        actions_required: ["Add unit tests for App"],
+      },
+    });
+  });
+
+  await page.route("**/api/docs/catalogs**", async (route) => {
+    await route.fulfill({
+      json: [
+        {
+          name: "architecture",
+          scope: "local",
+          paths: ["docs/ARCHITECTURE.md"],
+          doc_count: 4,
+          chunk_count: 12,
+        },
+      ],
+    });
+  });
+
+  await page.route("**/api/docs/search**", async (route) => {
+    await route.fulfill({
+      json: [
+        {
+          id: "chunk-1",
+          scope: "local",
+          catalog: "architecture",
+          score: 0.9421,
+          file_path: "docs/ARCHITECTURE.md",
+          start_line: 1,
+          end_line: 40,
+          heading_path: "Architecture > Map Room",
+          content: "VibeTrace architecture documentation. ".repeat(15),
+          match_sources: ["semantic"],
+        },
+      ],
+    });
+  });
+}
+
+test.describe("Accessible UI primitives, keyboard navigation, and landmarks", () => {
+  test("verifies workspace tablist keyboard nav, landmarks, and single h1 per workspace", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const mapTab = page.getByRole("tab", { name: "Map Room" });
+    const gateTab = page.getByRole("tab", { name: "Quality Gate" });
+    const docsTab = page.getByRole("tab", { name: "Docs" });
+
+    // Map Room active: single main landmark, single h1, roving tabIndex, linked tabpanel
+    await expect(mapTab).toHaveAttribute("aria-selected", "true");
+    await expect(mapTab).toHaveAttribute("tabindex", "0");
+    await expect(gateTab).toHaveAttribute("tabindex", "-1");
+    await expect(docsTab).toHaveAttribute("tabindex", "-1");
+    await expect(page.locator("main")).toHaveCount(1);
+    await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(page.getByRole("tabpanel", { name: "Map Room" })).toBeVisible();
+
+    // ArrowRight -> Quality Gate
+    await mapTab.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(gateTab).toBeFocused();
+    await expect(gateTab).toHaveAttribute("aria-selected", "true");
+    await expect(gateTab).toHaveAttribute("tabindex", "0");
+    await expect(page.locator("main")).toHaveCount(1);
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Unified AI Quality Gate" })
+    ).toBeVisible();
+    await expect(page.getByRole("tabpanel", { name: "Quality Gate" })).toBeVisible();
+
+    // Verify ProgressBar semantics on Test Coverage Gate
+    const progressBar = page.getByRole("progressbar", { name: /Test coverage gate/i });
+    await expect(progressBar).toHaveAttribute("aria-valuenow", "72");
+    await expect(progressBar).toHaveAttribute("aria-valuemin", "0");
+    await expect(progressBar).toHaveAttribute("aria-valuemax", "100");
+
+    // Verify scope ToggleButtons expose aria-pressed
+    const changedBtn = page.getByRole("button", { name: /Changed Code/i });
+    const fullBtn = page.getByRole("button", { name: "Full Repository" });
+    await expect(changedBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(fullBtn).toHaveAttribute("aria-pressed", "false");
+
+    // Verify DashboardTriageTables tablist keyboard nav (ArrowRight, End, Home)
+    const untestedTab = page.getByRole("tab", { name: /Untested Symbols/i });
+    const splitsTab = page.getByRole("tab", { name: /Architectural Splits/i });
+    const checklistTab = page.getByRole("tab", { name: /AI Remediation Checklist/i });
+    await untestedTab.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(splitsTab).toBeFocused();
+    await expect(splitsTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: /Unapproved/i })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+
+    await page.keyboard.press("End");
+    await expect(checklistTab).toBeFocused();
+    await expect(checklistTab).toHaveAttribute("aria-selected", "true");
+
+    await page.keyboard.press("Home");
+    await expect(untestedTab).toBeFocused();
+    await expect(untestedTab).toHaveAttribute("aria-selected", "true");
+
+    // Verify triage filter input has a programmatic label persisting after text entry
+    const triageFilter = page.getByLabel("Filter symbols or files");
+    await triageFilter.fill("App");
+    await expect(triageFilter).toHaveValue("App");
+    await expect(page.getByRole("button", { name: "Clear triage filter" })).toBeVisible();
+
+    // End on workspace tablist -> Docs
+    await gateTab.focus();
+    await page.keyboard.press("End");
+    await expect(docsTab).toBeFocused();
+    await expect(docsTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("main")).toHaveCount(1);
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expect(page.getByRole("tabpanel", { name: "Docs" })).toBeVisible();
+
+    // Verify Docs search label, scope toggles, and DocChunkCard disclosure
+    const docsSearch = page.getByLabel("Search documentation");
+    await expect(docsSearch).toBeVisible();
+    const allScopeBtn = page.getByRole("button", { name: "ALL", exact: true });
+    await expect(allScopeBtn).toHaveAttribute("aria-pressed", "true");
+
+    const expandChunkBtn = page.getByRole("button", { name: /Expand docs\/ARCHITECTURE\.md/i });
+    await expect(expandChunkBtn).toHaveAttribute("aria-expanded", "false");
+    await expandChunkBtn.click();
+    const collapseChunkBtn = page.getByRole("button", { name: /Collapse docs\/ARCHITECTURE\.md/i });
+    await expect(collapseChunkBtn).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(expandChunkBtn).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("verifies Map Room icon buttons, form labels, disclosures, toggles, and WebGPU keyboard nav", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // MapHeader: Search input label + clear IconButton
+    const symbolSearch = page.getByLabel("Search symbols");
+    await symbolSearch.fill("App");
+    await expect(symbolSearch).toHaveValue("App");
+    const clearSymbolSearch = page.getByRole("button", { name: "Clear symbol search" });
+    await clearSymbolSearch.click();
+    await expect(symbolSearch).toHaveValue("");
+
+    // MapHeader: Project dropdown disclosure + Escape dismissal
+    const projectBtn = page.getByRole("button", { name: /VibeTrace/i });
+    await expect(projectBtn).toHaveAttribute("aria-expanded", "false");
+    await projectBtn.click();
+    await expect(projectBtn).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(projectBtn).toHaveAttribute("aria-expanded", "false");
+
+    // MapHeader: View mode toggles, Follow AI Agent, GPU Turbo
+    await expect(page.getByRole("button", { name: "Hierarchical Explorer" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    const followAgentBtn = page.getByRole("button", { name: "Follow AI Agent" });
+    await expect(followAgentBtn).toHaveAttribute("aria-pressed", "true");
+    await followAgentBtn.click();
+    await expect(followAgentBtn).toHaveAttribute("aria-pressed", "false");
+    await followAgentBtn.click();
+    await expect(followAgentBtn).toHaveAttribute("aria-pressed", "true");
+    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+    await expect(gpuToggle).toHaveAttribute("aria-pressed", "false");
+
+    // TreeSidebar: Open via IconButton, verify filter label, kind chips, tree disclosures, row IconButtons
+    const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
+    const isPressed = await sidebarToggle.getAttribute("aria-pressed");
+    if (isPressed !== "true") {
+      await sidebarToggle.click();
+    }
+    await expect(page.getByRole("button", { name: "Close Hierarchy Sidebar" })).toBeVisible();
+    const treeFilter = page.getByLabel("Filter files or symbols");
+    await treeFilter.fill("App");
+    await expect(page.getByRole("button", { name: "Clear hierarchy filter" })).toBeVisible();
+    await page.getByRole("button", { name: "Clear hierarchy filter" }).click();
+
+    await expect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    const hideOrShowApp = page.getByRole("button", { name: /(Hide|Show) App on canvas/i }).first();
+    await expect(hideOrShowApp).toHaveAttribute("aria-pressed", /(true|false)/);
+    await expect(
+      page.getByRole("button", { name: "Expand connections for App" }).first()
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Close Hierarchy Sidebar" }).click();
+
+    // FilterPanel: disclosure + accordion aria-expanded + layout ToggleButtons
+    const filterToggle = page.getByRole("button", { name: /Layout & Filters/i });
+    await expect(filterToggle).toHaveAttribute("aria-expanded", "false");
+    await filterToggle.click();
+    const hideFilterBtn = page.getByRole("button", { name: "Hide" });
+    await expect(hideFilterBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("button", { name: "Architecture Map" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await hideFilterBtn.click();
+
+    // TracePathBar: labeled select, From/To inputs, Trace, Save bookmark, cancel IconButton, route toggles
+    const savedSelect = page.getByLabel("Saved Architectural Traces");
+    await expect(savedSelect).toBeVisible();
+    await page.getByLabel("From symbol").fill("src.App");
+    await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+
+    await expect(page.getByRole("button", { name: /Route 1/i })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await expect(page.getByRole("button", { name: /Route 2/i })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+    await expect(page.getByRole("button", { name: "Clear tracepath" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Clear Trace (Return to Architecture Map)" })
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Save" }).click();
+    const bookmarkInput = page.getByLabel("Bookmark Name:");
+    await bookmarkInput.fill("MyTrace");
+    await expect(bookmarkInput).toHaveValue("MyTrace");
+    await page.getByRole("button", { name: "Cancel bookmark" }).click();
+    await page.getByRole("button", { name: "Clear tracepath" }).click();
+
+    // WebGPUCanvas: Enable GPU Turbo, verify role="img" + aria-label, keyboard-select node -> opens CodeInspectorDrawer
+    await gpuToggle.click();
+    await expect(page.getByRole("button", { name: /GPU \(/i })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    const gpuCanvas = page.locator("canvas[role='img']");
+    await expect(gpuCanvas).toHaveAttribute("aria-label", /Interactive architecture graph canvas/i);
+
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(navigatorBtn).toHaveAttribute("aria-label", /Graph symbol 2 of 3/i);
+    await page.keyboard.press("Home");
+    await expect(navigatorBtn).toHaveAttribute("aria-label", /Graph symbol 1 of 3: App/i);
+    await page.keyboard.press("Enter");
+
+    // CodeInspectorDrawer: named close IconButton, CallerGuardBadge, SplitAuditCard disclosure & rationale input, Escape closes drawer
+    const closeInspector = page.getByRole("button", { name: "Close code inspector" });
+    await expect(closeInspector).toBeVisible();
+
+    const callerGuardBtn = page.getByRole("button", { name: /Caller Guard:/i });
+    await expect(callerGuardBtn).toHaveAttribute("aria-expanded", "false");
+    await callerGuardBtn.click();
+    await expect(callerGuardBtn).toHaveAttribute("aria-expanded", "true");
+
+    const splitBtn = page.getByRole("button", { name: /Split: 2 Routes/i });
+    await expect(splitBtn).toHaveAttribute("aria-expanded", "false");
+    await splitBtn.click();
+    await expect(splitBtn).toHaveAttribute("aria-expanded", "true");
+
+    await page.getByRole("button", { name: "Approve Split" }).click();
+    const rationaleInput = page.getByLabel("Review rationale");
+    await rationaleInput.fill("Verified architecture");
+    await expect(rationaleInput).toHaveValue("Verified architecture");
+
+    // Close inspector via Escape
+    await closeInspector.focus();
+    await page.keyboard.press("Escape");
+    await expect(closeInspector).toHaveCount(0);
+  });
+});

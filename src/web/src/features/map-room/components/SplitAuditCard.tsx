@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
+import { Disclosure, LabeledField } from "../../../components/ui";
 
 interface BranchDetail {
   target_name: string;
@@ -155,219 +156,233 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
   }
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-        padding: "8px 10px",
-        borderRadius: 8,
-        background: "rgba(15, 23, 42, 0.65)",
-        border: `1px solid ${badgeBorder}`,
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setExpanded(!expanded)}
+    <Disclosure open={expanded} onOpenChange={setExpanded} closeOnEscape>
+      {({ open, triggerProps, panelProps, containerProps }) => (
+        <div
+          {...containerProps}
           style={{
             display: "flex",
-            alignItems: "center",
+            flexDirection: "column",
             gap: 6,
-            background: badgeBg,
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "rgba(15, 23, 42, 0.65)",
             border: `1px solid ${badgeBorder}`,
-            color: badgeColor,
-            padding: "4px 8px",
-            borderRadius: 6,
-            fontSize: "11px",
-            fontWeight: 600,
-            cursor: "pointer",
           }}
         >
-          {isApproved ? (
-            <ShieldCheck size={14} />
-          ) : isModified ? (
-            <AlertTriangle size={14} />
-          ) : isRisk ? (
-            <ShieldAlert size={14} />
-          ) : (
-            <GitFork size={14} />
-          )}
-          <span>{statusText}</span>
-          {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-        </button>
-
-        {!isApproved && !showPrompt && (
-          <button
-            type="button"
-            onClick={() => setShowPrompt(true)}
+          <div
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 4,
-              fontSize: "11px",
-              padding: "4px 8px",
-              borderRadius: 6,
-              background: "#4f46e5",
-              color: "#fff",
-              border: "none",
-              cursor: "pointer",
-              fontWeight: 500,
-            }}
-          >
-            <Check size={12} />
-            <span>{isModified ? "Re-Approve" : "Approve Split"}</span>
-          </button>
-        )}
-      </div>
-
-      {showPrompt && (
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-            padding: "8px",
-            borderRadius: 6,
-            background: "rgba(0, 0, 0, 0.5)",
-            border: "1px solid rgba(255, 255, 255, 0.1)",
-          }}
-        >
-          <div style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-            Approve SHA-256 baseline (<code>{split.code_hash.slice(0, 8)}</code>
-            ):
-          </div>
-          <input
-            type="text"
-            value={rationale}
-            onChange={(e) => setRationale(e.target.value)}
-            placeholder="Review rationale..."
-            style={{
-              padding: "4px 8px",
-              fontSize: "11px",
-              borderRadius: 4,
-              background: "rgba(255, 255, 255, 0.08)",
-              border: "1px solid rgba(255, 255, 255, 0.15)",
-              color: "#f8fafc",
-            }}
-          />
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "flex-end",
-              gap: 6,
-              marginTop: 2,
+              justifyContent: "space-between",
             }}
           >
             <button
-              type="button"
-              onClick={() => setShowPrompt(false)}
+              {...triggerProps}
               style={{
-                background: "transparent",
-                border: "none",
-                color: "var(--text-dim)",
-                fontSize: "11px",
-                cursor: "pointer",
-                padding: "2px 6px",
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={approving}
-              onClick={handleApprove}
-              style={{
-                background: "#10b981",
-                border: "none",
-                borderRadius: 4,
-                color: "#fff",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                background: badgeBg,
+                border: `1px solid ${badgeBorder}`,
+                color: badgeColor,
+                padding: "4px 8px",
+                borderRadius: 6,
                 fontSize: "11px",
                 fontWeight: 600,
-                padding: "3px 8px",
-                cursor: approving ? "wait" : "pointer",
+                cursor: "pointer",
               }}
             >
-              {approving ? "Saving..." : "Confirm Baseline"}
+              {isApproved ? (
+                <ShieldCheck size={14} aria-hidden="true" />
+              ) : isModified ? (
+                <AlertTriangle size={14} aria-hidden="true" />
+              ) : isRisk ? (
+                <ShieldAlert size={14} aria-hidden="true" />
+              ) : (
+                <GitFork size={14} aria-hidden="true" />
+              )}
+              <span>{statusText}</span>
+              {open ? (
+                <ChevronUp size={12} aria-hidden="true" />
+              ) : (
+                <ChevronDown size={12} aria-hidden="true" />
+              )}
             </button>
-          </div>
-        </div>
-      )}
 
-      {isApproved && split.rationale && (
-        <div
-          style={{
-            fontSize: "10.5px",
-            color: "#94a3b8",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          <span>Rationale: {split.rationale}</span>
-          <span style={{ color: "#64748b" }}>({split.code_hash.slice(0, 8)})</span>
-        </div>
-      )}
-
-      {expanded && (
-        <div
-          style={{
-            maxHeight: "130px",
-            overflowY: "auto",
-            display: "flex",
-            flexDirection: "column",
-            gap: 4,
-            padding: "6px",
-            background: "rgba(0, 0, 0, 0.4)",
-            borderRadius: 6,
-            border: "1px solid rgba(255, 255, 255, 0.06)",
-            fontSize: "10.5px",
-          }}
-        >
-          <div
-            style={{
-              color: "var(--text-dim)",
-              fontWeight: 600,
-              fontSize: "10px",
-              marginBottom: 2,
-            }}
-          >
-            DISPATCH TARGETS ({split.branches.length})
+            {!isApproved && !showPrompt && (
+              <button
+                type="button"
+                onClick={() => setShowPrompt(true)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  fontSize: "11px",
+                  padding: "4px 8px",
+                  borderRadius: 6,
+                  background: "#4f46e5",
+                  color: "#fff",
+                  border: "none",
+                  cursor: "pointer",
+                  fontWeight: 500,
+                }}
+              >
+                <Check size={12} aria-hidden="true" />
+                <span>{isModified ? "Re-Approve" : "Approve Split"}</span>
+              </button>
+            )}
           </div>
-          {split.branches.map((b) => (
+
+          {showPrompt && (
             <div
-              key={`${b.target_file}:${b.target_name}:${b.call_line ?? 0}`}
               style={{
                 display: "flex",
                 flexDirection: "column",
-                borderLeft: "2px solid #6366f1",
-                paddingLeft: 6,
+                gap: 6,
+                padding: "8px",
+                borderRadius: 6,
+                background: "rgba(0, 0, 0, 0.5)",
+                border: "1px solid rgba(255, 255, 255, 0.1)",
+              }}
+            >
+              <div style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+                Approve SHA-256 baseline (<code>{split.code_hash.slice(0, 8)}</code>
+                ):
+              </div>
+              <LabeledField label="Review rationale" visuallyHidden>
+                {(fieldId) => (
+                  <input
+                    id={fieldId}
+                    type="text"
+                    value={rationale}
+                    onChange={(e) => setRationale(e.target.value)}
+                    placeholder="Review rationale..."
+                    style={{
+                      padding: "4px 8px",
+                      fontSize: "11px",
+                      borderRadius: 4,
+                      background: "rgba(255, 255, 255, 0.08)",
+                      border: "1px solid rgba(255, 255, 255, 0.15)",
+                      color: "#f8fafc",
+                    }}
+                  />
+                )}
+              </LabeledField>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: 6,
+                  marginTop: 2,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowPrompt(false)}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: "var(--text-dim)",
+                    fontSize: "11px",
+                    cursor: "pointer",
+                    padding: "2px 6px",
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={approving}
+                  onClick={handleApprove}
+                  style={{
+                    background: "#10b981",
+                    border: "none",
+                    borderRadius: 4,
+                    color: "#fff",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    padding: "3px 8px",
+                    cursor: approving ? "wait" : "pointer",
+                  }}
+                >
+                  {approving ? "Saving..." : "Confirm Baseline"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isApproved && split.rationale && (
+            <div
+              style={{
+                fontSize: "10.5px",
+                color: "#94a3b8",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <span>Rationale: {split.rationale}</span>
+              <span style={{ color: "#64748b" }}>({split.code_hash.slice(0, 8)})</span>
+            </div>
+          )}
+
+          {open && (
+            <div
+              {...panelProps}
+              style={{
+                maxHeight: "130px",
+                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                padding: "6px",
+                background: "rgba(0, 0, 0, 0.4)",
+                borderRadius: 6,
+                border: "1px solid rgba(255, 255, 255, 0.06)",
+                fontSize: "10.5px",
               }}
             >
               <div
                 style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  color: "#cbd5e1",
+                  color: "var(--text-dim)",
+                  fontWeight: 600,
+                  fontSize: "10px",
+                  marginBottom: 2,
                 }}
               >
-                <span>{b.target_name}</span>
-                <span style={{ color: "#818cf8" }}>{b.relation_type}</span>
+                DISPATCH TARGETS ({split.branches.length})
               </div>
-              <span style={{ color: "#64748b", fontSize: "9.5px" }}>
-                {b.target_file}
-                {b.call_line ? `:L${b.call_line}` : ""}
-              </span>
+              {split.branches.map((b) => (
+                <div
+                  key={`${b.target_file}:${b.target_name}:${b.call_line ?? 0}`}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    borderLeft: "2px solid #6366f1",
+                    paddingLeft: 6,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      color: "#cbd5e1",
+                    }}
+                  >
+                    <span>{b.target_name}</span>
+                    <span style={{ color: "#818cf8" }}>{b.relation_type}</span>
+                  </div>
+                  <span style={{ color: "#64748b", fontSize: "9.5px" }}>
+                    {b.target_file}
+                    {b.call_line ? `:L${b.call_line}` : ""}
+                  </span>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       )}
-    </div>
+    </Disclosure>
   );
 };

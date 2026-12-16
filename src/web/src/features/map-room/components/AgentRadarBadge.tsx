@@ -1,5 +1,6 @@
 import { Radio } from "lucide-react";
 import type React from "react";
+import { ToggleButton } from "../../../components/ui";
 import type { AgentFocusEvent } from "../types";
 
 interface AgentRadarBadgeProps {
@@ -15,15 +16,15 @@ export const AgentRadarBadge: React.FC<AgentRadarBadgeProps> = ({
 }) => {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-      <button
-        type="button"
+      <ToggleButton
+        pressed={followAgent}
         onClick={() => onToggleFollow(!followAgent)}
         className={`vibe-btn ${followAgent ? "vibe-btn-agent-active" : ""}`}
         title="Automatically focus and highlight symbols queried by AI Agents via MCP/CLI"
       >
-        <Radio size={14} color={followAgent ? "#10b981" : "#94a3b8"} />
+        <Radio size={14} color={followAgent ? "#10b981" : "#94a3b8"} aria-hidden="true" />
         <span>Follow AI Agent</span>
-      </button>
+      </ToggleButton>
 
       {followAgent && lastAgentEvent && (
         <span
