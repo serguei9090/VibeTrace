@@ -7,6 +7,7 @@ databases, vector backends, and indexing behavior.
 
 from __future__ import annotations
 
+import json
 import os
 import tomllib
 from pathlib import Path
@@ -252,15 +253,20 @@ class LspServerConfig(BaseModel):
     """Per-language LSP resolution configuration."""
 
     mode: Literal["local", "global"] = Field(
-        default="local",
+        default="global",
         description=(
-            "'local' (default): strictly resolve in project .vibetrace/bin or .vibetrace/tools; "
-            "'global': resolve from system PATH (path = '') or explicit 'path' override"
+            "'global' (default): resolve from system PATH and trusted user tool directories "
+            "(outside project root); "
+            "'local': resolve in project .vibetrace/bin, .vibetrace/tools, .venv, or "
+            "node_modules/.bin (requires explicit repository trust)"
         ),
     )
     path: str = Field(
         default="",
-        description="Optional explicit LSP binary path when mode = 'global' (empty = PATH)",
+        description=(
+            "Optional explicit LSP binary path when mode = 'global' "
+            "(honored only for trusted repositories; empty = PATH)"
+        ),
     )
 
 
@@ -300,6 +306,83 @@ def resolve_project_root(fallback: Path | str | None = None) -> Path:
     if fallback is not None:
         return Path(fallback).resolve()
     return Path.cwd().resolve()
+
+
+def get_trust_store_path() -> Path:
+    """Return the user-level workspace trust store path outside any repository."""
+    return Path.home() / ".vibetrace" / "trusted_repos.json"
+
+
+def _load_trusted_roots() -> list[str]:
+    """Load canonical trusted repository root paths from the user-level trust store."""
+    store = get_trust_store_path()
+    if not store.is_file():
+        return []
+    try:
+        raw = json.loads(store.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return []
+    if isinstance(raw, dict):
+        entries = raw.get("trusted_roots", [])
+    elif isinstance(raw, list):
+        entries = raw
+    else:
+        return []
+    return [item for item in entries if isinstance(item, str) and item.strip()]
+
+
+def is_repo_trusted(project_root: Path | None, *, trust_repo: bool = False) -> bool:
+    """Return True if the repository is explicitly trusted via flag or user trust store."""
+    if trust_repo:
+        return True
+    if project_root is None:
+        return False
+    try:
+        canonical_root = project_root.resolve()
+    except OSError:
+        return False
+    for entry in _load_trusted_roots():
+        try:
+            if Path(entry).resolve() == canonical_root:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def trust_repo_path(project_root: Path) -> Path:
+    """Record a repository root in the user-level trust store outside the repository."""
+    canonical = str(project_root.resolve())
+    roots = _load_trusted_roots()
+    if canonical not in roots:
+        roots.append(canonical)
+    store = get_trust_store_path()
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text(json.dumps({"trusted_roots": roots}, indent=2) + "\n", encoding="utf-8")
+    return store
+
+
+def untrust_repo_path(project_root: Path) -> bool:
+    """Remove a repository root from the user-level trust store if present."""
+    canonical = project_root.resolve()
+    roots = _load_trusted_roots()
+    remaining: list[str] = []
+    removed = False
+    for entry in roots:
+        try:
+            if Path(entry).resolve() == canonical:
+                removed = True
+                continue
+        except OSError:
+            pass
+        remaining.append(entry)
+    if removed:
+        store = get_trust_store_path()
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(
+            json.dumps({"trusted_roots": remaining}, indent=2) + "\n", encoding="utf-8"
+        )
+    return removed
 
 
 def get_config_path(project_root: Path) -> Path | None:

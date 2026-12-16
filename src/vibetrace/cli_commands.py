@@ -108,6 +108,7 @@ def cmd_index(args: argparse.Namespace) -> int:
         verbose=not args.json or getattr(args, "verbose", False),
         is_json=args.json,
         device=getattr(args, "device", None),
+        trust_repo=getattr(args, "trust_repo", False),
     )
 
     if args.json:

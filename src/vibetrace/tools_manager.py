@@ -591,14 +591,29 @@ class ToolsManager:
             which_npm = shutil.which("npm")
             which_bun = shutil.which("bun")
 
+            def _has_lsp(binary: str, language: str) -> bool:
+                if _resolve_lsp_binary(binary, root, language=language):
+                    return True
+                exe_names = (
+                    [f"{binary}.exe", f"{binary}.cmd", f"{binary}.bat", binary]
+                    if os.name == "nt"
+                    else [binary]
+                )
+                local_dirs = (
+                    local_bin,
+                    local_tools / "node" / "node_modules" / ".bin",
+                    local_tools / "ruby" / "bin",
+                )
+                return any((d / n).is_file() for d in local_dirs for n in exe_names)
+
             # Python LSP (basedpyright or pyright) -> <root>/.vibetrace/bin
             if has_py or not any(
                 (has_ts, has_go, has_rs, has_php, has_c_cpp, has_cs, has_rb, has_java)
             ):
                 if (
-                    _resolve_lsp_binary("basedpyright-langserver", root, language="python")
-                    or _resolve_lsp_binary("pyright-langserver", root, language="python")
-                    or _resolve_lsp_binary("pyright", root, language="python")
+                    _has_lsp("basedpyright-langserver", "python")
+                    or _has_lsp("pyright-langserver", "python")
+                    or _has_lsp("pyright", "python")
                 ):
                     results.append("basedpyright/pyright (Python)")
                 elif which_uv:
@@ -647,7 +662,7 @@ class ToolsManager:
             # TypeScript LSP (TypeScript 7 native Go `tsc --lsp --stdio`) -> .vibetrace/tools/node
             if has_ts:
                 node_dir = local_tools / "node"
-                if _resolve_lsp_binary("tsc", root, language="typescript"):
+                if _has_lsp("tsc", "typescript"):
                     results.append("tsc (TypeScript/JS)")
                 elif which_bun or which_npm:
                     if _install_local_npm_packages(
@@ -668,7 +683,7 @@ class ToolsManager:
 
             # Go LSP (gopls) — install locally into <root>/.vibetrace/bin
             if has_go:
-                if _resolve_lsp_binary("gopls", root, language="go"):
+                if _has_lsp("gopls", "go"):
                     results.append("gopls (Go)")
                 else:
                     which_go = shutil.which("go")
@@ -697,7 +712,7 @@ class ToolsManager:
 
             # Rust LSP (rust-analyzer — system rustup component; configure mode = "global")
             if has_rs:
-                if _resolve_lsp_binary("rust-analyzer", root, language="rust"):
+                if _has_lsp("rust-analyzer", "rust"):
                     results.append("rust-analyzer (Rust)")
                 else:
                     which_rustup = shutil.which("rustup")
@@ -720,7 +735,7 @@ class ToolsManager:
             # PHP LSP (intelephense) -> <root>/.vibetrace/tools/node
             if has_php:
                 node_dir = local_tools / "node"
-                if _resolve_lsp_binary("intelephense", root, language="php"):
+                if _has_lsp("intelephense", "php"):
                     results.append("intelephense (PHP)")
                 elif which_bun or which_npm:
                     if _install_local_npm_packages(
@@ -736,9 +751,7 @@ class ToolsManager:
 
             # C# LSP (csharp-ls@0.16.0) -> <root>/.vibetrace/bin via --tool-path
             if has_cs:
-                if _resolve_lsp_binary("csharp-ls", root, language="csharp") or _resolve_lsp_binary(
-                    "OmniSharp", root, language="csharp"
-                ):
+                if _has_lsp("csharp-ls", "csharp") or _has_lsp("OmniSharp", "csharp"):
                     results.append("csharp-ls (C#)")
                 else:
                     which_dotnet = shutil.which("dotnet")
@@ -786,9 +799,9 @@ class ToolsManager:
 
             # Ruby LSP (ruby-lsp / solargraph) -> <root>/.vibetrace/tools/ruby + .vibetrace/bin
             if has_rb:
-                if _resolve_lsp_binary("ruby-lsp", root, language="ruby"):
+                if _has_lsp("ruby-lsp", "ruby"):
                     results.append("ruby-lsp (Ruby)")
-                elif _resolve_lsp_binary("solargraph", root, language="ruby"):
+                elif _has_lsp("solargraph", "ruby"):
                     results.append("solargraph (Ruby)")
                 else:
                     which_gem = shutil.which("gem")

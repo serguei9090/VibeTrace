@@ -32,6 +32,7 @@ class ReindexService:
         verbose: bool = False,
         is_json: bool = False,
         device: str | None = None,
+        trust_repo: bool = False,
     ) -> dict[str, Any]:
         """Atomically coordinates AST parsing, vector encoding, and doc catalog syncing."""
         active_root = project_root.resolve()
@@ -71,7 +72,9 @@ class ReindexService:
                     eff_lsp = True
                 elif mode == "auto":
                     # In auto mode, use LSP if an LSP command is available
-                    eff_lsp = get_default_lsp_command(active_root) is not None
+                    eff_lsp = (
+                        get_default_lsp_command(active_root, trust_repo=trust_repo) is not None
+                    )
             except Exception as exc:
                 logger.warning("Failed to resolve LSP config for %s: %s", active_root, exc)
                 eff_lsp = False
@@ -87,6 +90,7 @@ class ReindexService:
             force=force,
             project_root=active_root,
             use_lsp=eff_lsp,
+            trust_repo=trust_repo,
         )
         tracker.record(
             "1/4 AST & LSP",

@@ -119,3 +119,32 @@ def test_initialize_workspace_creates_config(tmp_path: Path):
 
     with pytest.raises(ValueError, match="Invalid compute device"):
         generate_default_config_toml(compute_device="auto")
+
+
+def test_lsp_server_config_defaults_to_global_and_trust_store(tmp_path: Path, monkeypatch):
+    """LspServerConfig defaults to global mode and trust store tracks trusted roots."""
+    from vibetrace.config import (
+        LspServerConfig,
+        is_repo_trusted,
+        trust_repo_path,
+        untrust_repo_path,
+    )
+
+    assert LspServerConfig().mode == "global"
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    assert is_repo_trusted(repo) is False
+    assert is_repo_trusted(repo, trust_repo=True) is True
+
+    store = trust_repo_path(repo)
+    assert store.is_file()
+    assert is_repo_trusted(repo) is True
+
+    assert untrust_repo_path(repo) is True
+    assert is_repo_trusted(repo) is False
+    assert untrust_repo_path(repo) is False

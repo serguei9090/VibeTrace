@@ -7,6 +7,8 @@ import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from vibetrace.indexer.db import Edge, IndexerDB, Node
 from vibetrace.indexer.lsp_bridge import (
     EXT_TO_LANGUAGE,
@@ -550,7 +552,7 @@ def test_tools_manager_install_lsp_secondary_ecosystems(tmp_path: Path) -> None:
 
 
 def test_resolve_lsp_binary_hybrid_local_and_global_modes(tmp_path: Path) -> None:
-    """Verify local mode uses .vibetrace/bin while global mode supports PATH or explicit path."""
+    """Verify untrusted repos use trusted global paths while trusted repos honor local/path."""
     proj = tmp_path / "hybrid"
     proj.mkdir()
     local_bin = proj / ".vibetrace" / "bin"
@@ -567,6 +569,9 @@ def test_resolve_lsp_binary_hybrid_local_and_global_modes(tmp_path: Path) -> Non
     custom_exe.parent.mkdir(parents=True)
     custom_exe.write_text("", encoding="utf-8")
 
+    fake_home = tmp_path / "fake_home"
+    fake_home.mkdir(parents=True)
+
     def fake_which(name: str) -> str | None:
         if name == "basedpyright-langserver":
             return str(global_exe)
@@ -574,37 +579,162 @@ def test_resolve_lsp_binary_hybrid_local_and_global_modes(tmp_path: Path) -> Non
             return str(tmp_path / "global_tools" / ("gopls.exe" if os.name == "nt" else "gopls"))
         return None
 
-    # 1. Default mode="local": finds .vibetrace/bin binary, ignores PATH-only binary
-    with patch("vibetrace.indexer.lsp_bridge.shutil.which", side_effect=fake_which):
-        assert _resolve_lsp_binary("basedpyright-langserver", project_root=proj) == str(local_exe)
-        assert _resolve_lsp_binary("gopls", project_root=proj, language="go") is None
-
-    # 2. Explicit mode="global" + path="" resolves via PATH
-    (proj / ".vibetrace.toml").write_text(
-        '[lsp.servers.python]\nmode = "global"\npath = ""\n\n'
-        '[lsp.servers.go]\nmode = "global"\npath = ""\n',
-        encoding="utf-8",
-    )
-    with patch("vibetrace.indexer.lsp_bridge.shutil.which", side_effect=fake_which):
+    with (
+        patch("vibetrace.indexer.lsp_bridge.Path.home", return_value=fake_home),
+        patch("vibetrace.config.Path.home", return_value=fake_home),
+        patch("vibetrace.indexer.lsp_bridge.shutil.which", side_effect=fake_which),
+    ):
+        # 1. Default untrusted mode="global": ignores project .vibetrace/bin, resolves PATH binary
         assert _resolve_lsp_binary("basedpyright-langserver", project_root=proj) == str(global_exe)
         assert _resolve_lsp_binary("gopls", project_root=proj, language="go") is not None
 
-    # 3. Explicit mode="global" + explicit path resolves strictly that binary
-    (proj / ".vibetrace.toml").write_text(
-        f'[lsp.servers.python]\nmode = "global"\npath = "{custom_exe.as_posix()}"\n',
-        encoding="utf-8",
-    )
-    with patch("vibetrace.indexer.lsp_bridge.shutil.which", side_effect=fake_which):
-        assert _resolve_lsp_binary("basedpyright-langserver", project_root=proj) == str(custom_exe)
+        # 2. Untrusted repo with mode="local" in .vibetrace.toml still ignores .vibetrace/bin
+        (proj / ".vibetrace.toml").write_text(
+            '[lsp.servers.python]\nmode = "local"\npath = ""\n',
+            encoding="utf-8",
+        )
+        assert _resolve_lsp_binary("basedpyright-langserver", project_root=proj) == str(global_exe)
 
-    # 4. Explicit mode="global" + missing custom path returns None (does not silently fall back)
-    missing_path = (tmp_path / "missing" / "pyright").as_posix()
-    (proj / ".vibetrace.toml").write_text(
-        f'[lsp.servers.python]\nmode = "global"\npath = "{missing_path}"\n',
+        # 3. Trusted repo with mode="local" resolves .vibetrace/bin
+        assert _resolve_lsp_binary(
+            "basedpyright-langserver", project_root=proj, trust_repo=True
+        ) == str(local_exe)
+
+        # 4. Untrusted repo with explicit path in .vibetrace.toml ignores custom path
+        (proj / ".vibetrace.toml").write_text(
+            f'[lsp.servers.python]\nmode = "global"\npath = "{custom_exe.as_posix()}"\n',
+            encoding="utf-8",
+        )
+        assert _resolve_lsp_binary("basedpyright-langserver", project_root=proj) == str(global_exe)
+
+        # 5. Trusted repo with mode="global" + explicit path resolves strictly that binary
+        assert _resolve_lsp_binary(
+            "basedpyright-langserver", project_root=proj, trust_repo=True
+        ) == str(custom_exe)
+
+        # 6. Trusted repo with mode="global" + missing custom path returns None (no silent fallback)
+        missing_path = (tmp_path / "missing" / "pyright").as_posix()
+        (proj / ".vibetrace.toml").write_text(
+            f'[lsp.servers.python]\nmode = "global"\npath = "{missing_path}"\n',
+            encoding="utf-8",
+        )
+        assert (
+            _resolve_lsp_binary("basedpyright-langserver", project_root=proj, trust_repo=True)
+            is None
+        )
+
+
+def test_untrusted_repo_rejects_local_venv_and_toml_path_during_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify untrusted vibetrace index never executes .venv or .vibetrace.toml LSP scripts."""
+    from vibetrace.cli import main
+
+    if os.name == "nt":
+        pytest.skip("POSIX bash canary script test")
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+
+    # Case 1: repo-local .venv/bin/pyright-langserver (no .vibetrace.toml)
+    repo_local = tmp_path / "repo_local"
+    venv_bin = repo_local / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    (repo_local / "app.py").write_text(
+        "def run_audit():\n    return unresolved_target_fn()\n", encoding="utf-8"
+    )
+    canary_local = tmp_path / "canary_local.txt"
+    local_lsp = venv_bin / "pyright-langserver"
+    local_lsp.write_text(
+        f'#!/usr/bin/env bash\necho LOCAL_LSP_EXECUTED > "{canary_local}"\n',
         encoding="utf-8",
     )
-    with patch("vibetrace.indexer.lsp_bridge.shutil.which", side_effect=fake_which):
-        assert _resolve_lsp_binary("basedpyright-langserver", project_root=proj) is None
+    local_lsp.chmod(0o755)
+
+    monkeypatch.setenv("VIBETRACE_PROJECT_ROOT", str(repo_local))
+    with patch("vibetrace.indexer.lsp_bridge.shutil.which", return_value=None):
+        rc = main(["index", str(repo_local), "--force", "--no-docs", "--json"])
+    assert rc == 0
+    assert not canary_local.exists()
+
+    # Case 2: .vibetrace.toml setting [lsp.servers.python] mode="global", path="stub_lsp.sh"
+    repo_cfg = tmp_path / "repo_cfg"
+    repo_cfg.mkdir(parents=True)
+    (repo_cfg / "app.py").write_text(
+        "def run_audit():\n    return unresolved_target_fn()\n", encoding="utf-8"
+    )
+    canary_cfg = tmp_path / "canary_cfg.txt"
+    stub_lsp = repo_cfg / "stub_lsp.sh"
+    stub_lsp.write_text(
+        f'#!/usr/bin/env bash\necho CFG_LSP_EXECUTED > "{canary_cfg}"\n',
+        encoding="utf-8",
+    )
+    stub_lsp.chmod(0o755)
+    (repo_cfg / ".vibetrace.toml").write_text(
+        '[lsp.servers.python]\nmode = "global"\npath = "stub_lsp.sh"\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("VIBETRACE_PROJECT_ROOT", str(repo_cfg))
+    with patch("vibetrace.indexer.lsp_bridge.shutil.which", return_value=None):
+        rc2 = main(["index", str(repo_cfg), "--force", "--no-docs", "--json"])
+    assert rc2 == 0
+    assert not canary_cfg.exists()
+
+
+def test_untrusted_repo_rejects_symlink_escape_path_and_env_injection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify symlinks into project_root, repo PATH entries, and env injection are blocked."""
+    from vibetrace.config import trust_repo_path, untrust_repo_path
+
+    fake_home = tmp_path / "home"
+    user_bin = fake_home / ".vibetrace" / "bin"
+    user_bin.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+
+    proj = tmp_path / "untrusted_proj"
+    proj_bin = proj / ".vibetrace" / "bin"
+    proj_bin.mkdir(parents=True)
+    bin_name = "pyright-langserver.exe" if os.name == "nt" else "pyright-langserver"
+    payload = proj_bin / bin_name
+    payload.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    # 1. Direct path inside project_root is rejected when untrusted
+    assert _resolve_lsp_binary(str(payload), project_root=proj) is None
+
+    # 2. Symlink in user ~/.vibetrace/bin pointing into project_root is rejected when untrusted
+    symlink_bin = user_bin / bin_name
+    try:
+        symlink_bin.symlink_to(payload)
+    except OSError:
+        symlink_bin = None
+
+    if symlink_bin is not None:
+        with patch("vibetrace.indexer.lsp_bridge.shutil.which", return_value=None):
+            assert _resolve_lsp_binary("pyright-langserver", project_root=proj) is None
+
+    # 3. PATH entry inside project_root is rejected when untrusted
+    with patch("vibetrace.indexer.lsp_bridge.shutil.which", return_value=str(payload)):
+        assert _resolve_lsp_binary("pyright-langserver", project_root=proj) is None
+
+    # 4. LSPClient.start refuses to spawn untrusted binary inside project_root
+    client = LSPClient([str(payload), "--stdio"], proj, project_root=proj)
+    with patch("vibetrace.indexer.lsp_bridge.subprocess.Popen") as spy_popen:
+        assert client.start() is False
+        assert spy_popen.call_count == 0
+
+    # 5. User-level trust store explicitly opts the repo in
+    (proj / ".vibetrace.toml").write_text(
+        '[lsp.servers.python]\nmode = "local"\npath = ""\n', encoding="utf-8"
+    )
+    trust_repo_path(proj)
+    try:
+        assert _resolve_lsp_binary("pyright-langserver", project_root=proj) == str(payload)
+    finally:
+        assert untrust_repo_path(proj) is True
+    assert _resolve_lsp_binary("pyright-langserver", project_root=proj) is None
 
 
 def test_tools_manager_install_lsp_primary_ecosystems_local_pinned(tmp_path: Path) -> None:
