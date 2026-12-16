@@ -729,12 +729,13 @@ def test_untrusted_repo_rejects_symlink_escape_path_and_env_injection(
     (proj / ".vibetrace.toml").write_text(
         '[lsp.servers.python]\nmode = "local"\npath = ""\n', encoding="utf-8"
     )
-    trust_repo_path(proj)
-    try:
-        assert _resolve_lsp_binary("pyright-langserver", project_root=proj) == str(payload)
-    finally:
-        assert untrust_repo_path(proj) is True
-    assert _resolve_lsp_binary("pyright-langserver", project_root=proj) is None
+    with patch("vibetrace.indexer.lsp_bridge.shutil.which", return_value=None):
+        trust_repo_path(proj)
+        try:
+            assert _resolve_lsp_binary("pyright-langserver", project_root=proj) == str(payload)
+        finally:
+            assert untrust_repo_path(proj) is True
+        assert _resolve_lsp_binary("pyright-langserver", project_root=proj) is None
 
 
 def test_tools_manager_install_lsp_primary_ecosystems_local_pinned(tmp_path: Path) -> None:
