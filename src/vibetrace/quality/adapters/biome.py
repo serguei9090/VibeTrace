@@ -11,12 +11,16 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine, extract_json_payload
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    extract_json_payload,
+    is_local_tools_allowed,
+    resolve_binary,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
 
@@ -185,8 +189,9 @@ class BiomeAdapter(LinterSubEngine):
     name = "biome"
     SUPPORTED_EXTENSIONS = SUPPORTED_EXTENSIONS
 
-    def __init__(self, timeout_sec: float = 20.0) -> None:
+    def __init__(self, timeout_sec: float = 20.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
+        self.allow_local_tools = allow_local_tools
         self._cached_runner: list[str] | None = None
 
     def _resolve_config_path(self, project_root: Path) -> Path:
@@ -214,19 +219,29 @@ class BiomeAdapter(LinterSubEngine):
         is_win = os.name == "nt"
         cmd_ext = ".cmd" if is_win else ""
         exe_ext = ".exe" if is_win else ""
+        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
 
-        # 1. Local node_modules/.bin/biome
-        node_bin = project_root / "node_modules" / ".bin" / f"biome{cmd_ext}"
-        if node_bin.is_file():
-            candidates.append([str(node_bin)])
+        # 1. Local node_modules/.bin/biome (only when explicitly trusted)
+        if trusted:
+            node_bin = resolve_binary(
+                project_root / "node_modules" / ".bin" / f"biome{cmd_ext}",
+                project_root,
+                allow_local_tools=True,
+            )
+            if node_bin:
+                candidates.append([node_bin])
 
         # 2. Standalone cached binary in ~/.vibetrace/bin/biome
-        user_cached = Path.home() / ".vibetrace" / "bin" / f"biome{exe_ext}"
-        if user_cached.is_file():
-            candidates.append([str(user_cached)])
+        user_cached = resolve_binary(
+            Path.home() / ".vibetrace" / "bin" / f"biome{exe_ext}",
+            project_root,
+            allow_local_tools=trusted,
+        )
+        if user_cached:
+            candidates.append([user_cached])
 
         # 3. Global biome on PATH
-        which_biome = shutil.which("biome")
+        which_biome = resolve_binary("biome", project_root, allow_local_tools=trusted)
         if which_biome:
             candidates.append([which_biome])
 

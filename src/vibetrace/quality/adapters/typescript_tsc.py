@@ -11,11 +11,14 @@ import hashlib
 import logging
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
-from vibetrace.quality.adapters.base import LinterSubEngine
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    is_local_tools_allowed,
+    resolve_binary,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 
 logger = logging.getLogger(__name__)
@@ -47,8 +50,9 @@ class TypeScriptAdapter(LinterSubEngine):
     name = "tsc"
     SUPPORTED_EXTENSIONS = SUPPORTED_EXTENSIONS
 
-    def __init__(self, timeout_sec: float = 30.0) -> None:
+    def __init__(self, timeout_sec: float = 30.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
+        self.allow_local_tools = allow_local_tools
         self._cached_runner: list[str] | None = None
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
@@ -59,23 +63,33 @@ class TypeScriptAdapter(LinterSubEngine):
         is_win = os.name == "nt"
         cmd_ext = ".cmd" if is_win else ""
         candidates: list[list[str]] = []
+        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
 
-        for sub in ("", "src/web", "web", "frontend"):
-            local_bin = project_root / sub / "node_modules" / ".bin" / f"tsc{cmd_ext}"
-            if local_bin.is_file():
-                candidates.append([str(local_bin)])
+        if trusted:
+            for sub in ("", "src/web", "web", "frontend"):
+                local_bin = resolve_binary(
+                    project_root / sub / "node_modules" / ".bin" / f"tsc{cmd_ext}",
+                    project_root,
+                    allow_local_tools=True,
+                )
+                if local_bin:
+                    candidates.append([local_bin])
 
-        which_tsc = shutil.which("tsc")
+        which_tsc = resolve_binary("tsc", project_root, allow_local_tools=trusted)
         if which_tsc:
             candidates.append([which_tsc])
 
-        if shutil.which("bunx"):
-            candidates.append(["bunx", "tsc"])
-        elif shutil.which("bun"):
-            candidates.append(["bun", "x", "tsc"])
+        if trusted:
+            which_bunx = resolve_binary("bunx", project_root, allow_local_tools=True)
+            which_bun = resolve_binary("bun", project_root, allow_local_tools=True)
+            if which_bunx:
+                candidates.append([which_bunx, "tsc"])
+            elif which_bun:
+                candidates.append([which_bun, "x", "tsc"])
 
-        if shutil.which("npx"):
-            candidates.append(["npx", "--yes", "tsc"])
+            which_npx = resolve_binary("npx", project_root, allow_local_tools=True)
+            if which_npx:
+                candidates.append([which_npx, "--yes", "tsc"])
 
         for cand in candidates:
             try:

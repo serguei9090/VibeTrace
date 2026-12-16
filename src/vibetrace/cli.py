@@ -1154,6 +1154,16 @@ examples:
         action="store_true",
         help="Show the last saved quality audit summary and category status",
     )
+    p_quality.add_argument(
+        "--trust-local-tools",
+        dest="trust_local_tools",
+        action="store_true",
+        default=False,
+        help=(
+            "Trust and allow executing repository-local linter binaries "
+            "(e.g. .venv/bin, node_modules/.bin, vendor/bin)"
+        ),
+    )
     p_quality.set_defaults(func=_lazy_cmd("vibetrace.cli_audit", "cmd_audit_quality"))
 
     # audit fix-deps
@@ -1293,6 +1303,13 @@ examples:
         "--sonar",
         action="store_true",
         help="Enable optional Tier-2 SonarLint Headless Java Engine during review",
+    )
+    p_review.add_argument(
+        "--trust-local-tools",
+        dest="trust_local_tools",
+        action="store_true",
+        default=False,
+        help="Trust and allow executing repository-local linter binaries during review",
     )
     p_review.set_defaults(func=_lazy_cmd("vibetrace.cli_audit", "cmd_review"))
 

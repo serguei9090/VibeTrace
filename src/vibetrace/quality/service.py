@@ -216,6 +216,7 @@ class QualityService:
         typecheck: bool = False,
         enable_sonar: bool = False,
         scan_all: bool = False,
+        allow_local_tools: bool = False,
     ) -> QualityAuditReport:
         """Audits project source files for cognitive complexity and clean code smells."""
         from vibetrace.indexer.git_utils import resolve_git_audit_scope
@@ -259,11 +260,11 @@ class QualityService:
         # Batch execute native linter sub-engines (Ruff, Pyright) if available
         py_files = [p for p in target_files if p.suffix.lower() == ".py"]
         if py_files:
-            ruff_engine = RuffAdapter()
+            ruff_engine = RuffAdapter(allow_local_tools=allow_local_tools)
             if ruff_engine.is_available(project_root):
                 raw_findings.extend(ruff_engine.audit_project(project_root, py_files))
 
-            pyright_engine = PyrightAdapter()
+            pyright_engine = PyrightAdapter(allow_local_tools=allow_local_tools)
             if pyright_engine.is_available(project_root):
                 raw_findings.extend(pyright_engine.audit_project(project_root, py_files))
 
@@ -272,7 +273,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in BiomeAdapter.SUPPORTED_EXTENSIONS
         ]
         if biome_files:
-            biome_engine = BiomeAdapter()
+            biome_engine = BiomeAdapter(allow_local_tools=allow_local_tools)
             if biome_engine.is_available(project_root):
                 raw_findings.extend(biome_engine.audit_project(project_root, biome_files))
 
@@ -281,7 +282,7 @@ class QualityService:
             supported = TypeScriptAdapter.SUPPORTED_EXTENSIONS
             ts_files = [p for p in target_files if p.suffix.lower() in supported]
             if ts_files:
-                tsc_engine = TypeScriptAdapter()
+                tsc_engine = TypeScriptAdapter(allow_local_tools=allow_local_tools)
                 if tsc_engine.is_available(project_root):
                     raw_findings.extend(tsc_engine.audit_project(project_root, ts_files))
 
@@ -308,7 +309,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in PhpStanAdapter.SUPPORTED_EXTENSIONS
         ]
         if php_files:
-            php_engine = PhpStanAdapter()
+            php_engine = PhpStanAdapter(allow_local_tools=allow_local_tools)
             if php_engine.is_available(project_root):
                 raw_findings.extend(php_engine.audit_project(project_root, php_files))
 
@@ -335,7 +336,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in SqlFluffAdapter.SUPPORTED_EXTENSIONS
         ]
         if sql_files:
-            sql_engine = SqlFluffAdapter()
+            sql_engine = SqlFluffAdapter(allow_local_tools=allow_local_tools)
             if sql_engine.is_available(project_root):
                 raw_findings.extend(sql_engine.audit_project(project_root, sql_files))
 
@@ -468,6 +469,7 @@ class QualityService:
         file_filter: str | None = None,
         file_list: list[str] | None = None,
         include_tests: bool = False,
+        allow_local_tools: bool = False,
     ) -> dict[str, Any]:
         """Applies automated safe fixes via Ruff and Biome sub-engines."""
         target_files = _collect_source_files(
@@ -489,7 +491,7 @@ class QualityService:
             if codemod_stats:
                 results["codemods"] = codemod_stats
 
-            ruff_engine = RuffAdapter()
+            ruff_engine = RuffAdapter(allow_local_tools=allow_local_tools)
             if ruff_engine.is_available(project_root):
                 results["engines"]["ruff"] = ruff_engine.fix_files(project_root, py_files)
 
@@ -497,7 +499,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in BiomeAdapter.SUPPORTED_EXTENSIONS
         ]
         if biome_files:
-            biome_engine = BiomeAdapter()
+            biome_engine = BiomeAdapter(allow_local_tools=allow_local_tools)
             if biome_engine.is_available(project_root):
                 results["engines"]["biome"] = biome_engine.fix_files(project_root, biome_files)
 
@@ -521,7 +523,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in PhpStanAdapter.SUPPORTED_EXTENSIONS
         ]
         if php_files:
-            php_engine = PhpStanAdapter()
+            php_engine = PhpStanAdapter(allow_local_tools=allow_local_tools)
             if php_engine.is_available(project_root):
                 results["engines"]["php"] = php_engine.fix_files(project_root, php_files)
 
@@ -537,7 +539,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in SqlFluffAdapter.SUPPORTED_EXTENSIONS
         ]
         if sql_files:
-            sql_engine = SqlFluffAdapter()
+            sql_engine = SqlFluffAdapter(allow_local_tools=allow_local_tools)
             if sql_engine.is_available(project_root):
                 results["engines"]["sql"] = sql_engine.fix_files(project_root, sql_files)
 

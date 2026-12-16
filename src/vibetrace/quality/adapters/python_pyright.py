@@ -10,13 +10,16 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    is_local_tools_allowed,
+    resolve_binary,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 
 logger = logging.getLogger(__name__)
@@ -31,8 +34,9 @@ class PyrightAdapter(LinterSubEngine):
 
     name = "pyright"
 
-    def __init__(self, timeout_sec: float = 25.0) -> None:
+    def __init__(self, timeout_sec: float = 25.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
+        self.allow_local_tools = allow_local_tools
         self._cached_runner: list[str] | None = None
 
     def _resolve_config_path(self, project_root: Path) -> Path:
@@ -52,25 +56,39 @@ class PyrightAdapter(LinterSubEngine):
         venv_bin = "Scripts" if is_win else "bin"
         cmd_suffix = ".cmd" if is_win else ""
         exe_suffix = ".exe" if is_win else ""
-        venv_pyright = project_root / ".venv" / venv_bin / f"pyright{cmd_suffix}"
-        if venv_pyright.is_file():
-            candidates.append([str(venv_pyright)])
+        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
+
+        if trusted:
+            venv_pyright = resolve_binary(
+                project_root / ".venv" / venv_bin / f"pyright{cmd_suffix}",
+                project_root,
+                allow_local_tools=True,
+            )
+            if venv_pyright:
+                candidates.append([venv_pyright])
 
         for suffix in (exe_suffix, cmd_suffix):
-            active_pyright = Path(sys.executable).parent / f"pyright{suffix}"
-            if active_pyright.is_file() and [str(active_pyright)] not in candidates:
-                candidates.append([str(active_pyright)])
+            active_pyright = resolve_binary(
+                Path(sys.executable).parent / f"pyright{suffix}",
+                project_root,
+                allow_local_tools=trusted,
+            )
+            if active_pyright and [active_pyright] not in candidates:
+                candidates.append([active_pyright])
 
-        if shutil.which("pyright"):
-            candidates.append(["pyright"])
+        which_pyright = resolve_binary("pyright", project_root, allow_local_tools=trusted)
+        if which_pyright and [which_pyright] not in candidates:
+            candidates.append([which_pyright])
 
-        if (project_root / ".venv").is_dir() and shutil.which("uv"):
-            candidates.append(["uv", "run", "--no-sync", "pyright"])
+        which_uv = resolve_binary("uv", project_root, allow_local_tools=trusted)
+        if trusted and (project_root / ".venv").is_dir() and which_uv:
+            candidates.append([which_uv, "run", "--no-sync", "pyright"])
 
-        if shutil.which("uvx"):
-            candidates.append(["uvx", "pyright"])
-        elif shutil.which("uv"):
-            candidates.append(["uv", "tool", "run", "pyright"])
+        which_uvx = resolve_binary("uvx", project_root, allow_local_tools=trusted)
+        if which_uvx:
+            candidates.append([which_uvx, "pyright"])
+        elif which_uv:
+            candidates.append([which_uv, "tool", "run", "pyright"])
 
         for cand in candidates:
             try:

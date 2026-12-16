@@ -2,16 +2,103 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 from abc import ABC, abstractmethod
 from pathlib import Path
 
 from vibetrace.quality.models import QualityFinding
 
 
+def is_path_inside_project(candidate: Path | str, project_root: Path | None) -> bool:
+    """Return True if candidate (or its symlink target) resolves inside project_root."""
+    if project_root is None:
+        return False
+    try:
+        cand_path = Path(candidate)
+        abs_candidate = Path(os.path.abspath(cand_path))
+        abs_root = Path(os.path.abspath(project_root))
+        resolved_candidate = cand_path.resolve(strict=False)
+        resolved_root = project_root.resolve(strict=False)
+        return (
+            resolved_candidate.is_relative_to(resolved_root)
+            or abs_candidate.is_relative_to(abs_root)
+            or abs_candidate.is_relative_to(resolved_root)
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def is_local_tools_allowed(
+    project_root: Path | None,
+    *,
+    allow_local_tools: bool = False,
+) -> bool:
+    """Return True if repository-local linter binaries are explicitly trusted.
+
+    Trust is granted only via an explicit caller opt-in (e.g. CLI --trust-local-tools)
+    or the user-owned trust store under ~/.vibetrace/trusted_repos.json. Files inside
+    project_root (such as .vibetrace.toml) are never consulted for trust decisions.
+    """
+    from vibetrace.config import is_repo_trusted
+
+    return is_repo_trusted(project_root, trust_repo=allow_local_tools)
+
+
+def resolve_binary(
+    candidate: str | Path,
+    project_root: Path | None,
+    *,
+    allow_local_tools: bool = False,
+) -> str | None:
+    """Resolve an executable path or command name while blocking untrusted project-local targets.
+
+    When local tools are not allowed for project_root, rejects any candidate whose path
+    or symlink target resolves inside project_root. For bare command names resolved via
+    PATH, falls back to PATH entries outside project_root if the first match is inside
+    project_root.
+    """
+    trusted = is_local_tools_allowed(project_root, allow_local_tools=allow_local_tools)
+
+    is_explicit_path = isinstance(candidate, Path) or (
+        "/" in candidate or "\\" in candidate or Path(candidate).is_absolute()
+    )
+    if is_explicit_path:
+        path_obj = Path(candidate)
+        if not path_obj.is_file():
+            return None
+        if not trusted and is_path_inside_project(path_obj, project_root):
+            return None
+        return str(path_obj)
+
+    found = shutil.which(candidate)
+    if not found:
+        return None
+    if trusted or not is_path_inside_project(found, project_root):
+        return found
+
+    raw_path = os.environ.get("PATH", "")
+    if raw_path and project_root is not None:
+        safe_entries = [
+            entry
+            for entry in raw_path.split(os.pathsep)
+            if entry and not is_path_inside_project(entry, project_root)
+        ]
+        if safe_entries:
+            try:
+                fallback = shutil.which(candidate, path=os.pathsep.join(safe_entries))
+            except TypeError:
+                fallback = None
+            if fallback and not is_path_inside_project(fallback, project_root):
+                return fallback
+    return None
+
+
 class LinterSubEngine(ABC):
     """Abstract interface implemented by native toolchain adapters (Ruff, Pyright, Biome)."""
 
     name: str
+    allow_local_tools: bool = False
 
     @abstractmethod
     def is_available(self, project_root: Path) -> bool:

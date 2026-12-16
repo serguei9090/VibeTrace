@@ -94,6 +94,7 @@ def run_unified_review(
     sarif_file: str | Path | None = None,
     typecheck: bool = False,
     enable_sonar: bool = False,
+    allow_local_tools: bool = False,
 ) -> UnifiedReviewReport:
     """Runs Security + IaC + Git Secret + Split Audit + Caller Guard + Coverage Gate."""
     norm_scope = "full" if scope.lower() == "full" else "changed"
@@ -140,6 +141,7 @@ def run_unified_review(
         typecheck=typecheck,
         enable_sonar=enable_sonar,
         scan_all=(norm_scope == "full"),
+        allow_local_tools=allow_local_tools,
     )
     active_qual: list[QualityFinding] = []
     for f in qual_report.findings:

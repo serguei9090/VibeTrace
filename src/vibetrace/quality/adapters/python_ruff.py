@@ -10,13 +10,16 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    is_local_tools_allowed,
+    resolve_binary,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import QUALITY_RULES_CATALOG, get_rule_spec, resolve_canonical_rule_id
 
@@ -32,8 +35,9 @@ class RuffAdapter(LinterSubEngine):
 
     name = "ruff"
 
-    def __init__(self, timeout_sec: float = 15.0) -> None:
+    def __init__(self, timeout_sec: float = 15.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
+        self.allow_local_tools = allow_local_tools
         self._cached_runner: list[str] | None = None
 
     def _resolve_config_path(self, project_root: Path) -> Path:
@@ -61,24 +65,38 @@ class RuffAdapter(LinterSubEngine):
         is_win = os.name == "nt"
         venv_bin = "Scripts" if is_win else "bin"
         exe_suffix = ".exe" if is_win else ""
-        venv_ruff = project_root / ".venv" / venv_bin / f"ruff{exe_suffix}"
-        if venv_ruff.is_file():
-            candidates.append([str(venv_ruff)])
+        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
 
-        active_ruff = Path(sys.executable).parent / f"ruff{exe_suffix}"
-        if active_ruff.is_file():
-            candidates.append([str(active_ruff)])
+        if trusted:
+            venv_ruff = resolve_binary(
+                project_root / ".venv" / venv_bin / f"ruff{exe_suffix}",
+                project_root,
+                allow_local_tools=True,
+            )
+            if venv_ruff:
+                candidates.append([venv_ruff])
 
-        if shutil.which("ruff"):
-            candidates.append(["ruff"])
+        active_ruff = resolve_binary(
+            Path(sys.executable).parent / f"ruff{exe_suffix}",
+            project_root,
+            allow_local_tools=trusted,
+        )
+        if active_ruff and [active_ruff] not in candidates:
+            candidates.append([active_ruff])
 
-        if (project_root / ".venv").is_dir() and shutil.which("uv"):
-            candidates.append(["uv", "run", "--no-sync", "ruff"])
+        which_ruff = resolve_binary("ruff", project_root, allow_local_tools=trusted)
+        if which_ruff and [which_ruff] not in candidates:
+            candidates.append([which_ruff])
 
-        if shutil.which("uvx"):
-            candidates.append(["uvx", "ruff"])
-        elif shutil.which("uv"):
-            candidates.append(["uv", "tool", "run", "ruff"])
+        which_uv = resolve_binary("uv", project_root, allow_local_tools=trusted)
+        if trusted and (project_root / ".venv").is_dir() and which_uv:
+            candidates.append([which_uv, "run", "--no-sync", "ruff"])
+
+        which_uvx = resolve_binary("uvx", project_root, allow_local_tools=trusted)
+        if which_uvx:
+            candidates.append([which_uvx, "ruff"])
+        elif which_uv:
+            candidates.append([which_uv, "tool", "run", "ruff"])
 
         for cand in candidates:
             try:

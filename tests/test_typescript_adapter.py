@@ -18,11 +18,15 @@ def test_typescript_adapter_availability(tmp_path: Path) -> None:
     tsc_bin = bin_dir / ("tsc.cmd" if os.name == "nt" else "tsc")
     tsc_bin.write_text("", encoding="utf-8")
 
-    with patch(
-        "vibetrace.quality.adapters.typescript_tsc.subprocess.run",
-        return_value=subprocess.CompletedProcess(args=["tsc", "--version"], returncode=0),
+    with (
+        patch("vibetrace.quality.adapters.base.shutil.which", return_value=None),
+        patch(
+            "vibetrace.quality.adapters.typescript_tsc.subprocess.run",
+            return_value=subprocess.CompletedProcess(args=["tsc", "--version"], returncode=0),
+        ),
     ):
-        assert TypeScriptAdapter().is_available(tmp_path) is True
+        assert TypeScriptAdapter().is_available(tmp_path) is False
+        assert TypeScriptAdapter(allow_local_tools=True).is_available(tmp_path) is True
 
     empty_dir = tmp_path / "empty"
     empty_dir.mkdir()

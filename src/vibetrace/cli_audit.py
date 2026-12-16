@@ -510,13 +510,17 @@ def cmd_audit_quality(args: argparse.Namespace) -> int:
     file_filter = getattr(args, "file", None)
     threshold = getattr(args, "threshold", 15)
     include_tests = getattr(args, "include_tests", False)
+    allow_local_tools = bool(getattr(args, "trust_local_tools", False))
 
     if getattr(args, "fix", False):
-        fix_res = QualityService.fix_project(
-            project_root=project_root,
-            file_filter=file_filter,
-            include_tests=include_tests,
-        )
+        fix_kwargs: dict[str, Any] = {
+            "project_root": project_root,
+            "file_filter": file_filter,
+            "include_tests": include_tests,
+        }
+        if allow_local_tools:
+            fix_kwargs["allow_local_tools"] = True
+        fix_res = QualityService.fix_project(**fix_kwargs)
         engines_run = [k for k, v in fix_res.get("engines", {}).items() if v.get("success")]
         codemods = fix_res.get("codemods", {})
         fixes_summary = []
@@ -541,6 +545,7 @@ def cmd_audit_quality(args: argparse.Namespace) -> int:
         typecheck=getattr(args, "typecheck", False),
         enable_sonar=getattr(args, "sonar", False),
         scan_all=getattr(args, "scan_all", False),
+        allow_local_tools=allow_local_tools,
     )
 
     if getattr(args, "approve", False):
@@ -620,6 +625,7 @@ def cmd_review(args: argparse.Namespace) -> int:
         sarif_file=getattr(args, "sarif", None),
         typecheck=getattr(args, "typecheck", False),
         enable_sonar=getattr(args, "sonar", False),
+        allow_local_tools=bool(getattr(args, "trust_local_tools", False)),
     )
     if getattr(args, "json", False):
         print(report.model_dump_json(indent=2))
