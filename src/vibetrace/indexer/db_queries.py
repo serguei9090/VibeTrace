@@ -217,7 +217,7 @@ class DBQueriesMixin:
                    n.start_line, n.end_line, n.signature, n.docstring, n.centrality,
                    bm25(nodes_fts) as rank
             FROM nodes_fts f
-            JOIN nodes n ON f.node_id = n.id
+            JOIN nodes n ON f.rowid = n.rowid
             WHERE nodes_fts MATCH ?
             ORDER BY rank
             LIMIT ?
