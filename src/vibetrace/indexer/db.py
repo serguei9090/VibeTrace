@@ -17,6 +17,85 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["Edge", "IndexerDB", "Node", "_clean_path", "with_write_retry"]
 
+_UPSERT_NODE_SQL = """
+INSERT INTO nodes (
+    id, name, qualified_name, parent_id, kind, file_path,
+    start_line, end_line, signature, docstring,
+    decorators, visibility, centrality
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name,
+    qualified_name = excluded.qualified_name,
+    parent_id = excluded.parent_id,
+    kind = excluded.kind,
+    file_path = excluded.file_path,
+    start_line = excluded.start_line,
+    end_line = excluded.end_line,
+    signature = excluded.signature,
+    docstring = excluded.docstring,
+    decorators = excluded.decorators,
+    visibility = excluded.visibility,
+    centrality = excluded.centrality
+"""
+
+_NODES_FTS_CREATE_SQL = """
+CREATE VIRTUAL TABLE nodes_fts USING fts5(
+    name,
+    qualified_name,
+    signature,
+    docstring,
+    file_path,
+    content='nodes',
+    content_rowid='rowid'
+)
+"""
+
+_NODES_FTS_TRIGGERS_SQL = (
+    """
+    CREATE TRIGGER nodes_ai AFTER INSERT ON nodes BEGIN
+        INSERT INTO nodes_fts(rowid, name, qualified_name, signature, docstring, file_path)
+        VALUES (
+            new.rowid, new.name, new.qualified_name, new.signature, new.docstring, new.file_path
+        );
+    END
+    """,
+    """
+    CREATE TRIGGER nodes_ad AFTER DELETE ON nodes BEGIN
+        INSERT INTO nodes_fts(
+            nodes_fts, rowid, name, qualified_name, signature, docstring, file_path
+        )
+        VALUES (
+            'delete', old.rowid, old.name, old.qualified_name,
+            old.signature, old.docstring, old.file_path
+        );
+    END
+    """,
+    """
+    CREATE TRIGGER nodes_au
+    AFTER UPDATE OF name, qualified_name, signature, docstring, file_path ON nodes BEGIN
+        INSERT INTO nodes_fts(
+            nodes_fts, rowid, name, qualified_name, signature, docstring, file_path
+        )
+        VALUES (
+            'delete', old.rowid, old.name, old.qualified_name,
+            old.signature, old.docstring, old.file_path
+        );
+        INSERT INTO nodes_fts(rowid, name, qualified_name, signature, docstring, file_path)
+        VALUES (
+            new.rowid, new.name, new.qualified_name, new.signature, new.docstring, new.file_path
+        );
+    END
+    """,
+)
+
+
+def _is_external_content_fts(sql: str | None) -> bool:
+    """Return True if a nodes_fts CREATE VIRTUAL TABLE statement uses content='nodes'."""
+    if not sql:
+        return False
+    normalized = "".join(sql.lower().split()).replace('"', "'")
+    return "content='nodes'" in normalized
+
 
 class IndexerDB(DBQueriesMixin):
     def __init__(self, db_path: str | Path | None = None, vector_store: Any | None = None):
@@ -134,6 +213,19 @@ class IndexerDB(DBQueriesMixin):
             except Exception as e:
                 logger.warning("Error running migration on edges table: %s", e)
 
+            fts_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes_fts'"
+            ).fetchone()
+            needs_fts_migration = fts_row is not None and not _is_external_content_fts(
+                fts_row["sql"]
+            )
+            if conn.in_transaction:
+                conn.commit()
+
+        if needs_fts_migration:
+            self._migrate_nodes_fts()
+
+        with self._get_conn() as conn:
             with open(schema_path, encoding="utf-8") as f:
                 conn.executescript(f.read())
 
@@ -146,19 +238,36 @@ class IndexerDB(DBQueriesMixin):
                 logger.warning("Error creating centrality index on nodes table: %s", e)
 
     @with_write_retry()
+    def _migrate_nodes_fts(self) -> None:
+        """Atomically migrate legacy nodes_fts table to external-content FTS5 with triggers."""
+        with self._get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes_fts'"
+            ).fetchone()
+            if row is None or _is_external_content_fts(row["sql"]):
+                conn.commit()
+                return
+
+            conn.execute("DROP TRIGGER IF EXISTS nodes_ai")
+            conn.execute("DROP TRIGGER IF EXISTS nodes_ad")
+            conn.execute("DROP TRIGGER IF EXISTS nodes_au")
+            conn.execute("DROP TABLE IF EXISTS nodes_fts")
+            conn.execute(_NODES_FTS_CREATE_SQL)
+            for trigger_sql in _NODES_FTS_TRIGGERS_SQL:
+                conn.execute(trigger_sql)
+            conn.execute("INSERT INTO nodes_fts(nodes_fts) VALUES('rebuild')")
+            conn.commit()
+
+    @with_write_retry()
     def upsert_node(self, node: Node) -> None:
-        """Insert or replace a node and update FTS5 search index."""
+        """Insert or update a node; FTS5 search index is maintained via triggers."""
         clean_fp = _clean_path(node.file_path)
         qualified = node.qualified_name or node.name
         with self._get_conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
-                """
-                INSERT OR REPLACE INTO nodes (
-                    id, name, qualified_name, parent_id, kind, file_path, start_line, end_line,
-                    signature, docstring, decorators, visibility, centrality
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                _UPSERT_NODE_SQL,
                 (
                     node.id,
                     node.name,
@@ -173,23 +282,6 @@ class IndexerDB(DBQueriesMixin):
                     json.dumps(node.decorators) if node.decorators else None,
                     node.visibility,
                     node.centrality,
-                ),
-            )
-            # Maintain FTS5 index
-            conn.execute("DELETE FROM nodes_fts WHERE node_id = ?", (node.id,))
-            conn.execute(
-                """
-                INSERT INTO nodes_fts (
-                    node_id, name, qualified_name, signature, docstring, file_path
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    node.id,
-                    node.name,
-                    qualified,
-                    node.signature or "",
-                    node.docstring or "",
-                    clean_fp,
                 ),
             )
             conn.commit()
@@ -245,17 +337,6 @@ class IndexerDB(DBQueriesMixin):
                 json.dumps(n.decorators) if n.decorators else None,
                 n.visibility,
                 n.centrality,
-            )
-            for n in nodes
-        ]
-        fts_tuples = [
-            (
-                n.id,
-                n.name,
-                n.qualified_name or n.name,
-                n.signature or "",
-                n.docstring or "",
-                n.file_path.replace("\\", "/"),
             )
             for n in nodes
         ]
@@ -317,10 +398,6 @@ class IndexerDB(DBQueriesMixin):
             )
 
             conn.execute(
-                "DELETE FROM nodes_fts WHERE node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                (file_path,),
-            )
-            conn.execute(
                 "DELETE FROM node_embeddings WHERE node_id IN "
                 "(SELECT id FROM nodes WHERE file_path = ?)",
                 (file_path,),
@@ -332,26 +409,9 @@ class IndexerDB(DBQueriesMixin):
             )
             conn.execute("DELETE FROM nodes WHERE file_path = ?", (file_path,))
 
-            # 2. Batch insert nodes and maintain FTS5
+            # 2. Batch insert nodes (FTS5 index maintained via triggers)
             if node_tuples:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO nodes (
-                        id, name, qualified_name, parent_id, kind, file_path,
-                        start_line, end_line, signature, docstring,
-                        decorators, visibility, centrality
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    node_tuples,
-                )
-                conn.executemany(
-                    """
-                    INSERT INTO nodes_fts (
-                        node_id, name, qualified_name, signature, docstring, file_path
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    fts_tuples,
-                )
+                conn.executemany(_UPSERT_NODE_SQL, node_tuples)
 
             # 3. Batch insert edges
             if edge_tuples:
@@ -428,10 +488,6 @@ class IndexerDB(DBQueriesMixin):
                    OR to_node_id IN (SELECT id FROM nodes WHERE file_path = ?)
                 """,
                 (file_path, file_path),
-            )
-            conn.execute(
-                "DELETE FROM nodes_fts WHERE node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                (file_path,),
             )
             conn.execute(
                 "DELETE FROM node_embeddings WHERE node_id IN "
@@ -521,11 +577,6 @@ class IndexerDB(DBQueriesMixin):
                     (clean_del, clean_del),
                 )
                 conn.execute(
-                    "DELETE FROM nodes_fts "
-                    "WHERE node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                    (clean_del,),
-                )
-                conn.execute(
                     "DELETE FROM node_embeddings "
                     "WHERE node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
                     (clean_del,),
@@ -546,7 +597,6 @@ class IndexerDB(DBQueriesMixin):
 
             # 2. Batch process all modified/added file records
             all_node_tuples: list[tuple[Any, ...]] = []
-            all_fts_tuples: list[tuple[Any, ...]] = []
             all_edge_tuples: list[tuple[Any, ...]] = []
             all_import_tuples: list[tuple[str, str, str, str]] = []
             all_target_tuples: list[tuple[str, str, str]] = []
@@ -584,11 +634,6 @@ class IndexerDB(DBQueriesMixin):
                     (esc_fp,),
                 )
                 conn.execute(
-                    "DELETE FROM nodes_fts "
-                    "WHERE node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                    (fp,),
-                )
-                conn.execute(
                     "DELETE FROM node_embeddings "
                     "WHERE node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
                     (fp,),
@@ -618,16 +663,6 @@ class IndexerDB(DBQueriesMixin):
                             json.dumps(n.decorators) if n.decorators else None,
                             n.visibility,
                             n.centrality,
-                        )
-                    )
-                    all_fts_tuples.append(
-                        (
-                            n.id,
-                            n.name,
-                            n.qualified_name or n.name,
-                            n.signature or "",
-                            n.docstring or "",
-                            clean_n_fp,
                         )
                     )
 
@@ -669,24 +704,7 @@ class IndexerDB(DBQueriesMixin):
                     )
 
             if all_node_tuples:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO nodes (
-                        id, name, qualified_name, parent_id, kind, file_path,
-                        start_line, end_line, signature, docstring,
-                        decorators, visibility, centrality
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    all_node_tuples,
-                )
-                conn.executemany(
-                    """
-                    INSERT INTO nodes_fts (
-                        node_id, name, qualified_name, signature, docstring, file_path
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    all_fts_tuples,
-                )
+                conn.executemany(_UPSERT_NODE_SQL, all_node_tuples)
 
             if all_edge_tuples:
                 unique_edges = list(dict.fromkeys(all_edge_tuples))

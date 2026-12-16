@@ -64,15 +64,33 @@ CREATE INDEX IF NOT EXISTS idx_edges_from ON edges(from_node_id);
 CREATE INDEX IF NOT EXISTS idx_edges_to ON edges(to_node_id);
 CREATE INDEX IF NOT EXISTS idx_edges_from_to ON edges(from_node_id, to_node_id);
 
--- Full-Text Search Virtual Table (FTS5 BM25)
+-- Full-Text Search Virtual Table (FTS5 BM25, external content backed by nodes)
 CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
-    node_id UNINDEXED,
     name,
     qualified_name,
     signature,
     docstring,
-    file_path
+    file_path,
+    content='nodes',
+    content_rowid='rowid'
 );
+
+CREATE TRIGGER IF NOT EXISTS nodes_ai AFTER INSERT ON nodes BEGIN
+    INSERT INTO nodes_fts(rowid, name, qualified_name, signature, docstring, file_path)
+    VALUES (new.rowid, new.name, new.qualified_name, new.signature, new.docstring, new.file_path);
+END;
+
+CREATE TRIGGER IF NOT EXISTS nodes_ad AFTER DELETE ON nodes BEGIN
+    INSERT INTO nodes_fts(nodes_fts, rowid, name, qualified_name, signature, docstring, file_path)
+    VALUES ('delete', old.rowid, old.name, old.qualified_name, old.signature, old.docstring, old.file_path);
+END;
+
+CREATE TRIGGER IF NOT EXISTS nodes_au AFTER UPDATE OF name, qualified_name, signature, docstring, file_path ON nodes BEGIN
+    INSERT INTO nodes_fts(nodes_fts, rowid, name, qualified_name, signature, docstring, file_path)
+    VALUES ('delete', old.rowid, old.name, old.qualified_name, old.signature, old.docstring, old.file_path);
+    INSERT INTO nodes_fts(rowid, name, qualified_name, signature, docstring, file_path)
+    VALUES (new.rowid, new.name, new.qualified_name, new.signature, new.docstring, new.file_path);
+END;
 
 -- Vector Embeddings Table (EmbeddingGemma 2 256d Matryoshka float32 blobs)
 CREATE TABLE IF NOT EXISTS node_embeddings (
