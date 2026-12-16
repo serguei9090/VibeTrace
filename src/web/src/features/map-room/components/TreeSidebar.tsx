@@ -9,12 +9,17 @@ import {
   FolderOpen,
   FolderTree,
   PlusCircle,
-  Search,
   Sparkles,
-  X,
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
+import {
+  Disclosure,
+  IconButton,
+  SearchInput,
+  ToggleButton,
+  ToggleGroup,
+} from "../../../components/ui";
 import type { RawGraphEdge, RawGraphNode } from "../types";
 import { buildFileTree } from "../utils/treeHierarchy";
 
@@ -137,74 +142,49 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
             {totalVisibleCount}
           </span>
         </div>
-        <button
-          type="button"
+        <IconButton
+          label="Close Hierarchy Sidebar"
           className="vibe-btn vibe-btn-icon-sm"
           onClick={onClose}
-          title="Close Hierarchy Sidebar"
-        >
-          <ChevronLeft size={16} />
-        </button>
+          icon={<ChevronLeft size={16} />}
+        />
       </div>
 
       {/* Search Input */}
       <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--border-color)" }}>
-        <div style={{ position: "relative" }}>
-          <Search
-            size={14}
-            style={{
-              position: "absolute",
-              left: 10,
-              top: 10,
-              color: "var(--text-dim)",
-            }}
-          />
-          <input
-            className="vibe-input"
-            type="text"
-            placeholder="Filter files or symbols..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            style={{ width: "100%", paddingLeft: "32px", height: "32px", fontSize: "12px" }}
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              onClick={() => setSearchTerm("")}
-              style={{
-                position: "absolute",
-                right: 8,
-                top: 8,
-                background: "transparent",
-                border: "none",
-                color: "var(--text-dim)",
-                cursor: "pointer",
-              }}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          label="Filter files or symbols"
+          placeholder="Filter files or symbols..."
+          clearLabel="Clear hierarchy filter"
+          value={searchTerm}
+          onChange={setSearchTerm}
+          iconSize={14}
+          inputStyle={{ paddingLeft: "32px", height: "32px", fontSize: "12px" }}
+        />
 
         {/* Quick Filter Chips */}
-        <div style={{ display: "flex", gap: 5, marginTop: 8, overflowX: "auto" }}>
+        <ToggleGroup
+          label="Symbol kind filter"
+          className=""
+          style={{ display: "flex", gap: 5, marginTop: 8, overflowX: "auto" }}
+        >
           {[
             { id: "all", label: "All" },
             { id: "endpoint", label: "Endpoints" },
             { id: "class", label: "Classes" },
             { id: "function", label: "Functions" },
           ].map((chip) => (
-            <button
+            <ToggleButton
               key={chip.id}
-              type="button"
+              pressed={kindFilter === chip.id}
               onClick={() => setKindFilter(chip.id)}
               className={`vibe-btn vibe-btn-sm ${kindFilter === chip.id ? "vibe-btn-active" : ""}`}
               style={{ padding: "2px 8px", fontSize: "11px", height: "24px" }}
             >
               {chip.label}
-            </button>
+            </ToggleButton>
           ))}
-        </div>
+        </ToggleGroup>
       </div>
 
       {/* Tree Content */}
@@ -224,119 +204,145 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
           tree.map((dir) => {
             const isDirCollapsed = collapsedDirs.has(dir.dirPath);
             return (
-              <div key={dir.dirPath} className="tree-dir-group">
-                <button
-                  type="button"
-                  className="tree-dir-header"
-                  onClick={() => toggleDir(dir.dirPath)}
-                >
-                  {isDirCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                  {isDirCollapsed ? (
-                    <Folder size={14} color="#a5b4fc" />
-                  ) : (
-                    <FolderOpen size={14} color="#818cf8" />
-                  )}
-                  <span className="tree-dir-name" title={dir.dirPath}>
-                    {dir.dirPath}
-                  </span>
-                  <span className="tree-count-badge">
-                    {dir.files.reduce((acc, f) => acc + f.symbols.length, 0)}
-                  </span>
-                </button>
+              <Disclosure
+                key={dir.dirPath}
+                open={!isDirCollapsed}
+                onOpenChange={() => toggleDir(dir.dirPath)}
+                closeOnEscape={false}
+              >
+                {({
+                  open: isDirOpen,
+                  triggerProps: dirTriggerProps,
+                  panelProps: dirPanelProps,
+                }) => (
+                  <div className="tree-dir-group">
+                    <button {...dirTriggerProps} className="tree-dir-header">
+                      {isDirOpen ? (
+                        <ChevronDown size={14} aria-hidden="true" />
+                      ) : (
+                        <ChevronRight size={14} aria-hidden="true" />
+                      )}
+                      {isDirOpen ? (
+                        <FolderOpen size={14} color="#818cf8" aria-hidden="true" />
+                      ) : (
+                        <Folder size={14} color="#a5b4fc" aria-hidden="true" />
+                      )}
+                      <span className="tree-dir-name" title={dir.dirPath}>
+                        {dir.dirPath}
+                      </span>
+                      <span className="tree-count-badge">
+                        {dir.files.reduce((acc, f) => acc + f.symbols.length, 0)}
+                      </span>
+                    </button>
 
-                {!isDirCollapsed && (
-                  <div className="tree-dir-children">
-                    {dir.files.map((file) => {
-                      const isFileCollapsed = collapsedFiles.has(file.filePath);
-                      return (
-                        <div key={file.filePath} className="tree-file-group">
-                          <button
-                            type="button"
-                            className="tree-file-header"
-                            onClick={() => toggleFile(file.filePath)}
-                          >
-                            {isFileCollapsed ? (
-                              <ChevronRight size={12} />
-                            ) : (
-                              <ChevronDown size={12} />
-                            )}
-                            <FileCode size={13} color="#94a3b8" />
-                            <span className="tree-file-name" title={file.fileName}>
-                              {file.fileName}
-                            </span>
-                            <span className="tree-count-badge">{file.symbols.length}</span>
-                          </button>
+                    {isDirOpen && (
+                      <div {...dirPanelProps} className="tree-dir-children">
+                        {dir.files.map((file) => {
+                          const isFileCollapsed = collapsedFiles.has(file.filePath);
+                          return (
+                            <Disclosure
+                              key={file.filePath}
+                              open={!isFileCollapsed}
+                              onOpenChange={() => toggleFile(file.filePath)}
+                              closeOnEscape={false}
+                            >
+                              {({
+                                open: isFileOpen,
+                                triggerProps: fileTriggerProps,
+                                panelProps: filePanelProps,
+                              }) => (
+                                <div className="tree-file-group">
+                                  <button {...fileTriggerProps} className="tree-file-header">
+                                    {isFileOpen ? (
+                                      <ChevronDown size={12} aria-hidden="true" />
+                                    ) : (
+                                      <ChevronRight size={12} aria-hidden="true" />
+                                    )}
+                                    <FileCode size={13} color="#94a3b8" aria-hidden="true" />
+                                    <span className="tree-file-name" title={file.fileName}>
+                                      {file.fileName}
+                                    </span>
+                                    <span className="tree-count-badge">{file.symbols.length}</span>
+                                  </button>
 
-                          {!isFileCollapsed && (
-                            <div className="tree-symbol-list">
-                              {file.symbols.map((sym) => {
-                                const kindColor = KIND_COLORS[sym.kind] || "#818cf8";
-                                return (
-                                  <div
-                                    key={sym.id}
-                                    className={`tree-symbol-row ${sym.isVisible ? "is-visible" : ""}`}
-                                  >
-                                    <span
-                                      className="symbol-kind-dot"
-                                      style={{ backgroundColor: kindColor }}
-                                      title={sym.kind}
-                                    />
-                                    <button
-                                      type="button"
-                                      className="symbol-info-btn"
-                                      onClick={() => onFocusNode(sym.id)}
-                                      title={`Focus ${sym.qualified_name || sym.name}`}
-                                    >
-                                      <span
-                                        className="symbol-name"
-                                        title={sym.qualified_name || sym.name}
-                                      >
-                                        {sym.name}
-                                      </span>
-                                      <span className="symbol-meta">
-                                        L{sym.start_line} • {sym.inDegree} in • {sym.outDegree} out
-                                      </span>
-                                    </button>
+                                  {isFileOpen && (
+                                    <div {...filePanelProps} className="tree-symbol-list">
+                                      {file.symbols.map((sym) => {
+                                        const kindColor = KIND_COLORS[sym.kind] || "#818cf8";
+                                        return (
+                                          <div
+                                            key={sym.id}
+                                            className={`tree-symbol-row ${sym.isVisible ? "is-visible" : ""}`}
+                                          >
+                                            <span
+                                              className="symbol-kind-dot"
+                                              style={{ backgroundColor: kindColor }}
+                                              title={sym.kind}
+                                            />
+                                            <button
+                                              type="button"
+                                              className="symbol-info-btn"
+                                              onClick={() => onFocusNode(sym.id)}
+                                              title={`Focus ${sym.qualified_name || sym.name}`}
+                                            >
+                                              <span
+                                                className="symbol-name"
+                                                title={sym.qualified_name || sym.name}
+                                              >
+                                                {sym.name}
+                                              </span>
+                                              <span className="symbol-meta">
+                                                L{sym.start_line} • {sym.inDegree} in •{" "}
+                                                {sym.outDegree} out
+                                              </span>
+                                            </button>
 
-                                    <div className="symbol-actions">
-                                      <button
-                                        type="button"
-                                        className="tree-action-btn"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          onToggleNodeVisibility(sym.id);
-                                        }}
-                                        title={sym.isVisible ? "Hide on canvas" : "Show on canvas"}
-                                      >
-                                        {sym.isVisible ? (
-                                          <Eye size={12} color="#10b981" />
-                                        ) : (
-                                          <EyeOff size={12} color="#64748b" />
-                                        )}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="tree-action-btn"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          onExpandNodeConnections(sym.id);
-                                        }}
-                                        title="Expand connected callers and callees"
-                                      >
-                                        <PlusCircle size={12} color="#818cf8" />
-                                      </button>
+                                            <div className="symbol-actions">
+                                              <IconButton
+                                                label={
+                                                  sym.isVisible
+                                                    ? `Hide ${sym.name} on canvas`
+                                                    : `Show ${sym.name} on canvas`
+                                                }
+                                                pressed={sym.isVisible}
+                                                className="tree-action-btn"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  onToggleNodeVisibility(sym.id);
+                                                }}
+                                                icon={
+                                                  sym.isVisible ? (
+                                                    <Eye size={12} color="#10b981" />
+                                                  ) : (
+                                                    <EyeOff size={12} color="#64748b" />
+                                                  )
+                                                }
+                                              />
+                                              <IconButton
+                                                label={`Expand connections for ${sym.name}`}
+                                                className="tree-action-btn"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  onExpandNodeConnections(sym.id);
+                                                }}
+                                                icon={<PlusCircle size={12} color="#818cf8" />}
+                                              />
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
                                     </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                                  )}
+                                </div>
+                              )}
+                            </Disclosure>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
-              </div>
+              </Disclosure>
             );
           })
         )}

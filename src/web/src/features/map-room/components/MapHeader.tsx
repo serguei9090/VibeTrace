@@ -11,12 +11,19 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
-  Search,
   ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+import {
+  AccessibleTabs,
+  Disclosure,
+  IconButton,
+  SearchInput,
+  ToggleButton,
+  ToggleGroup,
+} from "../../../components/ui";
 import type {
   AgentFocusEvent,
   LayoutMode,
@@ -156,268 +163,303 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
       {/* Brand & Hierarchy Sidebar Toggle */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
         {workspaceMode === "map" && (
-          <button
-            type="button"
+          <IconButton
+            label={isSidebarOpen ? "Close Code Hierarchy Sidebar" : "Open Code Hierarchy Sidebar"}
+            pressed={isSidebarOpen}
             className={`vibe-btn vibe-btn-icon ${isSidebarOpen ? "vibe-btn-active" : ""}`}
             onClick={onToggleSidebar}
-            title={isSidebarOpen ? "Close Code Hierarchy Sidebar" : "Open Code Hierarchy Sidebar"}
-          >
-            {isSidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-          </button>
+            icon={isSidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+          />
         )}
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
-          <Activity size={20} color="#6366f1" />
-          <h2
-            style={{
-              margin: 0,
-              fontSize: "15px",
-              fontWeight: 700,
-              letterSpacing: "-0.02em",
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-            }}
-          >
-            <span>VIBEGRAPH</span>
-            <span
+          <Activity size={20} color="#6366f1" aria-hidden="true" />
+          {workspaceMode === "map" ? (
+            <h1
               style={{
-                opacity: 0.5,
-                fontWeight: 400,
-                fontSize: "12px",
-                borderLeft: "1px solid rgba(255,255,255,0.2)",
-                paddingLeft: "8px",
+                margin: 0,
+                fontSize: "15px",
+                fontWeight: 700,
+                letterSpacing: "-0.02em",
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
               }}
             >
-              ARCHITECTURE MAP
-            </span>
-          </h2>
+              <span>VIBEGRAPH</span>
+              <span
+                style={{
+                  opacity: 0.5,
+                  fontWeight: 400,
+                  fontSize: "12px",
+                  borderLeft: "1px solid rgba(255,255,255,0.2)",
+                  paddingLeft: "8px",
+                }}
+              >
+                ARCHITECTURE MAP
+              </span>
+            </h1>
+          ) : (
+            <div
+              style={{
+                margin: 0,
+                fontSize: "15px",
+                fontWeight: 700,
+                letterSpacing: "-0.02em",
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+              }}
+            >
+              <span>VIBEGRAPH</span>
+              <span
+                style={{
+                  opacity: 0.5,
+                  fontWeight: 400,
+                  fontSize: "12px",
+                  borderLeft: "1px solid rgba(255,255,255,0.2)",
+                  paddingLeft: "8px",
+                }}
+              >
+                ARCHITECTURE MAP
+              </span>
+            </div>
+          )}
 
           {projectStatus && (
-            <div style={{ position: "relative" }}>
-              <button
-                type="button"
-                onClick={() => setShowProjectDropdown((prev) => !prev)}
-                className="vibe-stat-chip"
-                style={{
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 5,
-                  padding: "2px 8px",
-                  fontSize: "11px",
-                  fontWeight: 600,
-                  background: projectStatus.is_federated
-                    ? "rgba(168, 85, 247, 0.15)"
-                    : "rgba(255, 255, 255, 0.05)",
-                  borderColor: projectStatus.is_federated
-                    ? "rgba(168, 85, 247, 0.35)"
-                    : "rgba(255, 255, 255, 0.1)",
-                  color: projectStatus.is_federated ? "#e9d5ff" : "rgba(255, 255, 255, 0.7)",
-                }}
-                title={
-                  projectStatus.is_federated
-                    ? `Federated Multi-Repo: ${projectStatus.project_name} (${projectStatus.member_count} repos)`
-                    : `Project: ${projectStatus.project_name}`
-                }
-              >
-                {projectStatus.is_federated ? (
-                  <GitBranch size={12} color="#c084fc" />
-                ) : (
-                  <FolderGit2 size={12} color="#94a3b8" />
-                )}
-                <span>{projectStatus.project_name}</span>
-                {projectStatus.is_federated && (
-                  <span style={{ opacity: 0.7, fontSize: "10px" }}>
-                    ({projectStatus.member_count} repos)
-                  </span>
-                )}
-                <ChevronDown size={10} style={{ opacity: 0.6 }} />
-              </button>
-
-              {showProjectDropdown && (
-                <div
-                  style={{
-                    position: "absolute",
-                    top: "100%",
-                    left: 0,
-                    marginTop: 6,
-                    background: "#0f172a",
-                    border: "1px solid rgba(255, 255, 255, 0.12)",
-                    borderRadius: 8,
-                    padding: "8px",
-                    width: 280,
-                    zIndex: 1000,
-                    boxShadow: "0 10px 25px rgba(0, 0, 0, 0.5)",
-                  }}
-                >
-                  <div
+            <Disclosure
+              open={showProjectDropdown}
+              onOpenChange={setShowProjectDropdown}
+              haspopup="true"
+              closeOnEscape
+            >
+              {({ open, triggerProps, panelProps, containerProps }) => (
+                <div {...containerProps} style={{ position: "relative" }}>
+                  <button
+                    {...triggerProps}
+                    className="vibe-stat-chip"
                     style={{
+                      cursor: "pointer",
                       display: "flex",
                       alignItems: "center",
-                      justifyContent: "space-between",
-                      marginBottom: 6,
-                      paddingBottom: 4,
-                      borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                      gap: 5,
+                      padding: "2px 8px",
+                      fontSize: "11px",
+                      fontWeight: 600,
+                      background: projectStatus.is_federated
+                        ? "rgba(168, 85, 247, 0.15)"
+                        : "rgba(255, 255, 255, 0.05)",
+                      borderColor: projectStatus.is_federated
+                        ? "rgba(168, 85, 247, 0.35)"
+                        : "rgba(255, 255, 255, 0.1)",
+                      color: projectStatus.is_federated ? "#e9d5ff" : "rgba(255, 255, 255, 0.7)",
                     }}
+                    title={
+                      projectStatus.is_federated
+                        ? `Federated Multi-Repo: ${projectStatus.project_name} (${projectStatus.member_count} repos)`
+                        : `Project: ${projectStatus.project_name}`
+                    }
                   >
-                    <span style={{ fontSize: "11px", fontWeight: 700, color: "#e2e8f0" }}>
-                      {projectStatus.is_federated ? "Federated Member Repos" : "Project Workspace"}
-                    </span>
-                    <span
+                    {projectStatus.is_federated ? (
+                      <GitBranch size={12} color="#c084fc" aria-hidden="true" />
+                    ) : (
+                      <FolderGit2 size={12} color="#94a3b8" aria-hidden="true" />
+                    )}
+                    <span>{projectStatus.project_name}</span>
+                    {projectStatus.is_federated && (
+                      <span style={{ opacity: 0.7, fontSize: "10px" }}>
+                        ({projectStatus.member_count} repos)
+                      </span>
+                    )}
+                    <ChevronDown size={10} style={{ opacity: 0.6 }} aria-hidden="true" />
+                  </button>
+
+                  {open && (
+                    <div
+                      {...panelProps}
                       style={{
-                        fontSize: "10px",
-                        color: projectStatus.is_federated ? "#c084fc" : "#94a3b8",
+                        position: "absolute",
+                        top: "100%",
+                        left: 0,
+                        marginTop: 6,
+                        background: "#0f172a",
+                        border: "1px solid rgba(255, 255, 255, 0.12)",
+                        borderRadius: 8,
+                        padding: "8px",
+                        width: 280,
+                        zIndex: 1000,
+                        boxShadow: "0 10px 25px rgba(0, 0, 0, 0.5)",
                       }}
                     >
-                      {projectStatus.storage}
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 4,
-                      maxHeight: 200,
-                      overflowY: "auto",
-                    }}
-                  >
-                    {projectStatus.members.map((m) => (
                       <div
-                        key={m.name}
                         style={{
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "space-between",
-                          padding: "4px 6px",
-                          borderRadius: 4,
-                          background: "rgba(255, 255, 255, 0.03)",
-                          fontSize: "11px",
+                          marginBottom: 6,
+                          paddingBottom: 4,
+                          borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
                         }}
                       >
-                        <div
+                        <span style={{ fontSize: "11px", fontWeight: 700, color: "#e2e8f0" }}>
+                          {projectStatus.is_federated
+                            ? "Federated Member Repos"
+                            : "Project Workspace"}
+                        </span>
+                        <span
                           style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                            overflow: "hidden",
+                            fontSize: "10px",
+                            color: projectStatus.is_federated ? "#c084fc" : "#94a3b8",
                           }}
                         >
-                          <span
-                            style={{
-                              width: 6,
-                              height: 6,
-                              borderRadius: "50%",
-                              background: m.exists ? "#34d399" : "#f87171",
-                              flexShrink: 0,
-                            }}
-                          />
-                          <span
-                            style={{
-                              fontWeight: 600,
-                              color: "#f1f5f9",
-                              textOverflow: "ellipsis",
-                              overflow: "hidden",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {m.name}
-                          </span>
-                        </div>
-                        <span style={{ fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>
-                          {m.node_count ?? 0} symbols
+                          {projectStatus.storage}
                         </span>
                       </div>
-                    ))}
-                  </div>
-                  {projectStatus.is_federated && (
-                    <div
-                      style={{
-                        marginTop: 6,
-                        paddingTop: 4,
-                        borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-                        fontSize: "10px",
-                        color: "#94a3b8",
-                        display: "flex",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <span>Cross-repo contracts:</span>
-                      <strong style={{ color: "#38bdf8" }}>
-                        {projectStatus.cross_repo_link_count} links
-                      </strong>
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 4,
+                          maxHeight: 200,
+                          overflowY: "auto",
+                        }}
+                      >
+                        {projectStatus.members.map((m) => (
+                          <div
+                            key={m.name}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              padding: "4px 6px",
+                              borderRadius: 4,
+                              background: "rgba(255, 255, 255, 0.03)",
+                              fontSize: "11px",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6,
+                                overflow: "hidden",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: "50%",
+                                  background: m.exists ? "#34d399" : "#f87171",
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <span
+                                style={{
+                                  fontWeight: 600,
+                                  color: "#f1f5f9",
+                                  textOverflow: "ellipsis",
+                                  overflow: "hidden",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {m.name}
+                              </span>
+                            </div>
+                            <span style={{ fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>
+                              {m.node_count ?? 0} symbols
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {projectStatus.is_federated && (
+                        <div
+                          style={{
+                            marginTop: 6,
+                            paddingTop: 4,
+                            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+                            fontSize: "10px",
+                            color: "#94a3b8",
+                            display: "flex",
+                            justifyContent: "space-between",
+                          }}
+                        >
+                          <span>Cross-repo contracts:</span>
+                          <strong style={{ color: "#38bdf8" }}>
+                            {projectStatus.cross_repo_link_count} links
+                          </strong>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               )}
-            </div>
+            </Disclosure>
           )}
         </div>
       </div>
 
       {/* Primary 3-Workspace Switcher */}
-      <div
-        role="tablist"
-        aria-label="Primary Workspace Mode"
+      <AccessibleTabs
+        label="Primary Workspace Mode"
+        idPrefix="workspace"
+        activeId={workspaceMode}
+        onChange={onWorkspaceModeChange}
         className="vibe-segmented-control"
         style={{ flexShrink: 0 }}
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={workspaceMode === "map"}
-          className={`vibe-segment-btn ${workspaceMode === "map" ? "active" : ""}`}
-          onClick={() => onWorkspaceModeChange("map")}
-          style={{ display: "flex", alignItems: "center", gap: 6 }}
-        >
-          <Layers size={13} />
-          Map Room
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={workspaceMode === "dashboard"}
-          className={`vibe-segment-btn ${workspaceMode === "dashboard" ? "active" : ""}`}
-          onClick={() => onWorkspaceModeChange("dashboard")}
-          style={{ display: "flex", alignItems: "center", gap: 6 }}
-        >
-          <ShieldCheck size={13} color="#34d399" />
-          Quality Gate
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={workspaceMode === "docs"}
-          className={`vibe-segment-btn ${workspaceMode === "docs" ? "active" : ""}`}
-          onClick={() => onWorkspaceModeChange("docs")}
-          style={{ display: "flex", alignItems: "center", gap: 6 }}
-        >
-          <BookOpen size={13} color="#a855f7" />
-          Docs
-        </button>
-      </div>
+        tabStyle={{ display: "flex", alignItems: "center", gap: 6 }}
+        tabs={[
+          {
+            id: "map",
+            label: (
+              <>
+                <Layers size={13} aria-hidden="true" />
+                Map Room
+              </>
+            ),
+          },
+          {
+            id: "dashboard",
+            label: (
+              <>
+                <ShieldCheck size={13} color="#34d399" aria-hidden="true" />
+                Quality Gate
+              </>
+            ),
+          },
+          {
+            id: "docs",
+            label: (
+              <>
+                <BookOpen size={13} color="#a855f7" aria-hidden="true" />
+                Docs
+              </>
+            ),
+          },
+        ]}
+      />
 
       {/* Map Room Specific Controls */}
       {workspaceMode === "map" && (
         <>
-          <div className="vibe-segmented-control" style={{ flexShrink: 0 }}>
-            <button
-              type="button"
+          <ToggleGroup label="Map View Mode" style={{ flexShrink: 0 }}>
+            <ToggleButton
+              pressed={viewMode === "explorer"}
               className={`vibe-segment-btn ${viewMode === "explorer" ? "active" : ""}`}
               onClick={() => onViewModeChange("explorer")}
               title="On-demand progressive disclosure: start with entrypoints and expand branches"
             >
               Hierarchical Explorer
-            </button>
-            <button
-              type="button"
+            </ToggleButton>
+            <ToggleButton
+              pressed={viewMode === "full"}
               className={`vibe-segment-btn ${viewMode === "full" ? "active" : ""}`}
               onClick={() => onViewModeChange("full")}
               title="Bird's-eye view of all symbols and districts"
             >
               Full Map
-            </button>
-          </div>
+            </ToggleButton>
+          </ToggleGroup>
 
           {viewMode === "explorer" && (
             <button
@@ -503,42 +545,16 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
 
       {/* Search Bar */}
       {workspaceMode === "map" && (
-        <div style={{ position: "relative", flexShrink: 1, minWidth: 160, maxWidth: 240 }}>
-          <Search
-            size={15}
-            style={{
-              position: "absolute",
-              left: 11,
-              top: 10,
-              color: "var(--text-dim)",
-            }}
-          />
-          <input
-            className="vibe-input"
-            type="text"
-            placeholder="Search symbols..."
-            value={filter}
-            onChange={(e) => onFilterChange(e.target.value)}
-            style={{ width: "100%" }}
-          />
-          {filter && (
-            <button
-              type="button"
-              onClick={() => onFilterChange("")}
-              style={{
-                position: "absolute",
-                right: 8,
-                top: 9,
-                background: "transparent",
-                border: "none",
-                color: "var(--text-dim)",
-                cursor: "pointer",
-              }}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          label="Search symbols"
+          placeholder="Search symbols..."
+          clearLabel="Clear symbol search"
+          value={filter}
+          onChange={onFilterChange}
+          iconSize={15}
+          iconStyle={{ left: 11 }}
+          containerStyle={{ flexShrink: 1, minWidth: 160, maxWidth: 240 }}
+        />
       )}
 
       {/* Map Room Only: Sync Graph, Active Tracepath Pill & Follow AI Agent */}
@@ -594,10 +610,10 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                 ({activeTrace.hops.length} hop{activeTrace.hops.length > 1 ? "s" : ""})
               </span>
               {onResetTrace && (
-                <button
-                  type="button"
+                <IconButton
+                  label="Clear Trace (Return to Architecture Map)"
                   onClick={onResetTrace}
-                  title="Clear Trace (Return to Architecture Map)"
+                  icon={<X size={12} />}
                   style={{
                     background: "rgba(255, 255, 255, 0.1)",
                     border: "none",
@@ -609,9 +625,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                     alignItems: "center",
                     marginLeft: 4,
                   }}
-                >
-                  <X size={12} />
-                </button>
+                />
               )}
             </div>
           )}
@@ -623,8 +637,8 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
           />
 
           {/* GPU Hardware Acceleration Toggle (WebGL2 batch pipeline / Canvas2D fallback) */}
-          <button
-            type="button"
+          <ToggleButton
+            pressed={webGpuTurbo}
             className={`vibe-btn ${webGpuTurbo ? "vibe-btn-primary" : "vibe-btn-ghost"}`}
             onClick={() => onToggleWebGpuTurbo?.(!webGpuTurbo)}
             title="Toggle WebGL2 / Hardware-Accelerated Batch Canvas (WebGPU experimental)"
@@ -635,13 +649,17 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
               boxShadow: webGpuTurbo ? "0 0 10px rgba(99, 102, 241, 0.35)" : "none",
             }}
           >
-            <Sparkles size={14} style={{ color: webGpuTurbo ? "#818cf8" : "inherit" }} />
+            <Sparkles
+              size={14}
+              aria-hidden="true"
+              style={{ color: webGpuTurbo ? "#818cf8" : "inherit" }}
+            />
             <span>
               {webGpuTurbo
                 ? `⚡ GPU (${rendererMode.toUpperCase()}) ${liveFps} FPS`
                 : "⚡ GPU Turbo"}
             </span>
-          </button>
+          </ToggleButton>
         </>
       )}
 

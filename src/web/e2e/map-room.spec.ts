@@ -6,7 +6,7 @@ test.describe("VibeGraph Map Room 2.0 E2E", () => {
     await page.goto("/");
 
     // Verify Header brand & Architecture Map badge
-    const headerTitle = page.locator(".vibe-header h2");
+    const headerTitle = page.locator(".vibe-header h1");
     await expect(headerTitle).toContainText("VIBEGRAPH");
     await expect(headerTitle).toContainText("ARCHITECTURE MAP");
 

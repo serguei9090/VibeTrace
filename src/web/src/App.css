@@ -779,8 +779,34 @@ body {
   font-weight: 600;
 }
 
+/* Accessibility: Screen-reader-only utility */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sr-only-focusable:not(:focus):not(:focus-within) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Accessibility: Focus Visible Indicators (WCAG 2.4.7) */
 .vibe-btn:focus-visible,
+.vibe-icon-btn:focus-visible,
 .vibe-segment-btn:focus-visible,
 .tree-action-btn:focus-visible,
 .node-expand-pill:focus-visible,
