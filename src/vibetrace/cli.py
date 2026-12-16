@@ -122,6 +122,13 @@ examples:
         help="Disable LSP hybrid bridge during indexing",
     )
     p_idx.add_argument(
+        "--trust-repo",
+        dest="trust_repo",
+        action="store_true",
+        default=False,
+        help="Trust repository-local LSP binaries and .vibetrace.toml LSP executable overrides",
+    )
+    p_idx.add_argument(
         "--no-docs",
         action="store_true",
         default=False,

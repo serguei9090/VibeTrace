@@ -30,11 +30,17 @@ class LSPClient:
     """Lightweight stdio JSON-RPC 2.0 client for LSP servers."""
 
     def __init__(
-        self, command: list[str], root_path: Path, project_root: Path | None = None
+        self,
+        command: list[str],
+        root_path: Path,
+        project_root: Path | None = None,
+        *,
+        trust_repo: bool = False,
     ) -> None:
         self.command = command
         self.root_path = root_path.resolve()
         self.project_root = (project_root or root_path).resolve()
+        self.trust_repo = trust_repo
         self.process: subprocess.Popen[bytes] | None = None
         self._req_id = 0
         self._pending_requests: dict[int, concurrent.futures.Future[Any]] = {}
@@ -46,25 +52,46 @@ class LSPClient:
 
     def start(self, timeout: float = 5.0) -> bool:
         """Start the LSP server process and initialize the session."""
-        executable = _resolve_lsp_binary(self.command[0], self.project_root) or _resolve_lsp_binary(
-            self.command[0], self.root_path
-        )
+        from vibetrace.config import is_repo_trusted
+
+        trusted = is_repo_trusted(self.project_root, trust_repo=self.trust_repo)
+        executable = _resolve_lsp_binary(
+            self.command[0], self.project_root, trust_repo=trusted
+        ) or _resolve_lsp_binary(self.command[0], self.root_path, trust_repo=trusted)
         if not executable:
+            return False
+        exe_path = Path(executable)
+        if not trusted and (
+            _is_path_inside_root(exe_path, self.project_root)
+            or _is_path_inside_root(exe_path, self.root_path)
+        ):
+            logger.warning(
+                "Refusing to start untrusted LSP binary inside project root: %s",
+                executable,
+            )
             return False
         cmd = [executable, *self.command[1:]]
         proc_env: dict[str, str] | None = None
         vt_dir = self.project_root / ".vibetrace"
-        try:
-            in_local_vt = Path(executable).resolve().is_relative_to(vt_dir.resolve())
-        except (OSError, ValueError):
-            in_local_vt = False
-        if in_local_vt:
+        user_vt_dir = Path.home() / ".vibetrace"
+        in_local_vt = _is_path_inside_root(exe_path, vt_dir)
+        in_user_vt = (
+            _is_path_inside_root(exe_path, user_vt_dir)
+            and not _is_path_inside_root(exe_path, self.project_root)
+            and not _is_path_inside_root(exe_path, self.root_path)
+        )
+        env_vt_dir: Path | None = None
+        if in_local_vt and trusted:
+            env_vt_dir = vt_dir
+        elif in_user_vt and not _is_path_inside_root(user_vt_dir, self.project_root):
+            env_vt_dir = user_vt_dir
+        if env_vt_dir is not None:
             proc_env = os.environ.copy()
-            local_bin = str(vt_dir / "bin")
+            local_bin = str(env_vt_dir / "bin")
             proc_env["PATH"] = f"{local_bin}{os.pathsep}{proc_env.get('PATH', '')}"
-            exe_lower = Path(executable).name.lower()
+            exe_lower = exe_path.name.lower()
             if "ruby-lsp" in exe_lower or "solargraph" in exe_lower:
-                ruby_gems = str(vt_dir / "tools" / "ruby")
+                ruby_gems = str(env_vt_dir / "tools" / "ruby")
                 existing_gem = proc_env.get("GEM_PATH", "")
                 proc_env["GEM_PATH"] = (
                     f"{ruby_gems}{os.pathsep}{existing_gem}" if existing_gem else ruby_gems
@@ -533,6 +560,48 @@ def _infer_language_for_binary(binary: str) -> str | None:
     return None
 
 
+def _is_path_inside_root(candidate: Path, root: Path | None) -> bool:
+    """Return True if candidate's canonical path (following symlinks) lies inside root."""
+    if root is None:
+        return False
+    try:
+        resolved_candidate = candidate.resolve(strict=False)
+        resolved_root = root.resolve(strict=False)
+        return resolved_candidate.is_relative_to(resolved_root)
+    except (OSError, ValueError):
+        return False
+
+
+def _is_trusted_candidate(candidate: Path, project_root: Path | None, trusted: bool) -> bool:
+    """Return True if candidate is permitted under the current repository trust policy."""
+    if trusted:
+        return True
+    return not _is_path_inside_root(candidate, project_root)
+
+
+def _which_trusted(binary: str, project_root: Path | None, trusted: bool) -> str | None:
+    """Resolve binary from PATH while rejecting untrusted paths inside project_root."""
+    found = shutil.which(binary)
+    if found:
+        if _is_trusted_candidate(Path(found), project_root, trusted):
+            return found
+        raw_path = os.environ.get("PATH", "")
+        if raw_path and project_root is not None:
+            safe_entries = [
+                entry
+                for entry in raw_path.split(os.pathsep)
+                if entry and not _is_path_inside_root(Path(entry), project_root)
+            ]
+            if safe_entries:
+                try:
+                    fallback = shutil.which(binary, path=os.pathsep.join(safe_entries))
+                except TypeError:
+                    fallback = None
+                if fallback and _is_trusted_candidate(Path(fallback), project_root, trusted):
+                    return fallback
+    return None
+
+
 def _resolve_server_config(cfg: Any, language: str | None) -> Any:
     """Lookup per-language LSP mode/path with javascript/cpp fallback inheritance."""
     from vibetrace.config import LspServerConfig
@@ -545,92 +614,116 @@ def _resolve_server_config(cfg: Any, language: str | None) -> Any:
             return cfg.servers["typescript"]
         if key == "cpp" and "c" in cfg.servers:
             return cfg.servers["c"]
-    return LspServerConfig(mode="local", path="")
+    return LspServerConfig(mode="global", path="")
 
 
 def _resolve_lsp_binary(
-    binary: str, project_root: Path | None = None, language: str | None = None
+    binary: str,
+    project_root: Path | None = None,
+    language: str | None = None,
+    *,
+    trust_repo: bool = False,
 ) -> str | None:
-    """Resolve an LSP binary honoring [lsp] mode ('local' vs 'global') and explicit 'path'."""
-    if ("/" in binary or "\\" in binary or Path(binary).is_absolute()) and Path(binary).is_file():
-        return str(Path(binary))
+    """Resolve an LSP binary restricted to trusted paths unless repository trust is granted."""
+    from vibetrace.config import LspConfig, is_repo_trusted, load_config
 
-    from vibetrace.config import LspConfig, load_config
+    trusted = is_repo_trusted(project_root, trust_repo=trust_repo)
+
+    if "/" in binary or "\\" in binary or Path(binary).is_absolute():
+        bin_path = Path(binary)
+        if bin_path.is_file():
+            if _is_trusted_candidate(bin_path, project_root, trusted):
+                return str(bin_path)
+            logger.warning("Refusing untrusted LSP binary inside project root: %s", bin_path)
+            return None
+        return None
 
     exe_names = (
         [f"{binary}.exe", f"{binary}.cmd", f"{binary}.bat", binary] if os.name == "nt" else [binary]
     )
-    cfg = load_config(project_root).lsp if project_root is not None else LspConfig()
-    eff_lang = language or _infer_language_for_binary(binary)
-    srv_cfg = _resolve_server_config(cfg, eff_lang)
 
-    if srv_cfg.mode == "local":
-        if project_root is None:
+    if trusted:
+        cfg = load_config(project_root).lsp if project_root is not None else LspConfig()
+        eff_lang = language or _infer_language_for_binary(binary)
+        srv_cfg = _resolve_server_config(cfg, eff_lang)
+
+        if srv_cfg.mode == "local":
+            if project_root is None:
+                return None
+            bin_path = Path(cfg.bin_dir)
+            local_bin = bin_path if bin_path.is_absolute() else (project_root / bin_path)
+            local_dirs = [
+                local_bin,
+                project_root / ".vibetrace" / "tools" / "node" / "node_modules" / ".bin",
+                project_root / ".vibetrace" / "tools" / "ruby" / "bin",
+                project_root / ".venv" / ("Scripts" if os.name == "nt" else "bin"),
+                project_root / "node_modules" / ".bin",
+            ]
+            for local_dir in local_dirs:
+                for name in exe_names:
+                    candidate = local_dir / name
+                    if candidate.is_file():
+                        return str(candidate)
             return None
-        bin_path = Path(cfg.bin_dir)
-        local_bin = bin_path if bin_path.is_absolute() else (project_root / bin_path)
-        local_dirs = [
-            local_bin,
-            project_root / ".vibetrace" / "tools" / "node" / "node_modules" / ".bin",
-            project_root / ".vibetrace" / "tools" / "ruby" / "bin",
-            project_root / ".venv" / ("Scripts" if os.name == "nt" else "bin"),
-            project_root / "node_modules" / ".bin",
-        ]
-        for local_dir in local_dirs:
-            for name in exe_names:
-                candidate = local_dir / name
-                if candidate.is_file():
-                    return str(candidate)
-        return None
 
-    # mode == "global": check explicit path override first, otherwise PATH & global user tool dirs
-    explicit = (srv_cfg.path or "").strip()
-    if explicit:
-        explicit_p = Path(explicit)
-        if not explicit_p.is_absolute() and project_root is not None:
-            explicit_p = project_root / explicit_p
-        if explicit_p.is_file():
-            return str(explicit_p)
-        if os.name == "nt" and not explicit_p.suffix:
-            for ext in (".exe", ".cmd", ".bat"):
-                win_p = explicit_p.with_suffix(ext)
-                if win_p.is_file():
-                    return str(win_p)
-        return None
+        explicit = (srv_cfg.path or "").strip()
+        if explicit:
+            explicit_p = Path(explicit)
+            if not explicit_p.is_absolute() and project_root is not None:
+                explicit_p = project_root / explicit_p
+            if explicit_p.is_file():
+                return str(explicit_p)
+            if os.name == "nt" and not explicit_p.suffix:
+                for ext in (".exe", ".cmd", ".bat"):
+                    win_p = explicit_p.with_suffix(ext)
+                    if win_p.is_file():
+                        return str(win_p)
+            return None
 
-    found = shutil.which(binary)
+    # Trusted global resolution: PATH and user-owned tool directories outside project_root
+    found = _which_trusted(binary, project_root, trusted)
     if found:
         return found
-    extra_dirs: list[Path] = []
+
+    user_vt = Path.home() / ".vibetrace"
+    extra_dirs: list[Path] = [
+        user_vt / "bin",
+        user_vt / "tools" / "node" / "node_modules" / ".bin",
+        user_vt / "tools" / "ruby" / "bin",
+    ]
     if binary == "gopls":
         extra_dirs.append(Path.home() / "go" / "bin")
     elif binary in ("csharp-ls", "OmniSharp", "omnisharp"):
         extra_dirs.append(Path.home() / ".dotnet" / "tools")
     elif binary in ("ruby-lsp", "solargraph"):
-        ruby_bin = shutil.which("ruby")
+        ruby_bin = _which_trusted("ruby", project_root, trusted)
         if ruby_bin:
             extra_dirs.append(Path(ruby_bin).resolve().parent)
     for extra_dir in extra_dirs:
         for name in exe_names:
             candidate = extra_dir / name
-            if candidate.is_file():
+            if candidate.is_file() and _is_trusted_candidate(candidate, project_root, trusted):
                 return str(candidate)
     return None
 
 
 def get_lsp_command_for_language(
-    language: str, project_root: Path | None = None
+    language: str, project_root: Path | None = None, *, trust_repo: bool = False
 ) -> list[str] | None:
     """Finds an available LSP binary for a specific language."""
     candidates = LSP_SERVER_CANDIDATES.get(language, [])
     for binary, cmd in candidates:
-        resolved = _resolve_lsp_binary(binary, project_root, language=language)
+        resolved = _resolve_lsp_binary(
+            binary, project_root, language=language, trust_repo=trust_repo
+        )
         if resolved:
             return [resolved, *cmd[1:]]
     return None
 
 
-def get_default_lsp_command(project_root: Path | None = None) -> list[str] | None:
+def get_default_lsp_command(
+    project_root: Path | None = None, *, trust_repo: bool = False
+) -> list[str] | None:
     """Detect available LSP language servers installed on the host machine."""
     # Look for primary servers first, then secondary ecosystems
     for lang in (
@@ -645,7 +738,7 @@ def get_default_lsp_command(project_root: Path | None = None) -> list[str] | Non
         "ruby",
         "java",
     ):
-        cmd = get_lsp_command_for_language(lang, project_root=project_root)
+        cmd = get_lsp_command_for_language(lang, project_root=project_root, trust_repo=trust_repo)
         if cmd:
             return cmd
     return None
@@ -831,6 +924,8 @@ def resolve_unresolved_edges_polyglot(
     project_root: Path,
     verbose: bool = True,
     modified_files: set[str] | list[str] | None = None,
+    *,
+    trust_repo: bool = False,
 ) -> int:
     """Group unresolved edges by language and resolve via concurrent LSP workers."""
     with db._get_conn() as conn:
@@ -874,7 +969,7 @@ def resolve_unresolved_edges_polyglot(
     total_rewired = 0
     # Resolve for each language using MultiLanguageLSPManager
     for lang, lang_files in files_by_lang.items():
-        client = MultiLanguageLSPManager.get_client(project_root, lang)
+        client = MultiLanguageLSPManager.get_client(project_root, lang, trust_repo=trust_repo)
         if not client:
             logger.info("[LSP] No LSP server available for '%s' (%d files)", lang, len(lang_files))
             continue
@@ -933,21 +1028,34 @@ class MultiLanguageLSPManager:
     _lock = threading.Lock()
 
     @classmethod
-    def get_client(cls, project_root: Path, language: str) -> LSPClient | None:
+    def get_client(
+        cls, project_root: Path, language: str, *, trust_repo: bool = False
+    ) -> LSPClient | None:
         """Retrieve or warm-start an LSPClient for a specific project and language."""
+        from vibetrace.config import is_repo_trusted
+
+        eff_trust = is_repo_trusted(project_root, trust_repo=trust_repo)
         root_key = str(project_root.resolve()).replace("\\", "/")
         cache_key = (root_key, language.lower())
         with cls._lock:
             existing = cls._instances.get(cache_key)
             if existing and existing._running:
-                return existing
+                if existing.trust_repo == eff_trust:
+                    return existing
+                try:
+                    existing.stop()
+                except Exception:
+                    pass
+                cls._instances.pop(cache_key, None)
 
-            cmd = get_lsp_command_for_language(language, project_root=project_root)
+            cmd = get_lsp_command_for_language(
+                language, project_root=project_root, trust_repo=eff_trust
+            )
             if not cmd:
                 return None
 
             lsp_root = _resolve_lsp_root(project_root, language)
-            client = LSPClient(cmd, lsp_root, project_root=project_root)
+            client = LSPClient(cmd, lsp_root, project_root=project_root, trust_repo=eff_trust)
             if client.start():
                 client._running = True
                 cls._instances[cache_key] = client
@@ -987,9 +1095,11 @@ class LSPDaemonManager:
     _instances: ClassVar[dict[tuple[str, str], LSPClient]] = MultiLanguageLSPManager._instances
 
     @classmethod
-    def get_client(cls, project_root: Path, language: str = "python") -> LSPClient | None:
+    def get_client(
+        cls, project_root: Path, language: str = "python", *, trust_repo: bool = False
+    ) -> LSPClient | None:
         """Retrieve client for project root (defaults to python or first available)."""
-        cmd = get_default_lsp_command(project_root)
+        cmd = get_default_lsp_command(project_root, trust_repo=trust_repo)
         if not cmd:
             return None
         # Infer language from command
@@ -998,7 +1108,9 @@ class LSPDaemonManager:
             if any(cmd[0] == c[0] for c in candidates):
                 detected_lang = lang_name
                 break
-        return MultiLanguageLSPManager.get_client(project_root, detected_lang)
+        return MultiLanguageLSPManager.get_client(
+            project_root, detected_lang, trust_repo=trust_repo
+        )
 
     @classmethod
     def stop_all(cls) -> None:

@@ -149,6 +149,7 @@ def reindex_all(
     force: bool = False,
     project_root: Path | None = None,
     use_lsp: bool = True,
+    trust_repo: bool = False,
 ) -> dict[str, Any]:
     """Reindex a file or directory recursively.
 
@@ -295,6 +296,7 @@ def reindex_all(
                 project_root=eff_root,
                 verbose=verbose,
                 modified_files=processed_files if processed_files else None,
+                trust_repo=trust_repo,
             )
             if rewired > 0:
                 db.update_centrality_scores()
@@ -304,7 +306,7 @@ def reindex_all(
         # Telemetry suggestion if polyglot source code exists but LSP wasn't enabled
         from vibetrace.indexer.lsp_bridge import get_default_lsp_command
 
-        if not get_default_lsp_command(eff_root):
+        if not get_default_lsp_command(eff_root, trust_repo=trust_repo):
             # Check if repo has source code extensions that would benefit from LSP
             has_lsp_candidates = any(
                 p.endswith((".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs"))
