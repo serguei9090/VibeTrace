@@ -174,6 +174,7 @@ class IndexerDB(DBQueriesMixin):
                 pass
             self._mem_conn = None
 
+    @with_write_retry()
     def _init_db(self) -> None:
         """Initialize the database schema if it doesn't exist, applying migrations."""
         schema_path = Path(__file__).parent / "schema.sql"
@@ -237,7 +238,6 @@ class IndexerDB(DBQueriesMixin):
             except Exception as e:
                 logger.warning("Error creating centrality index on nodes table: %s", e)
 
-    @with_write_retry()
     def _migrate_nodes_fts(self) -> None:
         """Atomically migrate legacy nodes_fts table to external-content FTS5 with triggers."""
         with self._get_conn() as conn:
