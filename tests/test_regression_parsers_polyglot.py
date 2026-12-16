@@ -9,8 +9,8 @@ import random
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
+from tests.api_test_helpers import AuthenticatedTestClient as TestClient
 from vibetrace.cli_commands import cmd_references, cmd_summary
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.indexer.db_queries import _clean_path

@@ -1,16 +1,20 @@
 import asyncio
 import hmac
+import html
 import os
 import re
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from vibetrace.constants import DEFAULT_MAX_DEPTH, MAX_TRAVERSAL_DEPTH
 from vibetrace.indexer.watcher import start_observer, stop_observer
@@ -94,6 +98,19 @@ class SecurityRemediatePayload(BaseModel):
     file_path: str | None = None
 
 
+class HooksActionPayload(BaseModel):
+    """Payload to install or uninstall automated git hooks for the project."""
+
+    action: Literal["install", "uninstall"] = "install"
+    provider: Literal["auto", "lefthook", "git"] = "auto"
+
+
+class SkillInstallPayload(BaseModel):
+    """Payload to install or synchronize the vibetrace-navigator skill."""
+
+    global_install: bool = False
+
+
 class QualityApprovePayload(BaseModel):
     """Payload to record a quality exception in .vibetrace/quality.toml."""
 
@@ -115,8 +132,8 @@ class ConnectionManager:
     def __init__(self) -> None:
         self.active_connections: set[WebSocket] = set()
 
-    async def connect(self, websocket: WebSocket) -> None:
-        await websocket.accept()
+    async def connect(self, websocket: WebSocket, subprotocol: str | None = None) -> None:
+        await websocket.accept(subprotocol=subprotocol)
         self.active_connections.add(websocket)
 
     def disconnect(self, websocket: WebSocket) -> None:
@@ -189,6 +206,95 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
 _LOOPBACK_ORIGIN_PATTERN = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 _LOOPBACK_ORIGIN_RE = re.compile(_LOOPBACK_ORIGIN_PATTERN)
 _MUTATING_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_DEFAULT_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+_HOST_HEADER_RE = re.compile(r"^(\[[0-9a-fA-F:]+\]|[^:\s/]+)(?::(\d{1,5}))?$")
+_GENERATED_API_TOKEN = secrets.token_urlsafe(32)
+
+
+def get_api_token() -> str:
+    """Return the configured VIBETRACE_API_TOKEN or the auto-generated session token."""
+    env_token = os.environ.get("VIBETRACE_API_TOKEN", "").strip()
+    if env_token:
+        return env_token
+    return _GENERATED_API_TOKEN
+
+
+def _normalize_host_entry(raw_host: str) -> str:
+    """Normalize a configured host entry (lowercase, bracket bare IPv6 literals)."""
+    host = raw_host.strip().lower()
+    if not host:
+        return ""
+    if ":" in host and not host.startswith("["):
+        return f"[{host}]"
+    return host
+
+
+def _get_allowed_hosts() -> frozenset[str]:
+    """Return allowed Host header hostnames (loopback + explicitly bound host)."""
+    allowed = set(_DEFAULT_LOOPBACK_HOSTS)
+    bind_host = _normalize_host_entry(os.environ.get("VIBETRACE_BIND_HOST", ""))
+    if bind_host:
+        allowed.add(bind_host)
+    extra_hosts = os.environ.get("VIBETRACE_ALLOWED_HOSTS", "")
+    for entry in extra_hosts.split(","):
+        norm = _normalize_host_entry(entry)
+        if norm:
+            allowed.add(norm)
+    return frozenset(allowed)
+
+
+def _is_valid_host_header(host_header: str) -> bool:
+    """Validate Host header against loopback hosts and any explicitly bound interface."""
+    candidate = host_header.strip().lower()
+    if not candidate:
+        return False
+    match = _HOST_HEADER_RE.match(candidate)
+    if not match:
+        return False
+    hostname = match.group(1)
+    port_str = match.group(2)
+    if port_str is not None:
+        port = int(port_str)
+        if port < 1 or port > 65535:
+            return False
+    return hostname in _get_allowed_hosts()
+
+
+def _is_allowed_origin(origin: str) -> bool:
+    """Return True if Origin is a loopback origin or matches an explicitly bound host."""
+    if _LOOPBACK_ORIGIN_RE.match(origin):
+        return True
+    parsed = urlparse(origin)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    norm_host = _normalize_host_entry(parsed.hostname)
+    return norm_host in _get_allowed_hosts()
+
+
+class _HostValidationMiddleware:
+    """ASGI middleware rejecting non-loopback Host headers before routing (anti-DNS-rebinding)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        scope_type = scope.get("type")
+        if scope_type in ("http", "websocket"):
+            headers = scope.get("headers") or []
+            host_values = [
+                value.decode("latin-1") for key, value in headers if key.lower() == b"host"
+            ]
+            if len(host_values) != 1 or not _is_valid_host_header(host_values[0]):
+                if scope_type == "http":
+                    response = JSONResponse(
+                        status_code=400,
+                        content={"detail": "Invalid Host header"},
+                    )
+                    await response(scope, receive, send)
+                    return
+                await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
 
 
 def get_active_project_root() -> Path:
@@ -200,14 +306,24 @@ def get_active_project_root() -> Path:
 
 
 @app.middleware("http")
-async def _optional_api_token_middleware(request: Request, call_next):
-    """Enforce Bearer token auth on mutating routes when VIBETRACE_API_TOKEN is configured."""
-    expected_token = os.environ.get("VIBETRACE_API_TOKEN", "").strip()
-    if expected_token and request.method in _MUTATING_HTTP_METHODS:
+async def _api_security_middleware(request: Request, call_next):
+    """Enforce Origin checks on mutating routes and Bearer token auth on all /api/* routes."""
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
+    path = request.url.path
+    if path == "/api" or path.startswith("/api/"):
+        if request.method in _MUTATING_HTTP_METHODS:
+            origin = request.headers.get("origin", "").strip()
+            if origin and not _is_allowed_origin(origin):
+                return JSONResponse(status_code=403, content={"detail": "Forbidden origin"})
+
+        expected_token = get_api_token()
         auth_header = request.headers.get("authorization", "")
         provided = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
         if not hmac.compare_digest(provided, expected_token):
             return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+
     return await call_next(request)
 
 
@@ -218,6 +334,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Outermost middleware: reject non-loopback Host headers before CORS or routing.
+app.add_middleware(_HostValidationMiddleware)
 
 app.include_router(docs_router)
 app.include_router(get_saved_traces_router(lambda: db))
@@ -234,21 +352,18 @@ def get_hooks_endpoint():
 
 
 @app.post("/api/hooks")
-def post_hooks_endpoint(
-    action: Literal["install", "uninstall"] = Query(default="install"),
-    provider: Literal["auto", "lefthook", "git"] = Query(default="auto"),
-):
+def post_hooks_endpoint(payload: HooksActionPayload):
     """Install or uninstall automated git hooks for the project."""
     from vibetrace.indexer.hooks import install_hooks, uninstall_hooks
 
-    if action == "install":
-        ok, msg = install_hooks(Path(project_root), provider=provider)
+    if payload.action == "install":
+        ok, msg = install_hooks(Path(project_root), provider=payload.provider)
     else:
         ok, msg = uninstall_hooks(Path(project_root))
 
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "action": action, "message": msg}
+    return {"status": "ok", "action": payload.action, "message": msg}
 
 
 @app.get("/api/graph")
@@ -929,37 +1044,43 @@ def get_skill_endpoint():
 
 
 @app.post("/api/skill")
-def post_skill_endpoint(global_install: bool = Query(default=False)):
+def post_skill_endpoint(payload: SkillInstallPayload):
     """Install or synchronize the vibetrace-navigator skill for AI agents."""
     from vibetrace.skill_installer import install_skill
 
     root = Path(os.environ.get("VIBETRACE_PROJECT_ROOT", project_root)).resolve()
-    paths = install_skill(root, global_install=global_install)
+    paths = install_skill(root, global_install=payload.global_install)
     return {
         "status": "ok",
         "installed_paths": [str(p) for p in paths],
-        "global": global_install,
+        "global": payload.global_install,
     }
 
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     origin = websocket.headers.get("origin")
-    if origin and not _LOOPBACK_ORIGIN_RE.match(origin):
+    if origin and not _is_allowed_origin(origin):
         await websocket.close(code=1008)
         return
-    expected_token = os.environ.get("VIBETRACE_API_TOKEN", "").strip()
-    if expected_token:
-        auth_header = websocket.headers.get("authorization", "")
-        provided = (
-            auth_header[7:].strip()
-            if auth_header.lower().startswith("bearer ")
-            else websocket.query_params.get("token", "")
-        )
-        if not hmac.compare_digest(provided, expected_token):
-            await websocket.close(code=1008)
-            return
-    await manager.connect(websocket)
+    expected_token = get_api_token()
+    auth_header = websocket.headers.get("authorization", "")
+    accepted_subprotocol: str | None = None
+    provided = ""
+    if auth_header.lower().startswith("bearer "):
+        provided = auth_header[7:].strip()
+    else:
+        raw_protocols = websocket.headers.get("sec-websocket-protocol", "")
+        protocols = [p.strip() for p in raw_protocols.split(",") if p.strip()]
+        if len(protocols) >= 2 and protocols[0] == "vibetrace-auth":
+            accepted_subprotocol = "vibetrace-auth"
+            provided = protocols[1]
+        else:
+            provided = websocket.query_params.get("token", "")
+    if not hmac.compare_digest(provided, expected_token):
+        await websocket.close(code=1008)
+        return
+    await manager.connect(websocket, subprotocol=accepted_subprotocol)
     try:
         while True:
             await websocket.receive_text()
@@ -969,24 +1090,45 @@ async def websocket_endpoint(websocket: WebSocket):
         manager.disconnect(websocket)
 
 
+def _inject_api_token_meta(index_html: str) -> str:
+    """Inject the session API token as a meta tag into the Map Room HTML shell."""
+    escaped = html.escape(get_api_token(), quote=True)
+    meta_tag = f'<meta name="vibetrace-api-token" content="{escaped}" />'
+    if "</head>" in index_html:
+        return index_html.replace("</head>", f"    {meta_tag}\n  </head>", 1)
+    return f"{meta_tag}\n{index_html}"
+
+
 # Mount static frontend if built (src/web/dist)
 web_dist = Path(__file__).resolve().parent.parent / "web" / "dist"
 if not web_dist.exists():
     web_dist = Path(__file__).resolve().parent.parent.parent / "src" / "web" / "dist"
 
 if web_dist.exists() and (web_dist / "index.html").exists():
+
+    @app.get("/", response_class=HTMLResponse)
+    def index_web_app():
+        raw_html = (web_dist / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            content=_inject_api_token_meta(raw_html),
+            headers={"Cache-Control": "no-store"},
+        )
+
     app.mount("/", StaticFiles(directory=str(web_dist), html=True), name="static_web")
 else:
 
     @app.get("/", response_class=HTMLResponse)
     def index_fallback():
-        return (
-            "<!DOCTYPE html><html><head><title>VibeTrace Map Room</title></head>"
-            "<body style='font-family: sans-serif; background: #0f172a; "
-            "color: #f8fafc; padding: 2rem;'><h1>VibeTrace API Running</h1>"
-            "<p>The Map Room Web UI is not built yet.</p>"
-            "<pre style='background: #1e293b; padding: 1rem; border-radius: 8px;'>"
-            "bun run --cwd src/web dev</pre></body></html>"
+        return HTMLResponse(
+            content=_inject_api_token_meta(
+                "<!DOCTYPE html><html><head><title>VibeTrace Map Room</title></head>"
+                "<body style='font-family: sans-serif; background: #0f172a; "
+                "color: #f8fafc; padding: 2rem;'><h1>VibeTrace API Running</h1>"
+                "<p>The Map Room Web UI is not built yet.</p>"
+                "<pre style='background: #1e293b; padding: 1rem; border-radius: 8px;'>"
+                "bun run --cwd src/web dev</pre></body></html>"
+            ),
+            headers={"Cache-Control": "no-store"},
         )
 
 

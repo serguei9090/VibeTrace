@@ -66,9 +66,39 @@ describe("VibeTraceApiClient", () => {
     const links = await client.getProjectLinks();
     expect(links).toEqual([]);
   });
+
+  it("attaches Authorization Bearer header when API token is configured", async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedHeaders: Record<string, string> | undefined;
+    globalThis.fetch = (async (_input: any, init?: RequestInit) => {
+      capturedHeaders = init?.headers as Record<string, string> | undefined;
+      return new Response(JSON.stringify({ nodes: [], edges: [] }), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const client = new VibeTraceApiClient("http://127.0.0.1:8000", "session-secret-token");
+      expect(client.getApiToken()).toBe("session-secret-token");
+      const ok = await client.isAvailable();
+      expect(ok).toBe(true);
+      expect(capturedHeaders?.Authorization).toBe("Bearer session-secret-token");
+
+      client.updateApiToken("rotated-token");
+      await client.reindex("a.py", false);
+      expect(capturedHeaders?.Authorization).toBe("Bearer rotated-token");
+      expect(capturedHeaders?.["Content-Type"]).toBe("application/json");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe("VibeTraceWsClient", () => {
+  it("provides Sec-WebSocket-Protocol auth subprotocols when token is configured", () => {
+    const wsClient = new VibeTraceWsClient("ws://127.0.0.1:8000/ws", "ws-secret-token");
+    expect(wsClient.getAuthProtocols()).toEqual(["vibetrace-auth", "ws-secret-token"]);
+    wsClient.dispose();
+  });
+
   it("registers and triggers refresh listeners", () => {
     const wsClient = new VibeTraceWsClient("ws://127.0.0.1:59999/ws");
     let called = false;

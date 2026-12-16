@@ -1,5 +1,4 @@
-from fastapi.testclient import TestClient
-
+from tests.api_test_helpers import AuthenticatedTestClient as TestClient
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.server_api import app
 from vibetrace.services.trace_service import (

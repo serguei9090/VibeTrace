@@ -6,8 +6,8 @@ import argparse
 from pathlib import Path
 
 import pytest
-from starlette.testclient import TestClient
 
+from tests.api_test_helpers import AuthenticatedTestClient as TestClient
 from vibetrace.cli_audit import cmd_audit_splits
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.indexer.main import index_file

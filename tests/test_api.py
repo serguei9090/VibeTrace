@@ -1,10 +1,10 @@
 import pytest
-from fastapi.testclient import TestClient
 
+from tests.api_test_helpers import AuthenticatedTestClient
 from vibetrace.indexer.db import Edge, IndexerDB, Node
 from vibetrace.server_api import app
 
-client = TestClient(app)
+client = AuthenticatedTestClient(app)
 
 
 @pytest.fixture

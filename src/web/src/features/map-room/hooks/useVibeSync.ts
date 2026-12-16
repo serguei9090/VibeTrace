@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getWsAuthProtocols } from "../../../utils/apiAuth";
 import type { AgentFocusEvent } from "../types";
 
 export interface UseVibeSyncOptions {
@@ -23,7 +24,8 @@ export function useVibeSync({ wsUrl, onRefresh }: UseVibeSyncOptions) {
 
     const connectWS = () => {
       if (isCancelled) return;
-      wsRef.current = new WebSocket(wsUrl);
+      const protocols = getWsAuthProtocols();
+      wsRef.current = protocols ? new WebSocket(wsUrl, protocols) : new WebSocket(wsUrl);
       wsRef.current.onopen = () => {
         retryCount = 0;
         console.log("Vibe-Sync Active");

@@ -13,8 +13,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
+from tests.api_test_helpers import AuthenticatedTestClient as TestClient
 from vibetrace import cli, server_api
 from vibetrace.cli import build_parser
 from vibetrace.cli_commands import (

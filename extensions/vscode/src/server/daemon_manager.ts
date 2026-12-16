@@ -1,4 +1,5 @@
 import * as cp from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
@@ -45,13 +46,13 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
 
   public async ensureDaemonRunning(
     requestedPort = DEFAULT_DAEMON_PORT
-  ): Promise<{ success: boolean; port: number }> {
+  ): Promise<{ success: boolean; port: number; token?: string }> {
     if (await this.apiClient.isAvailable()) {
       this.outputChannel.appendLine(
         `[Info] Connected to existing VibeTrace daemon on port ${requestedPort}.`
       );
       this.activePort = requestedPort;
-      return { success: true, port: requestedPort };
+      return { success: true, port: requestedPort, token: this.apiClient.getApiToken() };
     }
 
     let port = requestedPort;
@@ -64,8 +65,11 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
       this.outputChannel.appendLine(`[Info] Selected open port: ${port}`);
     }
 
+    const sessionToken =
+      this.apiClient.getApiToken() || crypto.randomBytes(32).toString("base64url");
     this.activePort = port;
     this.apiClient.updateBaseUrl(`http://127.0.0.1:${port}`);
+    this.apiClient.updateApiToken(sessionToken);
 
     this.outputChannel.appendLine(
       `[Info] Spawning background VibeTrace daemon on http://127.0.0.1:${port}...`
@@ -87,7 +91,11 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
     try {
       this.daemonProcess = cp.spawn(spawnConfig.command, spawnConfig.args, {
         cwd: workspaceRoot || process.cwd(),
-        env: { ...process.env, PYTHONUNBUFFERED: "1" },
+        env: {
+          ...process.env,
+          PYTHONUNBUFFERED: "1",
+          VIBETRACE_API_TOKEN: sessionToken,
+        },
         stdio: ["ignore", "pipe", "pipe"],
         shell: false,
       });
@@ -114,7 +122,7 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
       if (ready) {
         this.outputChannel.appendLine(`[Success] VibeTrace daemon active on port ${port}.`);
         this.checkAutoIndex();
-        return { success: true, port };
+        return { success: true, port, token: sessionToken };
       }
       this.outputChannel.appendLine("[Error] Timed out waiting for VibeTrace daemon to start.");
       this.terminateDaemonProcess();

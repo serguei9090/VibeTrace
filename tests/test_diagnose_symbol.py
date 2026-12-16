@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
-from starlette.testclient import TestClient
 
+from tests.api_test_helpers import AuthenticatedTestClient as TestClient
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.indexer.main import reindex_all
 from vibetrace.mcp.schemas import DiagnoseSymbolInput, ResponseFormat

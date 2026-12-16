@@ -10,6 +10,7 @@ export type ConnectionStatusCallback = (connected: boolean) => void;
 
 export class VibeTraceWsClient {
   private url: string;
+  private apiToken: string;
   private ws: WebSocket | null = null;
   private isDisposed = false;
   private reconnectAttempts = 0;
@@ -19,8 +20,9 @@ export class VibeTraceWsClient {
   private agentFocusListeners: Set<AgentFocusCallback> = new Set();
   private connectionListeners: Set<ConnectionStatusCallback> = new Set();
 
-  constructor(url = "ws://127.0.0.1:8000/ws") {
+  constructor(url = "ws://127.0.0.1:8000/ws", apiToken = process.env.VIBETRACE_API_TOKEN ?? "") {
     this.url = url;
+    this.apiToken = apiToken.trim();
   }
 
   public updateUrl(url: string): void {
@@ -30,13 +32,29 @@ export class VibeTraceWsClient {
     }
   }
 
+  public updateApiToken(token: string): void {
+    const trimmed = token.trim();
+    if (this.apiToken !== trimmed) {
+      this.apiToken = trimmed;
+      this.reconnect();
+    }
+  }
+
+  public getAuthProtocols(): string[] | undefined {
+    if (!this.apiToken) {
+      return undefined;
+    }
+    return ["vibetrace-auth", this.apiToken];
+  }
+
   public connect(): void {
     if (this.isDisposed || this.ws) {
       return;
     }
 
     try {
-      this.ws = new WebSocket(this.url);
+      const protocols = this.getAuthProtocols();
+      this.ws = protocols ? new WebSocket(this.url, protocols) : new WebSocket(this.url);
 
       this.ws.onopen = () => {
         this.reconnectAttempts = 0;

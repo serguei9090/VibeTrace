@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
+from tests.api_test_helpers import AuthenticatedTestClient as TestClient
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.services.saved_traces_service import (
     SavedTraceCreate,

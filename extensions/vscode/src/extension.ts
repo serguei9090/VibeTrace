@@ -168,12 +168,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (autoStart) {
     try {
       const res = await daemonManager.ensureDaemonRunning(configuredPort);
-      if (res.success && res.port !== configuredPort) {
-        const newUrl = `http://127.0.0.1:${res.port}`;
-        const newWs = `ws://127.0.0.1:${res.port}/ws`;
-        apiClient.updateBaseUrl(newUrl);
-        mapRoomProvider.updateDaemonUrl(newUrl);
-        wsClient.updateUrl(newWs);
+      if (res.success) {
+        if (res.token) {
+          apiClient.updateApiToken(res.token);
+          wsClient.updateApiToken(res.token);
+        }
+        if (res.port !== configuredPort) {
+          const newUrl = `http://127.0.0.1:${res.port}`;
+          const newWs = `ws://127.0.0.1:${res.port}/ws`;
+          apiClient.updateBaseUrl(newUrl);
+          mapRoomProvider.updateDaemonUrl(newUrl);
+          wsClient.updateUrl(newWs);
+        }
       }
     } catch {
       // Safe fallback
