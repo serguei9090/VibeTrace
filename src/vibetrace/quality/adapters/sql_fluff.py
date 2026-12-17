@@ -11,12 +11,16 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine, extract_json_payload
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    extract_json_payload,
+    is_local_tools_allowed,
+    resolve_binary,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
 
@@ -41,8 +45,9 @@ class SqlFluffAdapter(LinterSubEngine):
     name = "sqlfluff"
     SUPPORTED_EXTENSIONS = SUPPORTED_EXTENSIONS
 
-    def __init__(self, timeout_sec: float = 30.0) -> None:
+    def __init__(self, timeout_sec: float = 30.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
+        self.allow_local_tools = allow_local_tools
         self._cached_runner: list[str] | None = None
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
@@ -52,23 +57,33 @@ class SqlFluffAdapter(LinterSubEngine):
 
         is_win = os.name == "nt"
         binary_name = "sqlfluff.exe" if is_win else "sqlfluff"
+        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
 
         candidates: list[list[str]] = []
 
-        # 1. Active virtualenv (.venv/Scripts/sqlfluff.exe or .venv/bin/sqlfluff)
-        venv_bin = project_root / ".venv" / ("Scripts" if is_win else "bin") / binary_name
-        if venv_bin.is_file():
-            candidates.append([str(venv_bin)])
+        # 1. Project virtualenv (.venv/Scripts/sqlfluff.exe or .venv/bin/sqlfluff) when trusted
+        if trusted:
+            venv_bin = resolve_binary(
+                project_root / ".venv" / ("Scripts" if is_win else "bin") / binary_name,
+                project_root,
+                allow_local_tools=True,
+            )
+            if venv_bin:
+                candidates.append([venv_bin])
 
         # 2. System PATH
-        which_sql = shutil.which(binary_name)
+        which_sql = resolve_binary(binary_name, project_root, allow_local_tools=trusted)
         if which_sql:
             candidates.append([which_sql])
 
         # 3. ~/.vibetrace/bin
-        local_bin = Path.home() / ".vibetrace" / "bin" / binary_name
-        if local_bin.is_file():
-            candidates.append([str(local_bin)])
+        local_bin = resolve_binary(
+            Path.home() / ".vibetrace" / "bin" / binary_name,
+            project_root,
+            allow_local_tools=trusted,
+        )
+        if local_bin:
+            candidates.append([local_bin])
 
         for cmd in candidates:
             try:

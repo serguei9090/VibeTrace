@@ -938,6 +938,7 @@ async def vibetrace_audit_quality(params: AuditQualityInput) -> str:
             typecheck=params.typecheck,
             enable_sonar=params.enable_sonar,
             scan_all=params.scan_all,
+            allow_local_tools=False,
         )
         if params.response_format == ResponseFormat.JSON:
             return report.model_dump_json(indent=2)

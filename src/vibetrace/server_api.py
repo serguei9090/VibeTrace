@@ -617,6 +617,7 @@ def get_quality_audit_endpoint(
         typecheck=typecheck,
         enable_sonar=enable_sonar,
         scan_all=scan_all,
+        allow_local_tools=False,
     )
     from vibetrace.services.report_store import ReportStore
 

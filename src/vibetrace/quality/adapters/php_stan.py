@@ -11,12 +11,16 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine, extract_json_payload
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    extract_json_payload,
+    is_local_tools_allowed,
+    resolve_binary,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
 
@@ -112,8 +116,9 @@ class PhpStanAdapter(LinterSubEngine):
     name = "phpstan"
     SUPPORTED_EXTENSIONS = SUPPORTED_EXTENSIONS
 
-    def __init__(self, timeout_sec: float = 30.0) -> None:
+    def __init__(self, timeout_sec: float = 30.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
+        self.allow_local_tools = allow_local_tools
         self._cached_runner: list[str] | None = None
         self._cached_fixer: list[str] | None = None
 
@@ -157,37 +162,49 @@ class PhpStanAdapter(LinterSubEngine):
         candidates: list[list[str]] = []
         is_win = os.name == "nt"
         bat_ext = ".bat" if is_win else ""
+        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
 
-        # 1. Project local vendor/bin/phpstan
-        vendor_bin = project_root / "vendor" / "bin" / f"phpstan{bat_ext}"
-        if vendor_bin.is_file():
-            candidates.append([str(vendor_bin)])
+        # 1. Project local vendor/bin/phpstan (only when explicitly trusted)
+        if trusted:
+            vendor_bin = resolve_binary(
+                project_root / "vendor" / "bin" / f"phpstan{bat_ext}",
+                project_root,
+                allow_local_tools=True,
+            )
+            if vendor_bin:
+                candidates.append([vendor_bin])
 
         # 2. System PATH
-        which_phpstan = shutil.which("phpstan")
+        which_phpstan = resolve_binary("phpstan", project_root, allow_local_tools=trusted)
         if which_phpstan:
             candidates.append([which_phpstan])
 
         # 3. User cached ~/.vibetrace/bin/phpstan
-        user_bin = Path.home() / ".vibetrace" / "bin" / f"phpstan{bat_ext}"
-        if user_bin.is_file():
-            candidates.append([str(user_bin)])
+        user_bin = resolve_binary(
+            Path.home() / ".vibetrace" / "bin" / f"phpstan{bat_ext}",
+            project_root,
+            allow_local_tools=trusted,
+        )
+        if user_bin:
+            candidates.append([user_bin])
 
         # 4. Standalone phpstan.phar with PHP runtime
-        which_php = shutil.which("php")
+        which_php = resolve_binary("php", project_root, allow_local_tools=trusted)
         if which_php:
-            phar_paths = [
-                project_root / ".vibetrace" / "tools" / "phpstan.phar",
-                Path.home() / ".vibetrace" / "bin" / "phpstan.phar",
-            ]
+            phar_paths: list[Path] = []
+            if trusted:
+                phar_paths.append(project_root / ".vibetrace" / "tools" / "phpstan.phar")
+            phar_paths.append(Path.home() / ".vibetrace" / "bin" / "phpstan.phar")
             for ph in phar_paths:
-                if ph.is_file():
-                    candidates.append([which_php, str(ph)])
+                resolved_ph = resolve_binary(ph, project_root, allow_local_tools=trusted)
+                if resolved_ph:
+                    candidates.append([which_php, resolved_ph])
 
-        # 5. Composer exec phpstan
-        which_composer = shutil.which("composer")
-        if which_composer:
-            candidates.append([which_composer, "exec", "phpstan", "--"])
+        # 5. Composer exec phpstan (only when explicitly trusted)
+        if trusted:
+            which_composer = resolve_binary("composer", project_root, allow_local_tools=True)
+            if which_composer:
+                candidates.append([which_composer, "exec", "phpstan", "--"])
 
         for cand in candidates:
             try:
@@ -213,26 +230,52 @@ class PhpStanAdapter(LinterSubEngine):
 
         is_win = os.name == "nt"
         bat_ext = ".bat" if is_win else ""
+        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
         fixer_candidates: list[list[str]] = []
 
         # 1. Laravel Pint
-        pint_bin = project_root / "vendor" / "bin" / f"pint{bat_ext}"
-        if pint_bin.is_file():
-            fixer_candidates.append([str(pint_bin)])
-        elif shutil.which("pint"):
-            fixer_candidates.append([shutil.which("pint")])  # type: ignore
+        pint_local = (
+            resolve_binary(
+                project_root / "vendor" / "bin" / f"pint{bat_ext}",
+                project_root,
+                allow_local_tools=True,
+            )
+            if trusted
+            else None
+        )
+        if pint_local:
+            fixer_candidates.append([pint_local])
+        else:
+            which_pint = resolve_binary("pint", project_root, allow_local_tools=trusted)
+            if which_pint:
+                fixer_candidates.append([which_pint])
 
         # 2. PHP-CS-Fixer
-        cs_fixer = project_root / "vendor" / "bin" / f"php-cs-fixer{bat_ext}"
-        if cs_fixer.is_file():
-            fixer_candidates.append([str(cs_fixer), "fix"])
-        elif shutil.which("php-cs-fixer"):
-            fixer_candidates.append([shutil.which("php-cs-fixer"), "fix"])  # type: ignore
+        cs_local = (
+            resolve_binary(
+                project_root / "vendor" / "bin" / f"php-cs-fixer{bat_ext}",
+                project_root,
+                allow_local_tools=True,
+            )
+            if trusted
+            else None
+        )
+        if cs_local:
+            fixer_candidates.append([cs_local, "fix"])
+        else:
+            which_cs = resolve_binary("php-cs-fixer", project_root, allow_local_tools=trusted)
+            if which_cs:
+                fixer_candidates.append([which_cs, "fix"])
 
-        # 3. phpcbf
-        phpcbf = project_root / "vendor" / "bin" / f"phpcbf{bat_ext}"
-        if phpcbf.is_file():
-            fixer_candidates.append([str(phpcbf)])
+        # 3. phpcbf (project-local vendor/bin/phpcbf only when trusted)
+        if trusted:
+            phpcbf_local = resolve_binary(
+                project_root / "vendor" / "bin" / f"phpcbf{bat_ext}",
+                project_root,
+                allow_local_tools=True,
+            )
+            if phpcbf_local:
+                fixer_candidates.append([phpcbf_local])
 
         for cand in fixer_candidates:
             self._cached_fixer = cand
