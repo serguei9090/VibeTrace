@@ -9,23 +9,8 @@ import pathspec
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.indexer.git_utils import get_git_delta, get_git_sha
 from vibetrace.indexer.parsers import ParserFactory
-from vibetrace.indexer.resolver import ModuleResolver
+from vibetrace.indexer.resolver import SKIP_DIRS, ModuleResolver
 from vibetrace.indexer.rust_bridge import reindex_workspace_hybrid
-
-SKIP_DIRS = frozenset(
-    {
-        ".git",
-        ".venv",
-        ".vibetrace",
-        "node_modules",
-        "__pycache__",
-        ".ruff_cache",
-        "dist",
-        "build",
-        "vibetrace_context",
-        "vibegraph_context",
-    }
-)
 
 
 def is_ignored_path(rel_path: str, spec: pathspec.PathSpec | None, is_dir: bool = False) -> bool:
@@ -169,9 +154,6 @@ def reindex_all(
 
     failed: list[str] = []
     processed_files: list[str] = []
-    cfg = load_config(eff_root)
-    spec = load_ignore_spec(eff_root, cfg.indexer.exclude_patterns)
-    resolver = ModuleResolver(eff_root) if eff_root.is_dir() else None
 
     if not target_path.exists():
         if verbose:
@@ -182,6 +164,10 @@ def reindex_all(
             "throughput_fps": 0.0,
             "modified_files": [],
         }
+
+    cfg = load_config(eff_root)
+    spec = load_ignore_spec(eff_root, cfg.indexer.exclude_patterns)
+    resolver = ModuleResolver(eff_root, ignore_spec=spec) if eff_root.is_dir() else None
 
     if target_path.is_file():
         success = index_file(

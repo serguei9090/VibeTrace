@@ -1,8 +1,29 @@
 import logging
 import os
+from bisect import bisect_left
 from pathlib import Path
 
+import pathspec
+
 logger = logging.getLogger(__name__)
+
+SKIP_DIRS: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".venv",
+        ".vibetrace",
+        "node_modules",
+        "__pycache__",
+        ".ruff_cache",
+        "dist",
+        "build",
+        "target",
+        "vendor",
+        "venv",
+        "vibetrace_context",
+        "vibegraph_context",
+    }
+)
 
 
 class ModuleResolver:
@@ -30,80 +51,76 @@ class ModuleResolver:
         ".php",
     )
 
-    def __init__(self, project_root: Path):
+    def __init__(
+        self,
+        project_root: Path,
+        ignore_spec: pathspec.PathSpec | None = None,
+    ):
         self.project_root = project_root.resolve()
+        self.ignore_spec = ignore_spec
         self.module_map: dict[str, str] = {}
         self.known_files: set[str] = set()
+        self._sorted_known_files: list[str] | None = None
         self._cpp_files: set[str] = set()
-        self.go_modules: dict[str, str] = self._detect_go_modules()
-        self.cargo_packages: dict[str, str] = self._detect_cargo_packages()
+        self.go_modules: dict[str, str] = {}
+        self.cargo_packages: dict[str, str] = {}
+        self._build_map()
         self.go_module: str | None = next(iter(self.go_modules.keys()), None)
         self.cargo_package: str | None = next(iter(self.cargo_packages.keys()), None)
-        self._build_map()
 
     @property
     def has_cpp_files(self) -> bool:
         """Return True if the indexed workspace contains any C++ source or header files."""
         return bool(self._cpp_files)
 
-    def _detect_go_modules(self) -> dict[str, str]:
-        """Parse module names from root and subproject go.mod files."""
-        modules: dict[str, str] = {}
-        for root, dirs, files in os.walk(self.project_root):
-            dirs[:] = [
-                d
-                for d in dirs
-                if not d.startswith(".") and d not in ("vendor", "node_modules", ".venv")
-            ]
-            if "go.mod" in files:
-                g_path = Path(root) / "go.mod"
-                try:
-                    content = g_path.read_text(encoding="utf-8", errors="replace")
-                    for line in content.splitlines():
-                        stripped = line.strip()
-                        if stripped.startswith("module "):
-                            parts = stripped.split()
-                            if len(parts) >= 2:
-                                mod_name = parts[1].strip("\"'")
-                                rel = str(Path(root).relative_to(self.project_root)).replace(
-                                    "\\", "/"
-                                )
-                                modules[mod_name] = "" if rel == "." else rel
-                                break
-                except Exception as e:
-                    logger.debug("Failed to parse go.mod at %s: %s", g_path, e)
-        return modules
+    def _get_sorted_known_files(self) -> list[str]:
+        """Return a lazily cached sorted list of known relative file paths."""
+        if self._sorted_known_files is None:
+            self._sorted_known_files = sorted(self.known_files)
+        return self._sorted_known_files
 
-    def _detect_cargo_packages(self) -> dict[str, str]:
-        """Parse package names from root and subproject Cargo.toml files."""
-        packages: dict[str, str] = {}
-        for root, dirs, files in os.walk(self.project_root):
-            dirs[:] = [
-                d
-                for d in dirs
-                if not d.startswith(".") and d not in ("target", "node_modules", ".venv")
-            ]
-            if "Cargo.toml" in files:
-                c_path = Path(root) / "Cargo.toml"
-                try:
-                    content = c_path.read_text(encoding="utf-8", errors="replace")
-                    in_package = False
-                    for line in content.splitlines():
-                        stripped = line.strip()
-                        if stripped.startswith("[") and stripped.endswith("]"):
-                            in_package = stripped == "[package]"
-                        elif in_package and stripped.startswith("name"):
-                            parts = stripped.split("=", 1)
-                            if len(parts) == 2:
-                                pkg_name = parts[1].strip(" \"'")
-                                rel = str(Path(root).relative_to(self.project_root)).replace(
-                                    "\\", "/"
-                                )
-                                packages[pkg_name.replace("-", "_")] = "" if rel == "." else rel
-                                break
-                except Exception as e:
-                    logger.debug("Failed to parse Cargo.toml at %s: %s", c_path, e)
-        return packages
+    def _is_dir_ignored(self, dir_name: str, rel_root_str: str) -> bool:
+        """Return True if a directory should be pruned during traversal."""
+        if dir_name.startswith(".") or dir_name in SKIP_DIRS:
+            return True
+        if self.ignore_spec is not None:
+            rel_dir = f"{rel_root_str}/{dir_name}" if rel_root_str else dir_name
+            if self.ignore_spec.match_file(rel_dir) or self.ignore_spec.match_file(f"{rel_dir}/"):
+                return True
+        return False
+
+    def _parse_go_mod(self, g_path: Path, rel_root_str: str) -> None:
+        """Parse module name from a go.mod file and record it in go_modules."""
+        try:
+            content = g_path.read_text(encoding="utf-8", errors="replace")
+            for line in content.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("module "):
+                    parts = stripped.split()
+                    if len(parts) >= 2:
+                        mod_name = parts[1].strip("\"'")
+                        self.go_modules[mod_name] = rel_root_str
+                        break
+        except Exception as e:
+            logger.debug("Failed to parse go.mod at %s: %s", g_path, e)
+
+    def _parse_cargo_toml(self, c_path: Path, rel_root_str: str) -> None:
+        """Parse package name from a Cargo.toml file and record it in cargo_packages."""
+        try:
+            content = c_path.read_text(encoding="utf-8", errors="replace")
+            in_package = False
+            for line in content.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    in_package = stripped == "[package]"
+                elif in_package and stripped.startswith("name"):
+                    parts = stripped.split("=", 1)
+                    if len(parts) == 2:
+                        pkg_name = parts[1].strip(" \"'")
+                        self.cargo_packages[pkg_name.replace("-", "_")] = rel_root_str
+                        break
+        except Exception as e:
+            logger.debug("Failed to parse Cargo.toml at %s: %s", c_path, e)
 
     def _detect_go_module(self) -> str | None:
         """Parse module name from root go.mod if present."""
@@ -114,25 +131,35 @@ class ModuleResolver:
         return self.cargo_package
 
     def _build_map(self) -> None:
-        """Builds a map of module names to relative file paths."""
+        """Scan project_root in one pruned top-down walk to detect manifests and map modules."""
         src_dirs = set(self.SRC_DIRS)
 
         for root, dirs, files in os.walk(self.project_root):
-            dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
-            rel_root = Path(root).relative_to(self.project_root)
+            root_path = Path(root)
+            rel_root = root_path.relative_to(self.project_root)
+            rel_root_str = "" if rel_root == Path(".") else str(rel_root).replace("\\", "/")
+
+            dirs[:] = [d for d in dirs if not self._is_dir_ignored(d, rel_root_str)]
+
+            if "go.mod" in files:
+                self._parse_go_mod(root_path / "go.mod", rel_root_str)
+            if "Cargo.toml" in files:
+                self._parse_cargo_toml(root_path / "Cargo.toml", rel_root_str)
+
+            name_parts = [p for p in rel_root.parts if p != "."]
 
             for file in files:
                 if not file.endswith(self.SUPPORTED_EXTENSIONS):
                     continue
 
-                rel_path_str = str(rel_root / file).replace("\\", "/")
-                if rel_path_str.startswith("./"):
-                    rel_path_str = rel_path_str[2:]
+                rel_path_str = f"{rel_root_str}/{file}" if rel_root_str else file
+                if self.ignore_spec is not None and self.ignore_spec.match_file(rel_path_str):
+                    continue
+
                 self.known_files.add(rel_path_str)
                 if rel_path_str.endswith(self.CPP_EXTENSIONS):
                     self._cpp_files.add(rel_path_str)
 
-                name_parts = [p for p in rel_root.parts if p != "."]
                 base_name = file.rsplit(".", 1)[0]
 
                 # Absolute mapping
@@ -193,6 +220,7 @@ class ModuleResolver:
         if not rel_path_str.endswith(self.SUPPORTED_EXTENSIONS):
             return
         self.known_files.add(rel_path_str)
+        self._sorted_known_files = None
         if rel_path_str.endswith(self.CPP_EXTENSIONS):
             self._cpp_files.add(rel_path_str)
         path_obj = Path(rel_path_str)
@@ -209,6 +237,7 @@ class ModuleResolver:
         if rel_path_str.startswith("./"):
             rel_path_str = rel_path_str[2:]
         self.known_files.discard(rel_path_str)
+        self._sorted_known_files = None
         self._cpp_files.discard(rel_path_str)
         to_del = [k for k, v in self.module_map.items() if v == rel_path_str]
         for k in to_del:
@@ -236,11 +265,16 @@ class ModuleResolver:
                     matched = self._match_known_file(target_cand, current_file)
                     if matched:
                         return matched
-                    for kf in sorted(self.known_files):
-                        if (kf.startswith(f"{target_cand}/") or kf == target_cand) and kf.endswith(
-                            ".go"
-                        ):
+                    if target_cand in self.known_files and target_cand.endswith(".go"):
+                        return target_cand
+                    prefix = f"{target_cand}/"
+                    sorted_files = self._get_sorted_known_files()
+                    idx = bisect_left(sorted_files, prefix)
+                    while idx < len(sorted_files) and sorted_files[idx].startswith(prefix):
+                        kf = sorted_files[idx]
+                        if kf.endswith(".go"):
                             return kf
+                        idx += 1
 
         # Rust crate package name resolution across root or subproject Cargo.toml
         for c_pkg, c_dir in self.cargo_packages.items():
@@ -311,12 +345,10 @@ class ModuleResolver:
                 res = self._match_known_file(norm_p, current_file)
                 if res:
                     return res
-            for kf in sorted(self.known_files):
-                if (
-                    kf.endswith((f"/{sub_path}.rs", f"/{sub_path}/mod.rs"))
-                    or kf == f"{sub_path}.rs"
-                    or kf == f"{sub_path}/mod.rs"
-                ):
+            suffixes = (f"/{sub_path}.rs", f"/{sub_path}/mod.rs")
+            exact = (f"{sub_path}.rs", f"{sub_path}/mod.rs")
+            for kf in self._get_sorted_known_files():
+                if kf.endswith(suffixes) or kf in exact:
                     return kf
 
         if module_name.startswith("super/"):
@@ -354,6 +386,16 @@ class ModuleResolver:
         if target_prefix in self.known_files:
             return target_prefix
 
+        sorted_files = self._get_sorted_known_files()
+        if target_prefix:
+            dot_prefix = f"{target_prefix}."
+            slash_prefix = f"{target_prefix}/"
+            first_idx = bisect_left(sorted_files, dot_prefix)
+            if first_idx >= len(sorted_files) or not sorted_files[first_idx].startswith(
+                (dot_prefix, slash_prefix)
+            ):
+                return None
+
         ext_order = list(self.SUPPORTED_EXTENSIONS)
         if current_file and "." in current_file:
             curr_ext = f".{current_file.rsplit('.', 1)[1]}"
@@ -367,9 +409,7 @@ class ModuleResolver:
                 return candidate
 
         is_rust = current_file and current_file.endswith(".rs")
-        is_js_ts = current_file and any(
-            current_file.endswith(ext) for ext in (".js", ".jsx", ".ts", ".tsx")
-        )
+        is_js_ts = current_file and current_file.endswith((".js", ".jsx", ".ts", ".tsx"))
         if is_rust:
             index_bases = ("mod",)
         elif is_js_ts:
@@ -391,11 +431,13 @@ class ModuleResolver:
                 candidate = f"{target_prefix}/{pkg_base}{ext}"
                 if candidate in self.known_files:
                     return candidate
-            for kf in sorted(self.known_files):
-                if kf.startswith(f"{target_prefix}/") and any(
-                    kf.endswith(ext) for ext in ext_order
-                ):
+            prefix = f"{target_prefix}/"
+            idx = bisect_left(sorted_files, prefix)
+            while idx < len(sorted_files) and sorted_files[idx].startswith(prefix):
+                kf = sorted_files[idx]
+                if kf.endswith(self.SUPPORTED_EXTENSIONS):
                     return kf
+                idx += 1
 
         return None
 
