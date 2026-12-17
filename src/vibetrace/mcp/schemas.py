@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ResponseFormat(str, Enum):
@@ -1040,3 +1040,12 @@ class AuditPRTaintInput(BaseModel):
         default=ResponseFormat.MARKDOWN,
         description="Output format: 'markdown' or 'json'",
     )
+
+    @field_validator("base_ref", mode="before")
+    @classmethod
+    def _validate_base_ref(cls, value: object) -> object:
+        if isinstance(value, str):
+            from vibetrace.security.pr_bot import validate_git_ref
+
+            return validate_git_ref(value)
+        return value

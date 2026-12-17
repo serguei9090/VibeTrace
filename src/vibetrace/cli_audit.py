@@ -15,7 +15,7 @@ from vibetrace.quality.models import QualityExceptionRecord
 from vibetrace.quality.service import QualityService
 from vibetrace.security.auto_patcher import AutoPatchReport, DependencyAutoPatcher
 from vibetrace.security.formatters import format_security_audit_md
-from vibetrace.security.pr_bot import PRTaintBot
+from vibetrace.security.pr_bot import PRTaintBot, validate_git_ref
 from vibetrace.security.service import SecurityService
 from vibetrace.services.graph_service import get_context_for_path, safe_str
 from vibetrace.services.split_audit_service import (
@@ -776,18 +776,24 @@ def cmd_audit_pr_taint(args: argparse.Namespace) -> int:
         print(safe_str(summary))
         return 0
 
-    base_ref = getattr(args, "base", "main") or "main"
+    raw_base = getattr(args, "base", "main")
+    base_ref = "main" if raw_base is None else raw_base
     staged = getattr(args, "staged", False)
     pr_num = getattr(args, "pr", None)
 
     # 1. Analyze PR diff and generate report with inline comments
-    report = PRTaintBot.analyze_pr_diff(
-        project_root=project_root,
-        db=db,
-        base_ref=base_ref,
-        staged=staged,
-        pr_number=pr_num,
-    )
+    try:
+        validate_git_ref(base_ref)
+        report = PRTaintBot.analyze_pr_diff(
+            project_root=project_root,
+            db=db,
+            base_ref=base_ref,
+            staged=staged,
+            pr_number=pr_num,
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     # 2. Local apply if requested
     is_apply = getattr(args, "apply", False)
