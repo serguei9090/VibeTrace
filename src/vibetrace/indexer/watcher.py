@@ -28,8 +28,8 @@ class CodeChangeHandler(FileSystemEventHandler):
         self.db = db
         self.on_change = on_change
         self.root_path = Path(root_path).resolve()
-        self.resolver = ModuleResolver(self.root_path)
         self.gitignore_spec = load_gitignore(self.root_path)
+        self.resolver = ModuleResolver(self.root_path, ignore_spec=self.gitignore_spec)
         self.debounce_seconds = debounce_seconds
         self._debounce_timer: threading.Timer | None = None
         self._lock = threading.Lock()
