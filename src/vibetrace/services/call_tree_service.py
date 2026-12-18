@@ -67,9 +67,48 @@ def build_call_tree(
     max_nodes: int = 500,
 ) -> CallTreeResult:
     """Build a top-down execution call-tree with cycle detection and node ceiling."""
-    root_data = _resolve_root_node(db, root_symbol, file_path=file_path)
-    if not root_data:
-        return CallTreeResult(root_symbol=root_symbol, found=False, max_depth=max_depth)
+    with db.connection_scope():
+        root_data = _resolve_root_node(db, root_symbol, file_path=file_path)
+        if not root_data:
+            return CallTreeResult(root_symbol=root_symbol, found=False, max_depth=max_depth)
+
+        # Prefetch callees per depth level in batched SQL queries filtered by relations
+        neighbors_by_id: dict[str, list[dict[str, Any]]] = {}
+        if relations and max_depth > 0 and max_nodes > 1:
+            frontier = [root_data["id"]]
+            for depth in range(max_depth):
+                to_fetch = [nid for nid in dict.fromkeys(frontier) if nid not in neighbors_by_id]
+                if not to_fetch:
+                    break
+
+                batch = db.get_neighbors_batch(to_fetch, "down", relation_types=relations)
+                next_frontier: list[str] = []
+                for nid in to_fetch:
+                    raw_callees = batch.get(nid, [])
+                    raw_callees.sort(
+                        key=lambda x: (
+                            x.get("call_line") if x.get("call_line") is not None else 999999,
+                            x.get("name") or "",
+                        )
+                    )
+                    # Deduplicate same child called at the same line
+                    deduped: list[dict[str, Any]] = []
+                    seen_child_at_line: set[tuple[str, int | None]] = set()
+                    for edge in raw_callees:
+                        pair_key = (edge["neighbor_id"], edge.get("call_line"))
+                        if pair_key in seen_child_at_line:
+                            continue
+                        seen_child_at_line.add(pair_key)
+                        deduped.append(edge)
+                    neighbors_by_id[nid] = deduped
+
+                    if depth + 1 < max_depth:
+                        for edge in deduped:
+                            child_id = edge["neighbor_id"]
+                            if child_id not in neighbors_by_id:
+                                next_frontier.append(child_id)
+
+                frontier = next_frontier
 
     collected_node_ids: list[str] = [root_data["id"]]
     seen_node_ids: set[str] = {root_data["id"]}
@@ -103,19 +142,7 @@ def build_call_tree(
             return tree_node
 
         next_ancestors = ancestor_ids | {node_id}
-        callees = db.get_neighbors(node_id, "down")
-
-        # Group and order outgoing calls by line
-        filtered_callees = [c for c in callees if c.get("relation_type") in relations]
-        filtered_callees.sort(
-            key=lambda x: (
-                x.get("call_line") if x.get("call_line") is not None else 999999,
-                x.get("name") or "",
-            )
-        )
-
-        # Deduplicate same child called at different lines if preferred, or keep unique call targets
-        seen_child_at_line: set[tuple[str, int | None]] = set()
+        filtered_callees = neighbors_by_id.get(node_id, ())
 
         for edge in filtered_callees:
             if total_nodes_count[0] >= max_nodes:
@@ -123,11 +150,6 @@ def build_call_tree(
             child_id = edge["neighbor_id"]
             c_line = edge.get("call_line")
             rel = edge.get("relation_type", "calls")
-
-            pair_key = (child_id, c_line)
-            if pair_key in seen_child_at_line:
-                continue
-            seen_child_at_line.add(pair_key)
 
             if child_id not in seen_node_ids:
                 seen_node_ids.add(child_id)

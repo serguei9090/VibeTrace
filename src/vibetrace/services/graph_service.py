@@ -1,6 +1,5 @@
 import os
 import sys
-from collections import deque
 from pathlib import Path
 from typing import Any, Literal
 
@@ -251,6 +250,103 @@ class GraphTraverser:
         self.visited: set[str] = set()
         self.output: list[str] = []
 
+    def _prefetch_neighbors(
+        self,
+        start_id: str,
+        depth: int,
+        max_depth: int,
+        direction: Literal["up", "down"],
+        ancestor_ids: set[str],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Prefetch neighbors in depth batches for all nodes reachable within depth..max_depth."""
+        prefetched: dict[str, list[dict[str, Any]]] = {}
+        if depth > max_depth or start_id in ancestor_ids or start_id in self.visited:
+            return prefetched
+
+        frontier = [start_id]
+        for level in range(depth, max_depth + 1):
+            to_fetch = [
+                nid
+                for nid in dict.fromkeys(frontier)
+                if nid not in prefetched and nid not in self.visited and nid not in ancestor_ids
+            ]
+            if not to_fetch:
+                break
+
+            batch = self.db.get_neighbors_batch(
+                to_fetch, direction, relation_types=self.relation_types
+            )
+            prefetched.update(batch)
+
+            if level >= max_depth:
+                break
+
+            next_frontier: list[str] = []
+            for nid in to_fetch:
+                for neighbor in batch.get(nid, []):
+                    neighbor_id = neighbor["neighbor_id"]
+                    if (
+                        neighbor_id not in prefetched
+                        and neighbor_id not in self.visited
+                        and neighbor_id not in ancestor_ids
+                    ):
+                        next_frontier.append(neighbor_id)
+            frontier = next_frontier
+
+        return prefetched
+
+    def _traverse_cached(
+        self,
+        current_id: str,
+        depth: int,
+        max_depth: int,
+        direction: Literal["up", "down"],
+        indent: int,
+        path_stack: list[str],
+        ancestor_ids: set[str],
+        prefetched: dict[str, list[dict[str, Any]]],
+    ) -> None:
+        if depth > max_depth:
+            return
+
+        if current_id in ancestor_ids:
+            msg = safe_str("🔄 [CYCLE DETECTED - circular dependency]")
+            self.output.append(f"{'  ' * indent}{msg}")
+            return
+
+        if current_id in self.visited:
+            msg = safe_str("↪ [already traversed in another branch]")
+            self.output.append(f"{'  ' * indent}{msg}")
+            return
+
+        self.visited.add(current_id)
+        next_ancestors = ancestor_ids | {current_id}
+
+        prefix = safe_str("← called by") if direction == "up" else safe_str("→ calls")
+        neighbors = prefetched.get(current_id, ())
+
+        for n in neighbors:
+            current_path = [*path_stack, n["name"]]
+            breadcrumb = " > ".join(current_path)
+            call_line = n.get("call_line")
+            loc_suffix = f":L{call_line}" if call_line else ""
+
+            line = (
+                f"{'  ' * indent}- {prefix} `{breadcrumb}` ({n['relation_type']}) "
+                f"in `{n['file_path']}{loc_suffix}`"
+            )
+            self.output.append(line)
+            self._traverse_cached(
+                n["neighbor_id"],
+                depth + 1,
+                max_depth,
+                direction,
+                indent + 1,
+                current_path,
+                next_ancestors,
+                prefetched,
+            )
+
     def traverse(
         self,
         current_id: str,
@@ -270,42 +366,21 @@ class GraphTraverser:
         if ancestor_ids is None:
             ancestor_ids = set()
 
-        if current_id in ancestor_ids:
-            msg = safe_str("🔄 [CYCLE DETECTED - circular dependency]")
-            self.output.append(f"{'  ' * indent}{msg}")
-            return
-
-        if current_id in self.visited:
-            msg = safe_str("↪ [already traversed in another branch]")
-            self.output.append(f"{'  ' * indent}{msg}")
-            return
-
-        self.visited.add(current_id)
-        next_ancestors = ancestor_ids | {current_id}
-
-        prefix = safe_str("← called by") if direction == "up" else safe_str("→ calls")
-        neighbors = self.db.get_neighbors(current_id, direction, relation_types=self.relation_types)
-
-        for n in neighbors:
-            current_path = [*path_stack, n["name"]]
-            breadcrumb = " > ".join(current_path)
-            call_line = n.get("call_line")
-            loc_suffix = f":L{call_line}" if call_line else ""
-
-            line = (
-                f"{'  ' * indent}- {prefix} `{breadcrumb}` ({n['relation_type']}) "
-                f"in `{n['file_path']}{loc_suffix}`"
+        with self.db.connection_scope():
+            prefetched = self._prefetch_neighbors(
+                current_id, depth, max_depth, direction, ancestor_ids
             )
-            self.output.append(line)
-            self.traverse(
-                n["neighbor_id"],
-                depth + 1,
-                max_depth,
-                direction,
-                indent + 1,
-                current_path,
-                next_ancestors,
-            )
+
+        self._traverse_cached(
+            current_id,
+            depth,
+            max_depth,
+            direction,
+            indent,
+            path_stack,
+            ancestor_ids,
+            prefetched,
+        )
 
 
 def build_call_stack(
@@ -318,35 +393,36 @@ def build_call_stack(
 ) -> tuple[bool, list[str], list[dict[str, Any]]]:
     """Build call stack tracing incoming callers (up), outgoing callees (down), or both."""
     clean_sym = symbol_name.strip().removesuffix("()")
-    start_nodes = db.find_nodes_by_name(clean_sym, file_path)
-    if not start_nodes:
-        return False, [f"Node '{symbol_name}' not found in index."], []
+    with db.connection_scope():
+        start_nodes = db.find_nodes_by_name(clean_sym, file_path)
+        if not start_nodes:
+            return False, [f"Node '{symbol_name}' not found in index."], []
 
-    traverser = GraphTraverser(db, relation_types=relation_types)
-    for start_node in start_nodes:
-        name, kind, fp = start_node["name"], start_node["kind"], start_node["file_path"]
-        traverser.output.append(f"### Trace for `{name}` ({kind}) in `{fp}`")
-        if direction in ("up", "both"):
-            traverser.visited.clear()
-            traverser.output.append("\n**Callers (Incoming):**")
-            before_len = len(traverser.output)
-            traverser.traverse(
-                start_node["id"], 1, max_depth, "up", 0, path_stack=[start_node["name"]]
-            )
-            if len(traverser.output) == before_len:
-                traverser.output.append("  (no callers found)")
+        traverser = GraphTraverser(db, relation_types=relation_types)
+        for start_node in start_nodes:
+            name, kind, fp = start_node["name"], start_node["kind"], start_node["file_path"]
+            traverser.output.append(f"### Trace for `{name}` ({kind}) in `{fp}`")
+            if direction in ("up", "both"):
+                traverser.visited.clear()
+                traverser.output.append("\n**Callers (Incoming):**")
+                before_len = len(traverser.output)
+                traverser.traverse(
+                    start_node["id"], 1, max_depth, "up", 0, path_stack=[start_node["name"]]
+                )
+                if len(traverser.output) == before_len:
+                    traverser.output.append("  (no callers found)")
 
-        if direction in ("down", "both"):
-            traverser.visited.clear()
-            traverser.output.append("\n**Callees (Outgoing):**")
-            before_len = len(traverser.output)
-            traverser.traverse(
-                start_node["id"], 1, max_depth, "down", 0, path_stack=[start_node["name"]]
-            )
-            if len(traverser.output) == before_len:
-                traverser.output.append("  (no callees found)")
+            if direction in ("down", "both"):
+                traverser.visited.clear()
+                traverser.output.append("\n**Callees (Outgoing):**")
+                before_len = len(traverser.output)
+                traverser.traverse(
+                    start_node["id"], 1, max_depth, "down", 0, path_stack=[start_node["name"]]
+                )
+                if len(traverser.output) == before_len:
+                    traverser.output.append("  (no callees found)")
 
-    return True, traverser.output, start_nodes
+        return True, traverser.output, start_nodes
 
 
 def find_symbol_references(
@@ -384,41 +460,44 @@ def compute_impact_analysis(
 ) -> tuple[int, dict[int, list[str]]]:
     """Compute 3-level transitive impact for changes to a file."""
     norm_p = _clean_path(normalized_path)
-    file_nodes = db.get_nodes_in_file(norm_p)
-    if not file_nodes:
-        return 0, {}
+    with db.connection_scope():
+        file_nodes = db.get_nodes_in_file(norm_p)
+        if not file_nodes:
+            return 0, {}
 
-    queue = deque((n["id"], 0, n["name"]) for n in file_nodes)
-    visited = {n["id"] for n in file_nodes}
+        frontier: list[tuple[str, str]] = [(n["id"], n["name"]) for n in file_nodes]
+        visited = {n["id"] for n in file_nodes}
 
-    impacts_by_level: dict[int, list[str]] = {1: [], 2: [], 3: []}
-    total_impact = 0
+        impacts_by_level: dict[int, list[str]] = {1: [], 2: [], 3: []}
+        total_impact = 0
 
-    while queue:
-        curr_id, depth, path_desc = queue.popleft()
-        if depth >= 3:
-            continue
+        for depth in range(3):
+            if not frontier:
+                break
 
-        dependents = db.get_incoming_dependents(curr_id)
-
-        for dep in dependents:
-            if dep["id"] in visited:
-                continue
-
+            dependents_map = db.get_incoming_dependents_batch([curr_id for curr_id, _ in frontier])
+            next_frontier: list[tuple[str, str]] = []
             next_depth = depth + 1
-            if dep["file_path"] != norm_p:
-                if next_depth <= 3:
-                    entry = (
-                        f"- **`{dep['name']}`** (`{dep['file_path']}`) "
-                        f"depends on `{path_desc}` via `{dep['relation_type']}`"
-                    )
-                    impacts_by_level[next_depth].append(entry)
-                    total_impact += 1
 
-            visited.add(dep["id"])
-            queue.append((dep["id"], next_depth, dep["name"]))
+            for curr_id, path_desc in frontier:
+                for dep in dependents_map.get(curr_id, ()):
+                    if dep["id"] in visited:
+                        continue
 
-    return total_impact, impacts_by_level
+                    if dep["file_path"] != norm_p:
+                        entry = (
+                            f"- **`{dep['name']}`** (`{dep['file_path']}`) "
+                            f"depends on `{path_desc}` via `{dep['relation_type']}`"
+                        )
+                        impacts_by_level[next_depth].append(entry)
+                        total_impact += 1
+
+                    visited.add(dep["id"])
+                    next_frontier.append((dep["id"], dep["name"]))
+
+            frontier = next_frontier
+
+        return total_impact, impacts_by_level
 
 
 def categorize_file_dependencies(

@@ -117,6 +117,7 @@ class IndexerDB(DBQueriesMixin):
         )
         self._mem_conn: sqlite3.Connection | None = None
         self._lock = threading.RLock()
+        self._local = threading.local()
         if self._is_memory:
             self._mem_conn = sqlite3.connect(
                 self.db_path,
@@ -148,11 +149,49 @@ class IndexerDB(DBQueriesMixin):
             self.vector_store = None
 
     @contextmanager
+    def connection_scope(self) -> Generator[sqlite3.Connection, None, None]:
+        """Bind one SQLite connection to the current thread for the scope duration (reentrant)."""
+        if getattr(self, "_is_memory", False) and self._mem_conn is not None:
+            with self._lock:
+                yield self._mem_conn
+            return
+
+        local = getattr(self, "_local", None)
+        if local is None:
+            local = threading.local()
+            self._local = local
+
+        existing: sqlite3.Connection | None = getattr(local, "scoped_conn", None)
+        if existing is not None:
+            yield existing
+            return
+
+        conn = sqlite3.connect(self.db_path, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            local.scoped_conn = conn
+            yield conn
+        finally:
+            local.scoped_conn = None
+            conn.close()
+
+    @contextmanager
     def _get_conn(self) -> Generator[sqlite3.Connection, None, None]:
         if getattr(self, "_is_memory", False) and self._mem_conn is not None:
             with self._lock:
                 with self._mem_conn:
                     yield self._mem_conn
+            return
+
+        local = getattr(self, "_local", None)
+        scoped_conn: sqlite3.Connection | None = (
+            getattr(local, "scoped_conn", None) if local is not None else None
+        )
+        if scoped_conn is not None:
+            with scoped_conn:
+                yield scoped_conn
             return
 
         conn = sqlite3.connect(self.db_path, timeout=30.0)
