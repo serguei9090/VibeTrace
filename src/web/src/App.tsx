@@ -2,7 +2,7 @@ import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./App.css";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AccessibleTabPanel, getTabElementId, getTabPanelElementId } from "./components/ui";
 import { DashboardView } from "./features/dashboard/components/DashboardView";
 import { DocsWorkspaceView } from "./features/docs/components/DocsWorkspaceView";
@@ -81,6 +81,8 @@ export default function App() {
     fetchGraph,
   } = useMapRoomState();
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sidebarId = useId();
+  const sidebarTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -146,6 +148,8 @@ export default function App() {
         onResetToRoots={onResetToRoots}
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
+        sidebarId={sidebarId}
+        sidebarTriggerRef={sidebarTriggerRef}
         activeTrace={activeTrace}
         onResetTrace={resetTrace}
         lastUpdate={lastUpdate}
@@ -184,8 +188,10 @@ export default function App() {
             style={{ width: "100%", height: "100%", position: "relative" }}
           >
             <TreeSidebar
+              id={sidebarId}
               isOpen={isSidebarOpen}
               onClose={() => setIsSidebarOpen(false)}
+              returnFocusRef={sidebarTriggerRef}
               rawNodes={rawGraphData.nodes}
               rawEdges={rawGraphData.edges}
               revealedNodeIds={revealedNodeIds}
@@ -273,6 +279,7 @@ export default function App() {
                 onExpandCallers={onExpandCallers}
                 onExpandNodeConnections={onExpandNodeConnections}
                 onShowTracePath={showTracePath}
+                fallbackFocusRef={sidebarTriggerRef}
               />
 
               <FilterPanel
