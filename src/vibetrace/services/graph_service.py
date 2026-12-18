@@ -276,6 +276,11 @@ class GraphTraverser:
             batch = self.db.get_neighbors_batch(
                 to_fetch, direction, relation_types=self.relation_types
             )
+            if not isinstance(batch, dict):
+                batch = {
+                    nid: self.db.get_neighbors(nid, direction, relation_types=self.relation_types)
+                    for nid in to_fetch
+                }
             prefetched.update(batch)
 
             if level >= max_depth:
@@ -476,6 +481,11 @@ def compute_impact_analysis(
                 break
 
             dependents_map = db.get_incoming_dependents_batch([curr_id for curr_id, _ in frontier])
+            if not isinstance(dependents_map, dict):
+                dependents_map = {
+                    curr_id: db.get_incoming_dependents(curr_id)
+                    for curr_id in dict.fromkeys(cid for cid, _ in frontier)
+                }
             next_frontier: list[tuple[str, str]] = []
             next_depth = depth + 1
 

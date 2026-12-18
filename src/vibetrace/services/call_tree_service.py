@@ -82,6 +82,15 @@ def build_call_tree(
                     break
 
                 batch = db.get_neighbors_batch(to_fetch, "down", relation_types=relations)
+                if not isinstance(batch, dict):
+                    batch = {
+                        nid: [
+                            edge
+                            for edge in db.get_neighbors(nid, "down")
+                            if edge.get("relation_type") in relations
+                        ]
+                        for nid in to_fetch
+                    }
                 next_frontier: list[str] = []
                 for nid in to_fetch:
                     raw_callees = batch.get(nid, [])

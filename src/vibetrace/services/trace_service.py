@@ -356,6 +356,8 @@ def _trace_execution_path_scoped(
             frontier = [fwd_queue.popleft() for _ in range(level_size)]
             active_nodes = [u for u in frontier if fwd_depth[u] < max_depth]
             neighbors_map = db.get_neighbors_batch(active_nodes, "down")
+            if not isinstance(neighbors_map, dict):
+                neighbors_map = {nid: db.get_neighbors(nid, "down") for nid in active_nodes}
             for u in active_nodes:
                 d_u = fwd_depth[u]
                 neighbors = [
@@ -380,6 +382,8 @@ def _trace_execution_path_scoped(
             frontier = [bwd_queue.popleft() for _ in range(level_size)]
             active_nodes = [v for v in frontier if bwd_depth[v] < max_depth]
             neighbors_map = db.get_neighbors_batch(active_nodes, "up")
+            if not isinstance(neighbors_map, dict):
+                neighbors_map = {nid: db.get_neighbors(nid, "up") for nid in active_nodes}
             for v in active_nodes:
                 d_v = bwd_depth[v]
                 neighbors = [
