@@ -368,6 +368,14 @@ def cmd_audit_security(args: argparse.Namespace) -> int:
     skip_trivy = getattr(args, "skip_trivy", False)
     skip_semgrep = getattr(args, "skip_semgrep", False)
     image_tag = getattr(args, "image", None)
+    if image_tag is not None:
+        from vibetrace.security.adapters.trivy import validate_image_tag
+
+        try:
+            image_tag = validate_image_tag(image_tag)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
     report = SecurityService.audit_project(
         db,
         project_root,

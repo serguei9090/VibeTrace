@@ -749,6 +749,15 @@ class AuditSecurityInput(BaseModel):
         description="Output format: 'markdown' or 'json'",
     )
 
+    @field_validator("image_tag", mode="before")
+    @classmethod
+    def _validate_image_tag(cls, value: object) -> object:
+        if isinstance(value, str):
+            from vibetrace.security.adapters.trivy import validate_image_tag
+
+            return validate_image_tag(value)
+        return value
+
 
 class ApproveSecurityExceptionInput(BaseModel):
     """Input model for recording a security finding exception into .vibetrace/security.toml."""
