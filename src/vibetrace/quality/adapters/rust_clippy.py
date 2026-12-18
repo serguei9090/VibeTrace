@@ -11,12 +11,15 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    is_local_tools_allowed,
+    resolve_binary,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
 
@@ -130,8 +133,9 @@ class CargoClippyAdapter(LinterSubEngine):
     name = "clippy"
     SUPPORTED_EXTENSIONS = SUPPORTED_EXTENSIONS
 
-    def __init__(self, timeout_sec: float = 30.0) -> None:
+    def __init__(self, timeout_sec: float = 30.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
+        self.allow_local_tools = allow_local_tools
         self._cached_runner: list[str] | None = None
 
     def _find_cargo_toml(self, project_root: Path) -> Path | None:
@@ -146,18 +150,25 @@ class CargoClippyAdapter(LinterSubEngine):
         return self._find_cargo_toml(project_root)
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
-        """Finds cargo executable in workspace or system PATH."""
+        """Finds cargo executable in workspace or system PATH when repository is trusted."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return None
+
         if self._cached_runner is not None:
             return self._cached_runner
 
         candidates: list[list[str]] = []
-        cargo_path = shutil.which("cargo")
+        cargo_path = resolve_binary("cargo", project_root, allow_local_tools=True)
         if cargo_path:
             candidates.append([cargo_path])
 
-        home_cargo = Path.home() / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo")
-        if home_cargo.is_file():
-            candidates.append([str(home_cargo)])
+        home_cargo = resolve_binary(
+            Path.home() / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo"),
+            project_root,
+            allow_local_tools=True,
+        )
+        if home_cargo and [home_cargo] not in candidates:
+            candidates.append([home_cargo])
 
         for cand in candidates:
             try:
@@ -177,7 +188,9 @@ class CargoClippyAdapter(LinterSubEngine):
         return None
 
     def is_available(self, project_root: Path) -> bool:
-        """Returns True if cargo runner is found and a Cargo.toml exists."""
+        """Returns True if repository is trusted, cargo runner is found, and Cargo.toml exists."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return False
         return (
             self._find_runner(project_root) is not None
             and self._find_cargo_toml(project_root) is not None
@@ -265,6 +278,8 @@ class CargoClippyAdapter(LinterSubEngine):
 
     def _run_clippy(self, project_root: Path) -> list[dict[str, Any]]:
         """Executes cargo clippy with JSON message output format."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return []
         runner = self._find_runner(project_root)
         if not runner:
             return []
@@ -342,6 +357,8 @@ class CargoClippyAdapter(LinterSubEngine):
         file_list: list[Path] | None = None,
     ) -> dict[str, Any]:
         """Runs cargo clippy --fix --allow-dirty on target crate."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return {"engine": "clippy", "available": False, "success": False, "files_count": 0}
         runner = self._find_runner(project_root)
         if not runner or not self._find_cargo_toml(project_root):
             return {"engine": "clippy", "available": False, "success": False, "files_count": 0}
