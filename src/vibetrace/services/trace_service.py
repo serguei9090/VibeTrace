@@ -207,6 +207,29 @@ def trace_execution_path(
     detect_splits: bool = True,
 ) -> TracePathResult:
     """Find shortest execution tracepaths between two symbols using BFS or recursive CTE."""
+    with db.connection_scope():
+        return _trace_execution_path_scoped(
+            db,
+            from_symbol=from_symbol,
+            to_symbol=to_symbol,
+            max_depth=max_depth,
+            engine=engine,
+            from_file=from_file,
+            to_file=to_file,
+            detect_splits=detect_splits,
+        )
+
+
+def _trace_execution_path_scoped(
+    db: IndexerDB,
+    from_symbol: str,
+    to_symbol: str,
+    max_depth: int = 6,
+    engine: str = "bfs",
+    from_file: str | None = None,
+    to_file: str | None = None,
+    detect_splits: bool = True,
+) -> TracePathResult:
     start_rows = _resolve_symbol_candidates(db, from_symbol, file_path=from_file)
     target_rows = _resolve_symbol_candidates(db, to_symbol, file_path=to_file)
 
@@ -330,15 +353,17 @@ def trace_execution_path(
 
         if len(fwd_queue) <= len(bwd_queue):
             level_size = len(fwd_queue)
-            for _ in range(level_size):
-                u = fwd_queue.popleft()
+            frontier = [fwd_queue.popleft() for _ in range(level_size)]
+            active_nodes = [u for u in frontier if fwd_depth[u] < max_depth]
+            neighbors_map = db.get_neighbors_batch(active_nodes, "down")
+            if not isinstance(neighbors_map, dict):
+                neighbors_map = {nid: db.get_neighbors(nid, "down") for nid in active_nodes}
+            for u in active_nodes:
                 d_u = fwd_depth[u]
-                if d_u >= max_depth:
-                    continue
                 neighbors = [
                     e
                     for e in sorted(
-                        db.get_neighbors(u, "down"),
+                        neighbors_map.get(u, ()),
                         key=lambda x: rel_priority.get(x["relation_type"], 9),
                     )
                     if e.get("relation_type") != "imports"
@@ -354,15 +379,17 @@ def trace_execution_path(
                         fwd_queue.append(v)
         else:
             level_size = len(bwd_queue)
-            for _ in range(level_size):
-                v = bwd_queue.popleft()
+            frontier = [bwd_queue.popleft() for _ in range(level_size)]
+            active_nodes = [v for v in frontier if bwd_depth[v] < max_depth]
+            neighbors_map = db.get_neighbors_batch(active_nodes, "up")
+            if not isinstance(neighbors_map, dict):
+                neighbors_map = {nid: db.get_neighbors(nid, "up") for nid in active_nodes}
+            for v in active_nodes:
                 d_v = bwd_depth[v]
-                if d_v >= max_depth:
-                    continue
                 neighbors = [
                     e
                     for e in sorted(
-                        db.get_neighbors(v, "up"),
+                        neighbors_map.get(v, ()),
                         key=lambda x: rel_priority.get(x["relation_type"], 9),
                     )
                     if e.get("relation_type") != "imports"

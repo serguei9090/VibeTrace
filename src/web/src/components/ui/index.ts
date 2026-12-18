@@ -14,6 +14,11 @@ export {
   type DisclosureRenderProps,
   type DisclosureTriggerProps,
 } from "./Disclosure";
+export {
+  DrawerPanel,
+  type DrawerPanelProps,
+  type DrawerPanelVariant,
+} from "./DrawerPanel";
 export { IconButton, type IconButtonProps } from "./IconButton";
 export { LabeledField, type LabeledFieldProps } from "./LabeledField";
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
@@ -34,3 +39,4 @@ export {
   ToggleGroup,
   type ToggleGroupProps,
 } from "./ToggleButton";
+export { type UseDrawerFocusOptions, useDrawerFocus } from "./useDrawerFocus";

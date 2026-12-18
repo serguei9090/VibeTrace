@@ -54,6 +54,8 @@ interface MapHeaderProps {
   onResetToRoots: () => void;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
+  sidebarId?: string;
+  sidebarTriggerRef?: React.Ref<HTMLButtonElement>;
   activeTrace: TracePathResponse | null;
   onResetTrace?: () => void;
   lastUpdate: string;
@@ -87,6 +89,8 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
   onResetToRoots,
   isSidebarOpen,
   onToggleSidebar,
+  sidebarId,
+  sidebarTriggerRef,
   activeTrace,
   onResetTrace,
   lastUpdate,
@@ -164,8 +168,11 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
         {workspaceMode === "map" && (
           <IconButton
+            ref={sidebarTriggerRef}
             label={isSidebarOpen ? "Close Code Hierarchy Sidebar" : "Open Code Hierarchy Sidebar"}
             pressed={isSidebarOpen}
+            expanded={isSidebarOpen}
+            controls={sidebarId}
             className={`vibe-btn vibe-btn-icon ${isSidebarOpen ? "vibe-btn-active" : ""}`}
             onClick={onToggleSidebar}
             icon={isSidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
