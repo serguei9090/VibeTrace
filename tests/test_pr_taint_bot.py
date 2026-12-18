@@ -1,7 +1,10 @@
 """Tests for Automated PR Taint Bot & Inline Remediation Generator."""
 
 import argparse
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from vibetrace.cli_audit import cmd_audit_pr_taint
 from vibetrace.security.models import FindingCategory, SecurityFinding, Severity
@@ -10,7 +13,9 @@ from vibetrace.security.pr_bot import (
     PRTaintComment,
     PRTaintReport,
     build_comment_body,
+    get_pr_modified_ranges,
     synthesize_remediation,
+    validate_git_ref,
 )
 
 
@@ -174,3 +179,108 @@ def test_cli_audit_pr_taint_clean_run(tmp_path: Path):
     code = cmd_audit_pr_taint(args)
     assert code == 0
     assert (tmp_path / "summary.md").is_file()
+
+
+def _init_git_repo(repo: Path) -> str:
+    """Create a temporary Git repo with a main branch, tag, and feature commit."""
+
+    def _git(*args: str) -> str:
+        res = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return res.stdout.strip()
+
+    _git("init", "-b", "main")
+    _git("config", "user.email", "test@example.com")
+    _git("config", "user.name", "Test User")
+
+    app_py = repo / "app.py"
+    app_py.write_text("line1 = 1\nline2 = 2\n", encoding="utf-8")
+    _git("add", "app.py")
+    _git("commit", "-m", "base commit")
+    base_sha = _git("rev-parse", "HEAD")
+    _git("tag", "v1.0.0")
+    _git("branch", "release/v1.2")
+
+    _git("checkout", "-b", "feature/pr")
+    app_py.write_text("line1 = 1\nline2 = 200\nline3 = 3\n", encoding="utf-8")
+    _git("add", "app.py")
+    _git("commit", "-m", "feature change")
+    return base_sha
+
+
+@pytest.mark.parametrize(
+    "bad_ref",
+    [
+        "",
+        "-",
+        "--output=/tmp/canary",
+        "--ext-diff",
+        "-p",
+        "main --output=/tmp/canary",
+        "main\tfoo",
+        "main\nfoo",
+        "main\x00foo",
+        "main\x1bfoo",
+        "main\x7f",
+    ],
+)
+def test_validate_git_ref_rejects_malformed_and_option_like_refs(bad_ref: str) -> None:
+    with pytest.raises(ValueError, match="Invalid Git ref"):
+        validate_git_ref(bad_ref)
+
+
+def test_get_pr_modified_ranges_rejects_option_injection(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    canary = tmp_path / "injected_output"
+
+    for payload in (f"--output={canary}", "--ext-diff", "-p", ""):
+        with pytest.raises(ValueError, match="Invalid Git ref"):
+            get_pr_modified_ranges(tmp_path, base_ref=payload)
+
+    assert not canary.exists()
+    assert not Path(f"{canary}...HEAD").exists()
+
+
+def test_get_pr_modified_ranges_accepts_valid_refs_and_expressions(tmp_path: Path) -> None:
+    base_sha = _init_git_repo(tmp_path)
+
+    for valid_ref in ("main", "release/v1.2", "v1.0.0", base_sha, "HEAD~1"):
+        ranges = get_pr_modified_ranges(tmp_path, base_ref=valid_ref)
+        assert "app.py" in ranges
+        assert ranges["app.py"] == [(2, 3)]
+
+
+def test_get_pr_modified_ranges_missing_ref_returns_empty(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    assert get_pr_modified_ranges(tmp_path, base_ref="origin/does-not-exist") == {}
+
+
+def test_cli_audit_pr_taint_rejects_option_like_base(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _init_git_repo(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        "[project]\nname='test'\nversion='0.1.0'\n",
+        encoding="utf-8",
+    )
+    canary = tmp_path / "cli_canary"
+    args = argparse.Namespace(
+        path=str(tmp_path),
+        base=f"--output={canary}",
+        staged=False,
+        pr=None,
+        post=False,
+        apply=False,
+        output_md=None,
+        json=False,
+        no_sync=True,
+    )
+    code = cmd_audit_pr_taint(args)
+    assert code == 1
+    assert "Invalid Git ref" in capsys.readouterr().err
+    assert not canary.exists()
+    assert not Path(f"{canary}...HEAD").exists()

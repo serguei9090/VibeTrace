@@ -59,21 +59,75 @@ class PRTaintReport(BaseModel):
     markdown_summary: str = ""
 
 
+def validate_git_ref(ref: str) -> str:
+    """Validate that a Git revision string is safe and cannot be parsed as a CLI option."""
+    if not isinstance(ref, str) or not ref:
+        raise ValueError("Invalid Git ref: must be a non-empty string.")
+    if ref.startswith("-"):
+        raise ValueError("Invalid Git ref: must not start with '-'.")
+    if "\x00" in ref:
+        raise ValueError("Invalid Git ref: must not contain NUL bytes.")
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in ref):
+        raise ValueError("Invalid Git ref: must not contain whitespace or control characters.")
+    return ref
+
+
+def _verify_git_commit_ref(project_root: Path, ref: str) -> bool:
+    """Verify that a validated Git ref resolves to a commit in project_root."""
+    try:
+        res = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(project_root),
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                f"{ref}^{{commit}}",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=15,
+        )
+        return res.returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
 def get_pr_modified_ranges(
     project_root: Path,
     base_ref: str | None = None,
     staged: bool = False,
 ) -> dict[str, list[tuple[int, int]]]:
     """Extracts modified line ranges per file from git diff."""
+    if base_ref is not None:
+        validate_git_ref(base_ref)
+
     if not shutil.which("git"):
         return {}
 
     commands: list[list[str]] = []
     if staged:
         commands.append(["git", "-C", str(project_root), "diff", "--cached", "-U0"])
-    elif base_ref:
+    elif base_ref is not None:
+        if not _verify_git_commit_ref(project_root, base_ref):
+            return {}
         # Check against base branch / commit
-        commands.append(["git", "-C", str(project_root), "diff", f"{base_ref}...HEAD", "-U0"])
+        commands.append(
+            [
+                "git",
+                "-C",
+                str(project_root),
+                "diff",
+                "-U0",
+                "--end-of-options",
+                f"{base_ref}...HEAD",
+                "--",
+            ]
+        )
     else:
         commands.append(["git", "-C", str(project_root), "diff", "-U0"])
         commands.append(["git", "-C", str(project_root), "diff", "--cached", "-U0"])
@@ -93,8 +147,17 @@ def get_pr_modified_ranges(
             )
             # If base_ref...HEAD failed (e.g. shallow clone or local branch),
             # try simple diff against base_ref
-            if res.returncode != 0 and base_ref:
-                fallback_cmd = ["git", "-C", str(project_root), "diff", base_ref, "-U0"]
+            if res.returncode != 0 and base_ref is not None and not staged:
+                fallback_cmd = [
+                    "git",
+                    "-C",
+                    str(project_root),
+                    "diff",
+                    "-U0",
+                    "--end-of-options",
+                    base_ref,
+                    "--",
+                ]
                 res = subprocess.run(
                     fallback_cmd,
                     capture_output=True,
