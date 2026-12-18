@@ -939,7 +939,8 @@ body {
   select,
   textarea,
   summary,
-  [tabindex]:not([tabindex="-1"])
+  [tabindex]:not([tabindex="-1"]),
+  .vibe-drawer-panel
 ):focus-visible {
   outline: 2px solid #a5b4fc;
   outline-offset: 2px;
@@ -954,7 +955,8 @@ body {
     select,
     textarea,
     summary,
-    [tabindex]:not([tabindex="-1"])
+    [tabindex]:not([tabindex="-1"]),
+    .vibe-drawer-panel
   ):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;

@@ -12,9 +12,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Disclosure,
+  DrawerPanel,
   IconButton,
   SearchInput,
   ToggleButton,
@@ -24,8 +25,10 @@ import type { RawGraphEdge, RawGraphNode } from "../types";
 import { buildFileTree } from "../utils/treeHierarchy";
 
 interface TreeSidebarProps {
+  id?: string;
   isOpen: boolean;
   onClose: () => void;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   rawNodes: RawGraphNode[];
   rawEdges: RawGraphEdge[];
   revealedNodeIds: Set<string>;
@@ -51,8 +54,10 @@ const KIND_COLORS: Record<string, string> = {
 };
 
 export const TreeSidebar: React.FC<TreeSidebarProps> = ({
+  id,
   isOpen,
   onClose,
+  returnFocusRef,
   rawNodes,
   rawEdges,
   revealedNodeIds,
@@ -89,19 +94,6 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
     return count;
   }, [tree]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
-
   const toggleDir = (dirPath: string) => {
     setCollapsedDirs((prev) => {
       const next = new Set(prev);
@@ -121,35 +113,34 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   };
 
   return (
-    <aside className="tree-sidebar glass-panel">
-      {/* Sidebar Header */}
-      <div className="tree-sidebar-header">
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <FolderTree size={16} color="#6366f1" />
-          <span style={{ fontWeight: 600, fontSize: "13px", letterSpacing: "-0.01em" }}>
-            Code Hierarchy
-          </span>
-          <span
-            style={{
-              fontSize: "11px",
-              padding: "1px 6px",
-              borderRadius: "4px",
-              background: "rgba(99, 102, 241, 0.15)",
-              color: "#a5b4fc",
-              fontWeight: 600,
-            }}
-          >
-            {totalVisibleCount}
-          </span>
-        </div>
-        <IconButton
-          label="Close Hierarchy Sidebar"
-          className="vibe-btn vibe-btn-icon-sm"
-          onClick={onClose}
-          icon={<ChevronLeft size={16} />}
-        />
-      </div>
-
+    <DrawerPanel
+      open={isOpen}
+      onClose={onClose}
+      variant="complementary"
+      id={id}
+      title="Code Hierarchy"
+      titleIcon={<FolderTree size={16} color="#6366f1" />}
+      titleBadge={
+        <span
+          style={{
+            fontSize: "11px",
+            padding: "1px 6px",
+            borderRadius: "4px",
+            background: "rgba(99, 102, 241, 0.15)",
+            color: "#a5b4fc",
+            fontWeight: 600,
+          }}
+        >
+          {totalVisibleCount}
+        </span>
+      }
+      closeLabel="Close Hierarchy Sidebar"
+      closeIcon={<ChevronLeft size={16} />}
+      closeButtonClassName="vibe-btn vibe-btn-icon-sm"
+      className="tree-sidebar glass-panel"
+      headerClassName="tree-sidebar-header"
+      returnFocusRef={returnFocusRef}
+    >
       {/* Search Input */}
       <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--border-color)" }}>
         <SearchInput
@@ -377,6 +368,6 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
           Reset to Roots
         </button>
       </div>
-    </aside>
+    </DrawerPanel>
   );
 };

@@ -20,6 +20,54 @@ class DependencyPackage:
 
 _LOCKFILE_HASH_CACHE: dict[str, tuple[str, list[DependencyPackage]]] = {}
 
+_MAX_IDENTIFIER_LENGTH = 256
+
+# Strict ASCII allowlist regexes forbidding leading dashes, whitespace, control characters,
+# and shell metacharacters across all supported ecosystems.
+_PYPI_PKG_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+    r"(?:\[[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+    r"(?:,[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*\])?",
+    re.ASCII,
+)
+_NPM_PKG_RE = re.compile(
+    r"(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*",
+    re.ASCII,
+)
+_CARGO_PKG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*", re.ASCII)
+_GO_PKG_RE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*",
+    re.ASCII,
+)
+_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*", re.ASCII)
+
+
+def is_valid_package_name(ecosystem: str, package_name: str) -> bool:
+    """Returns True if package_name matches the strict allowlist for the ecosystem."""
+    if not isinstance(package_name, str) or not package_name:
+        return False
+    if len(package_name) > _MAX_IDENTIFIER_LENGTH:
+        return False
+    eco = ecosystem.lower()
+    if eco in ("npm", "javascript", "typescript"):
+        pattern = _NPM_PKG_RE
+    elif eco in ("cargo", "rust", "crates.io"):
+        pattern = _CARGO_PKG_RE
+    elif eco in ("go", "golang"):
+        pattern = _GO_PKG_RE
+    else:
+        pattern = _PYPI_PKG_RE
+    return pattern.fullmatch(package_name) is not None
+
+
+def is_valid_version(version: str) -> bool:
+    """Returns True if version matches the strict allowlist (no whitespace, flags, or metachars)."""
+    if not isinstance(version, str) or not version:
+        return False
+    if len(version) > _MAX_IDENTIFIER_LENGTH:
+        return False
+    return _VERSION_RE.fullmatch(version) is not None
+
 
 class LockfileParser:
     """Detects and parses package lockfiles to extract (name, version, ecosystem)."""
@@ -102,9 +150,16 @@ class LockfileParser:
         rel_path = str(file_path.relative_to(project_root)).replace("\\", "/")
         pkgs: list[DependencyPackage] = []
         for pkg in raw.get("package", []):
+            if not isinstance(pkg, dict):
+                continue
             name = pkg.get("name")
             version = pkg.get("version")
-            if name and version:
+            if (
+                isinstance(name, str)
+                and isinstance(version, str)
+                and is_valid_package_name("PyPI", name)
+                and is_valid_version(version)
+            ):
                 pkgs.append(
                     DependencyPackage(
                         name=name,
@@ -128,14 +183,16 @@ class LockfileParser:
             line = raw_line.split("#", 1)[0].strip()
             m = re.match(r"^([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+-]+)", line)
             if m:
-                pkgs.append(
-                    DependencyPackage(
-                        name=m.group(1),
-                        version=m.group(2),
-                        ecosystem="PyPI",
-                        lockfile_path=rel_path,
+                name, version = m.group(1), m.group(2)
+                if is_valid_package_name("PyPI", name) and is_valid_version(version):
+                    pkgs.append(
+                        DependencyPackage(
+                            name=name,
+                            version=version,
+                            ecosystem="PyPI",
+                            lockfile_path=rel_path,
+                        )
                     )
-                )
         return pkgs
 
     @classmethod
@@ -149,14 +206,20 @@ class LockfileParser:
         rel_path = str(file_path.relative_to(project_root)).replace("\\", "/")
         pkgs: list[DependencyPackage] = []
         packages_dict = raw.get("packages", {})
+        if not isinstance(packages_dict, dict):
+            return []
         for _key, details in packages_dict.items():
             if isinstance(details, list) and len(details) > 0:
                 spec = details[0]
-                if "@" in spec:
+                if isinstance(spec, str) and "@" in spec:
                     last_at = spec.rfind("@")
                     name = spec[:last_at]
                     version = spec[last_at + 1 :]
-                    if name and version and not version.startswith(("^", "~", "*")):
+                    if (
+                        is_valid_package_name("npm", name)
+                        and is_valid_version(version)
+                        and not version.startswith(("^", "~", "*"))
+                    ):
                         pkgs.append(
                             DependencyPackage(
                                 name=name,
@@ -180,12 +243,19 @@ class LockfileParser:
         rel_path = str(file_path.relative_to(project_root)).replace("\\", "/")
         pkgs: list[DependencyPackage] = []
         packages_dict = raw.get("packages", {})
+        if not isinstance(packages_dict, dict):
+            return []
         for pkg_key, details in packages_dict.items():
-            if not pkg_key:
+            if not pkg_key or not isinstance(pkg_key, str) or not isinstance(details, dict):
                 continue
             name = details.get("name") or pkg_key.split("node_modules/")[-1]
             version = details.get("version")
-            if name and version:
+            if (
+                isinstance(name, str)
+                and isinstance(version, str)
+                and is_valid_package_name("npm", name)
+                and is_valid_version(version)
+            ):
                 pkgs.append(
                     DependencyPackage(
                         name=name,
@@ -207,9 +277,16 @@ class LockfileParser:
         rel_path = str(file_path.relative_to(project_root)).replace("\\", "/")
         pkgs: list[DependencyPackage] = []
         for pkg in raw.get("package", []):
+            if not isinstance(pkg, dict):
+                continue
             name = pkg.get("name")
             version = pkg.get("version")
-            if name and version:
+            if (
+                isinstance(name, str)
+                and isinstance(version, str)
+                and is_valid_package_name("crates.io", name)
+                and is_valid_version(version)
+            ):
                 pkgs.append(
                     DependencyPackage(
                         name=name,
@@ -238,7 +315,11 @@ class LockfileParser:
                 name = parts[0]
                 version_raw = parts[1].split("/")[0]
                 clean_ver = re.sub(r"^v", "", version_raw)
-                if (name, clean_ver) not in seen:
+                if (
+                    is_valid_package_name("Go", name)
+                    and is_valid_version(clean_ver)
+                    and (name, clean_ver) not in seen
+                ):
                     seen.add((name, clean_ver))
                     pkgs.append(
                         DependencyPackage(
