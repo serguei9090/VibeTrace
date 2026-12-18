@@ -29,49 +29,8 @@ class RepoMapService:
         """Build a PageRank-prioritized symbol map strictly bounded within budget_tokens."""
         clean_scope = _clean_path(scope_path).rstrip("/")
         is_root = clean_scope in ("", ".", "./")
+        like_pattern = f"{clean_scope}/%"
 
-        with db._get_conn() as conn:
-            if is_root:
-                cursor = conn.execute(
-                    """
-                    SELECT id, name, qualified_name, parent_id, kind, signature,
-                           start_line, end_line, decorators, visibility, file_path, centrality
-                    FROM nodes
-                    WHERE kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
-                    ORDER BY centrality DESC, file_path ASC, start_line ASC
-                    """
-                )
-            else:
-                like_pattern = f"{clean_scope}/%"
-                cursor = conn.execute(
-                    """
-                    SELECT id, name, qualified_name, parent_id, kind, signature,
-                           start_line, end_line, decorators, visibility, file_path, centrality
-                    FROM nodes
-                    WHERE (file_path = ? OR file_path LIKE ?)
-                      AND kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
-                    ORDER BY centrality DESC, file_path ASC, start_line ASC
-                    """,
-                    (clean_scope, like_pattern),
-                )
-            all_rows = [dict(r) for r in cursor.fetchall()]
-
-        total_symbols = len(all_rows)
-        if total_symbols == 0:
-            return {
-                "scope_path": scope_path,
-                "budget_tokens": budget_tokens,
-                "estimated_tokens": 0,
-                "total_symbols": 0,
-                "included_symbols": 0,
-                "pruned_symbols": 0,
-                "files": {},
-                "formatted_map": f"No symbols found in scope `{scope_path}`.",
-            }
-
-        # Greedily include symbols by descending centrality until token budget is consumed
-        selected_by_file: dict[str, list[dict[str, Any]]] = {}
-        included_count = 0
         current_text = (
             f"# Repository Map (Scope: `{scope_path}` | Budget: {budget_tokens} tokens)\n\n"
         )
@@ -82,38 +41,115 @@ class RepoMapService:
         effective_budget = max(budget_tokens - footer_reserve, 32)
         max_chars = int(effective_budget * CHARS_PER_TOKEN)
 
-        for row in all_rows:
-            fpath = row["file_path"]
-            name = row["name"]
-            kind = row["kind"]
-            sig = row.get("signature") or ""
-            if sig.startswith("("):
-                sig = f"{name}{sig}"
-            elif not sig:
-                sig = f"{name}()"
-            sig = " ".join(sig.split())
-            sline = row.get("start_line") or 1
+        selected_by_file: dict[str, list[dict[str, Any]]] = {}
+        included_count = 0
 
-            # Format line candidate
-            prefix = "  " if kind in ("method", "function") else ""
-            line_str = f"{prefix}{kind} {sig} (L{sline})\n"
+        with db._get_conn() as conn:
+            if is_root:
+                count_row = conn.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM nodes
+                    WHERE kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
+                    """
+                ).fetchone()
+            else:
+                count_row = conn.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM nodes
+                    WHERE (file_path = ? OR file_path LIKE ?)
+                      AND kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
+                    """,
+                    (clean_scope, like_pattern),
+                ).fetchone()
 
-            # Check if this file is already in the map
-            header_str = f"{fpath}:\n" if fpath not in selected_by_file else ""
-            added_chars = len(header_str) + len(line_str)
+            total_symbols = int(count_row[0]) if count_row is not None else 0
+            if total_symbols == 0:
+                return {
+                    "scope_path": scope_path,
+                    "budget_tokens": budget_tokens,
+                    "estimated_tokens": 0,
+                    "total_symbols": 0,
+                    "included_symbols": 0,
+                    "pruned_symbols": 0,
+                    "files": {},
+                    "formatted_map": f"No symbols found in scope `{scope_path}`.",
+                }
 
-            if current_chars + added_chars > max_chars:
-                # Stop if adding this symbol exceeds the effective budget envelope
-                break
+            # Greedily include symbols by descending centrality until token budget is consumed.
+            # Shortest possible formatted line ("class  (L1)\n") is 12 chars.
+            if max_chars > current_chars:
+                row_limit = (max_chars - current_chars) // 12 + 1
+                if is_root:
+                    cursor = conn.execute(
+                        """
+                        SELECT name, kind, signature, start_line, file_path, centrality
+                        FROM nodes
+                        WHERE kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
+                        ORDER BY centrality DESC, file_path ASC, start_line ASC
+                        LIMIT ?
+                        """,
+                        (row_limit,),
+                    )
+                else:
+                    cursor = conn.execute(
+                        """
+                        SELECT name, kind, signature, start_line, file_path, centrality
+                        FROM nodes
+                        WHERE (file_path = ? OR file_path LIKE ?)
+                          AND kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
+                        ORDER BY centrality DESC, file_path ASC, start_line ASC
+                        LIMIT ?
+                        """,
+                        (clean_scope, like_pattern, row_limit),
+                    )
 
-            if fpath not in selected_by_file:
-                selected_by_file[fpath] = []
-                current_text += header_str
+                try:
+                    for row in cursor:
+                        fpath = row["file_path"]
+                        name = row["name"]
+                        kind = row["kind"]
+                        raw_sig = row["signature"]
+                        sig = raw_sig or ""
+                        if sig.startswith("("):
+                            sig = f"{name}{sig}"
+                        elif not sig:
+                            sig = f"{name}()"
+                        sig = " ".join(sig.split())
+                        raw_start_line = row["start_line"]
+                        sline = raw_start_line or 1
 
-            selected_by_file[fpath].append(row)
-            current_text += line_str
-            current_chars += added_chars
-            included_count += 1
+                        # Format line candidate
+                        prefix = "  " if kind in ("method", "function") else ""
+                        line_str = f"{prefix}{kind} {sig} (L{sline})\n"
+
+                        # Check if this file is already in the map
+                        header_str = f"{fpath}:\n" if fpath not in selected_by_file else ""
+                        added_chars = len(header_str) + len(line_str)
+
+                        if current_chars + added_chars > max_chars:
+                            # Stop if adding this symbol exceeds the effective budget envelope
+                            break
+
+                        if fpath not in selected_by_file:
+                            selected_by_file[fpath] = []
+                            current_text += header_str
+
+                        selected_by_file[fpath].append(
+                            {
+                                "name": name,
+                                "kind": kind,
+                                "signature": raw_sig,
+                                "start_line": raw_start_line,
+                                "centrality": row["centrality"],
+                            }
+                        )
+                        current_text += line_str
+                        current_chars += added_chars
+                        included_count += 1
+                finally:
+                    cursor.close()
 
         pruned_count = total_symbols - included_count
         if pruned_count > 0:
@@ -129,18 +165,6 @@ class RepoMapService:
             "total_symbols": total_symbols,
             "included_symbols": included_count,
             "pruned_symbols": pruned_count,
-            "files": {
-                f: [
-                    {
-                        "name": r["name"],
-                        "kind": r["kind"],
-                        "signature": r.get("signature"),
-                        "start_line": r.get("start_line"),
-                        "centrality": r.get("centrality", 0.0),
-                    }
-                    for r in rows
-                ]
-                for f, rows in selected_by_file.items()
-            },
+            "files": selected_by_file,
             "formatted_map": current_text.strip(),
         }
