@@ -554,4 +554,149 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.keyboard.press("Escape");
     await expect(closeInspector).toHaveCount(0);
   });
+
+  test("verifies TreeSidebar complementary landmark, heading linkage, and keyboard focus return", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
+    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false");
+    const controlsId = await sidebarToggle.getAttribute("aria-controls");
+    expect(controlsId).toBeTruthy();
+
+    // Open via keyboard (Enter)
+    await sidebarToggle.focus();
+    await page.keyboard.press("Enter");
+
+    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
+    const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar).toHaveAttribute("id", controlsId!);
+
+    const heading = sidebar.getByRole("heading", { level: 2, name: "Code Hierarchy" });
+    await expect(heading).toBeVisible();
+    const headingId = await heading.getAttribute("id");
+    expect(headingId).toBeTruthy();
+    await expect(sidebar).toHaveAttribute("aria-labelledby", headingId!);
+
+    // Focus moved inside the drawer
+    const isFocusInSidebar = await sidebar.evaluate(
+      (el) => el === document.activeElement || el.contains(document.activeElement)
+    );
+    expect(isFocusInSidebar).toBe(true);
+
+    // Dismiss via Escape -> restores focus to MapHeader toggle button
+    await page.keyboard.press("Escape");
+    await expect(sidebar).toHaveCount(0);
+    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebarToggle).toBeFocused();
+
+    // Re-open via keyboard (Space) and dismiss via close button -> restores focus to toggle button
+    await page.keyboard.press("Space");
+    await expect(sidebar).toBeVisible();
+    await page.getByRole("button", { name: "Close Hierarchy Sidebar" }).click();
+    await expect(sidebar).toHaveCount(0);
+    await expect(sidebarToggle).toBeFocused();
+  });
+
+  test("verifies CodeInspectorDrawer non-modal dialog semantics, nested disclosure Escape priority, and focus return", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Enable GPU Turbo to use keyboard symbol navigator trigger
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await page.keyboard.press("Enter");
+
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-modal", "false");
+
+    const heading = dialog.getByRole("heading", { level: 2, name: "src.App" });
+    await expect(heading).toBeVisible();
+    const headingId = await heading.getAttribute("id");
+    expect(headingId).toBeTruthy();
+    await expect(dialog).toHaveAttribute("aria-labelledby", headingId!);
+
+    // Focus moved inside the dialog
+    const isFocusInDialog = await dialog.evaluate(
+      (el) => el === document.activeElement || el.contains(document.activeElement)
+    );
+    expect(isFocusInDialog).toBe(true);
+
+    // Open inner Disclosure (CallerGuardBadge) -> Escape closes only the disclosure, not the drawer
+    const callerGuardBtn = dialog.getByRole("button", { name: /Caller Guard:/i });
+    await callerGuardBtn.click();
+    await expect(callerGuardBtn).toHaveAttribute("aria-expanded", "true");
+    await callerGuardBtn.focus();
+    await page.keyboard.press("Escape");
+    await expect(callerGuardBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(dialog).toBeVisible();
+
+    // Second Escape closes the dialog and restores focus to navigatorBtn
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(navigatorBtn).toBeFocused();
+
+    // Re-open and close via close button -> restores focus to navigatorBtn
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close code inspector" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(navigatorBtn).toBeFocused();
+  });
+
+  test("verifies multi-drawer Escape scoping and disconnected trigger fallback focus", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
+    await sidebarToggle.click();
+
+    const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+    await expect(sidebar).toBeVisible();
+
+    // Click a symbol in TreeSidebar to open CodeInspectorDrawer while TreeSidebar stays open
+    const appSymbolBtn = sidebar.getByRole("button", { name: /App\s+L31/i });
+    await appSymbolBtn.click();
+
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+    await expect(sidebar).toBeVisible();
+
+    // Pressing Escape while focus is in CodeInspectorDrawer closes only CodeInspectorDrawer
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(sidebar).toBeVisible();
+    await expect(appSymbolBtn).toBeFocused();
+
+    // Re-open CodeInspectorDrawer from TreeSidebar, then move focus into TreeSidebar
+    await appSymbolBtn.click();
+    await expect(dialog).toBeVisible();
+
+    const treeFilter = sidebar.getByLabel("Filter files or symbols");
+    await treeFilter.focus();
+    await expect(treeFilter).toBeFocused();
+
+    // Pressing Escape while focus is in TreeSidebar closes only TreeSidebar
+    await page.keyboard.press("Escape");
+    await expect(sidebar).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+
+    // Now CodeInspectorDrawer's captured trigger (appSymbolBtn) is disconnected.
+    // Pressing Escape closes CodeInspectorDrawer and falls back to sidebarToggle instead of document.body.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(sidebarToggle).toBeFocused();
+  });
 });
