@@ -322,13 +322,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
 
         <button
           type="submit"
-          className="vibe-btn vibe-btn-sm"
-          style={{
-            background: "#10b981",
-            borderColor: "#059669",
-            color: "#fff",
-            fontWeight: 600,
-          }}
+          className="vibe-btn vibe-btn-sm vibe-btn-success"
           disabled={busy || !fromSymbol.trim() || !toSymbol.trim()}
         >
           {busy ? "Tracing..." : "Trace"}
@@ -508,21 +502,18 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
           >
             {activeTrace.paths.map((p, idx) => {
               const isSelected = (activeTrace.activeRouteIndex ?? selectedRouteIdx) === idx;
-              const routeColor = idx === 1 ? "#f59e0b" : idx === 2 ? "#ec4899" : "#6366f1";
+              const routeActiveClass =
+                idx === 1
+                  ? "vibe-route-btn-active-2"
+                  : idx === 2
+                    ? "vibe-route-btn-active-3"
+                    : "vibe-route-btn-active-1";
               return (
                 <ToggleButton
                   key={p.map((h) => `${h.from_node.id}->${h.to_node.id}`).join("|")}
                   pressed={isSelected}
                   onClick={() => selectRoute(idx)}
-                  className={`vibe-btn vibe-btn-sm ${isSelected ? "vibe-btn-active" : ""}`}
-                  style={{
-                    fontSize: "11px",
-                    padding: "2px 8px",
-                    background: isSelected ? routeColor : "rgba(255, 255, 255, 0.06)",
-                    borderColor: isSelected ? routeColor : "rgba(255, 255, 255, 0.12)",
-                    color: isSelected ? "#ffffff" : "var(--text-main)",
-                    fontWeight: isSelected ? 700 : 500,
-                  }}
+                  className={`vibe-btn vibe-btn-sm vibe-route-btn ${isSelected ? routeActiveClass : ""}`}
                 >
                   Route {idx + 1} ({p.length} {p.length === 1 ? "hop" : "hops"})
                 </ToggleButton>
