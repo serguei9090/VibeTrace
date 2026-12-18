@@ -300,7 +300,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in CargoClippyAdapter.SUPPORTED_EXTENSIONS
         ]
         if rust_files:
-            rust_engine = CargoClippyAdapter()
+            rust_engine = CargoClippyAdapter(allow_local_tools=allow_local_tools)
             if rust_engine.is_available(project_root):
                 raw_findings.extend(rust_engine.audit_project(project_root, rust_files))
 
@@ -515,7 +515,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in CargoClippyAdapter.SUPPORTED_EXTENSIONS
         ]
         if rust_files:
-            rust_engine = CargoClippyAdapter()
+            rust_engine = CargoClippyAdapter(allow_local_tools=allow_local_tools)
             if rust_engine.is_available(project_root):
                 results["engines"]["rust"] = rust_engine.fix_files(project_root, rust_files)
 
