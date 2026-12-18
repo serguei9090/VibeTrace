@@ -295,13 +295,10 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
                   type="button"
                   disabled={approving}
                   onClick={handleApprove}
+                  className="vibe-btn-success"
                   style={{
-                    background: "#10b981",
-                    border: "none",
                     borderRadius: 4,
-                    color: "#fff",
                     fontSize: "11px",
-                    fontWeight: 600,
                     padding: "3px 8px",
                     cursor: approving ? "wait" : "pointer",
                   }}
@@ -323,7 +320,7 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
               }}
             >
               <span>Rationale: {split.rationale}</span>
-              <span style={{ color: "#64748b" }}>({split.code_hash.slice(0, 8)})</span>
+              <span style={{ color: "var(--text-muted)" }}>({split.code_hash.slice(0, 8)})</span>
             </div>
           )}
 
@@ -373,7 +370,7 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
                     <span>{b.target_name}</span>
                     <span style={{ color: "#818cf8" }}>{b.relation_type}</span>
                   </div>
-                  <span style={{ color: "#64748b", fontSize: "9.5px" }}>
+                  <span style={{ color: "var(--text-muted)", fontSize: "9.5px" }}>
                     {b.target_file}
                     {b.call_line ? `:L${b.call_line}` : ""}
                   </span>

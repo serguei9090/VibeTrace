@@ -586,18 +586,17 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
               <span style={{ fontWeight: 600, color: "#818cf8" }}>Trace:</span>
               {activeTrace.paths && activeTrace.paths.length > 1 && (
                 <span
+                  className={
+                    activeTrace.activeRouteIndex === 1
+                      ? "vibe-route-btn-active-2"
+                      : activeTrace.activeRouteIndex === 2
+                        ? "vibe-route-btn-active-3"
+                        : "vibe-route-btn-active-1"
+                  }
                   style={{
                     fontSize: "10px",
-                    fontWeight: 700,
                     padding: "1px 5px",
                     borderRadius: 3,
-                    background:
-                      activeTrace.activeRouteIndex === 1
-                        ? "#f59e0b"
-                        : activeTrace.activeRouteIndex === 2
-                          ? "#ec4899"
-                          : "#6366f1",
-                    color: "#fff",
                   }}
                 >
                   Route {(activeTrace.activeRouteIndex ?? 0) + 1}/{activeTrace.paths.length}
@@ -677,7 +676,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
         {lastUpdate && (
           <>
             <div style={{ width: 1, height: 14, background: "var(--border-color)" }} />
-            <span style={{ fontSize: "11px", opacity: 0.6 }}>{lastUpdate}</span>
+            <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>{lastUpdate}</span>
           </>
         )}
       </div>

@@ -1,4 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const mockNodes = [
   {
@@ -553,5 +554,266 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await closeInspector.focus();
     await page.keyboard.press("Escape");
     await expect(closeInspector).toHaveCount(0);
+  });
+});
+
+async function expectNoColorContrastViolations(page: Page, contextLabel: string) {
+  const results = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
+  expect(
+    results.violations,
+    `Expected zero color-contrast violations in ${contextLabel}, found:\n${JSON.stringify(
+      results.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        nodes: v.nodes.map((n) => ({
+          target: n.target,
+          html: n.html,
+          failureSummary: n.failureSummary,
+        })),
+      })),
+      null,
+      2
+    )}`
+  ).toEqual([]);
+}
+
+async function expectVisibleFocusOutline(locator: Locator, label: string) {
+  const style = await locator.evaluate((el) => {
+    const computed = window.getComputedStyle(el);
+    return {
+      isFocusVisible: el.matches(":focus-visible"),
+      outlineStyle: computed.outlineStyle,
+      outlineWidth: computed.outlineWidth,
+      outlineColor: computed.outlineColor,
+    };
+  });
+  expect(style.isFocusVisible, `${label} should match :focus-visible`).toBe(true);
+  expect(style.outlineStyle, `${label} should have a visible outlineStyle`).not.toBe("none");
+  expect(
+    Number.parseFloat(style.outlineWidth),
+    `${label} should have at least 2px outlineWidth`
+  ).toBeGreaterThanOrEqual(2);
+}
+
+async function mockAuditFindings(page: Page) {
+  await page.route("**/api/security/audit**", async (route) => {
+    await route.fulfill({
+      json: {
+        total_findings: 1,
+        critical_count: 1,
+        high_count: 0,
+        medium_count: 0,
+        low_count: 0,
+        unapproved_count: 1,
+        modified_count: 0,
+        approved_count: 0,
+        findings: [
+          {
+            id: "SEC-APP-1",
+            rule_id: "ts:CWE-79",
+            cwe_id: "CWE-79",
+            category: "injection",
+            severity: "CRITICAL",
+            title: "Unsanitized render input",
+            message: "Escape untrusted values before rendering.",
+            file_path: "src/web/src/App.tsx",
+            start_line: 35,
+            end_line: 40,
+            code_hash: "deadbeef1234",
+            status: "UNAPPROVED",
+            symbol_name: "App",
+          },
+        ],
+      },
+    });
+  });
+
+  await page.route("**/api/quality/audit**", async (route) => {
+    await route.fulfill({
+      json: {
+        findings: [
+          {
+            id: "QUAL-APP-1",
+            rule_id: "ts:cognitive-complexity",
+            severity: "HIGH",
+            title: "High cognitive complexity in App",
+            message: "Extract subcomponents to reduce nesting.",
+            file_path: "src/web/src/App.tsx",
+            start_line: 31,
+            end_line: 120,
+            code_hash: "cafebabe1234",
+            status: "UNAPPROVED",
+          },
+        ],
+        complexities: [
+          {
+            name: "App",
+            file_path: "src/web/src/App.tsx",
+            start_line: 31,
+            end_line: 120,
+            cognitive_complexity: 18,
+            cyclomatic_complexity: 10,
+          },
+        ],
+      },
+    });
+  });
+}
+
+test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
+  test("passes axe-core color-contrast across Map Room, Code Inspector, Quality Gate, Docs, and Error Banner", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await mockAuditFindings(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Map Room default state
+    await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
+    await expectNoColorContrastViolations(page, "Map Room");
+
+    // 2. Map Room with active Trace (Route 1 & Route 2)
+    await page.getByLabel("From symbol").fill("src.App");
+    await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Route 1/i })).toBeVisible();
+    await expectNoColorContrastViolations(page, "Map Room (Trace Route 1)");
+
+    await page.getByRole("button", { name: /Route 2/i }).click();
+    await expectNoColorContrastViolations(page, "Map Room (Trace Route 2)");
+    await page.getByRole("button", { name: "Clear tracepath" }).click();
+
+    // 3. Code Inspector Drawer with Split, Security, and Quality audit cards
+    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+    await gpuToggle.click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await page.keyboard.press("Enter");
+
+    await expect(page.getByRole("button", { name: "Close code inspector" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Unsanitized render input/i })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /High cognitive complexity in App/i })
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Approve Split" }).click();
+    await expect(page.getByRole("button", { name: "Confirm Baseline" })).toBeVisible();
+    await expectNoColorContrastViolations(page, "Code Inspector Drawer");
+
+    await page.getByRole("button", { name: "Close code inspector" }).click();
+
+    // 4. Quality Gate workspace
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Unified AI Quality Gate" })
+    ).toBeVisible();
+    await expectNoColorContrastViolations(page, "Quality Gate");
+
+    // 5. Docs Workspace (Search Results + Catalogs)
+    await page.getByRole("tab", { name: "Docs" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expectNoColorContrastViolations(page, "Docs Workspace (Search)");
+
+    const catalogsTab = page.getByRole("tab", { name: /Catalogs/i });
+    if ((await catalogsTab.count()) > 0) {
+      await catalogsTab.click();
+      await expectNoColorContrastViolations(page, "Docs Workspace (Catalogs)");
+    }
+
+    // 6. Error Banner in StatusOverlays
+    await page.route("**/api/graph**", async (route) => {
+      await route.fulfill({ status: 500, json: { detail: "Backend unavailable" } });
+    });
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expectNoColorContrastViolations(page, "StatusOverlays Error Banner");
+  });
+
+  test("renders visible 2px :focus-visible outlines via Tab in standard and forced-colors modes", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await mockAuditFindings(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const verifyTabFocusAcrossApp = async (modeLabel: string) => {
+      // Map Room: Tab onto workspace tab and search input
+      const mapTab = page.getByRole("tab", { name: "Map Room" });
+      await mapTab.click();
+      await page.keyboard.press("Tab");
+      const activeAfterTab = page.locator(":focus");
+      await expectVisibleFocusOutline(activeAfterTab, `${modeLabel} Map Room header control`);
+
+      const symbolSearch = page.getByLabel("Search symbols");
+      await symbolSearch.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(symbolSearch).toBeFocused();
+      await expectVisibleFocusOutline(symbolSearch, `${modeLabel} symbol search input`);
+
+      // Open Code Inspector via GPU Turbo keyboard navigator and verify audit disclosure triggers
+      const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+      if ((await gpuToggle.count()) > 0) {
+        await gpuToggle.click();
+      }
+      const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+      await navigatorBtn.focus();
+      await page.keyboard.press("Enter");
+
+      const securityTrigger = page.getByRole("button", { name: /Unsanitized render input/i });
+      await expect(securityTrigger).toBeVisible();
+      await securityTrigger.focus();
+      // Trigger keyboard modality via Shift+Tab then Tab
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(securityTrigger).toBeFocused();
+      await expectVisibleFocusOutline(
+        securityTrigger,
+        `${modeLabel} SecurityAuditCard disclosure trigger`
+      );
+
+      const qualityTrigger = page.getByRole("button", {
+        name: /High cognitive complexity in App/i,
+      });
+      await expect(qualityTrigger).toBeVisible();
+      await qualityTrigger.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(qualityTrigger).toBeFocused();
+      await expectVisibleFocusOutline(
+        qualityTrigger,
+        `${modeLabel} QualityAuditCard disclosure trigger`
+      );
+
+      await page.getByRole("button", { name: "Close code inspector" }).click();
+
+      // Docs Workspace: verify search input and expand button focus-visible
+      await page.getByRole("tab", { name: "Docs" }).click();
+      const docsSearch = page.getByLabel("Search documentation");
+      await expect(docsSearch).toBeVisible();
+      await docsSearch.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(docsSearch).toBeFocused();
+      await expectVisibleFocusOutline(docsSearch, `${modeLabel} Docs search input`);
+
+      const expandChunkBtn = page.getByRole("button", { name: /Expand docs\/ARCHITECTURE\.md/i });
+      await expect(expandChunkBtn).toBeVisible();
+      await expandChunkBtn.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(expandChunkBtn).toBeFocused();
+      await expectVisibleFocusOutline(expandChunkBtn, `${modeLabel} DocChunkCard expand button`);
+
+      // Return to Map Room for next mode
+      await page.getByRole("tab", { name: "Map Room" }).click();
+    };
+
+    await verifyTabFocusAcrossApp("Standard mode");
+
+    await page.emulateMedia({ forcedColors: "active" });
+    await verifyTabFocusAcrossApp("Forced-colors mode");
   });
 });
