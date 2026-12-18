@@ -20,6 +20,7 @@ from vibetrace.quality.adapters.biome import BiomeAdapter
 from vibetrace.quality.adapters.php_stan import PhpStanAdapter
 from vibetrace.quality.adapters.python_pyright import PyrightAdapter
 from vibetrace.quality.adapters.python_ruff import RuffAdapter
+from vibetrace.quality.adapters.rubocop import RuboCopAdapter
 from vibetrace.quality.adapters.sql_fluff import SqlFluffAdapter
 from vibetrace.quality.adapters.typescript_tsc import TypeScriptAdapter
 from vibetrace.quality.service import QualityService
@@ -184,6 +185,7 @@ def test_php_stan_and_python_adapters_skip_composer_exec_and_uv_run_when_untrust
     (repo / ".venv").mkdir(parents=True)
     (repo / ".vibetrace" / "tools").mkdir(parents=True)
     (repo / ".vibetrace" / "tools" / "phpstan.phar").write_text("<?php echo 1;", encoding="utf-8")
+    (repo / "Gemfile").write_text('source "https://rubygems.org"\n', encoding="utf-8")
 
     empty_env = tmp_path / "empty_venv" / "bin"
     empty_env.mkdir(parents=True)
@@ -204,6 +206,8 @@ def test_php_stan_and_python_adapters_skip_composer_exec_and_uv_run_when_untrust
             "composer": "/usr/bin/composer",
             "npx": "/usr/bin/npx",
             "bunx": "/usr/bin/bunx",
+            "bundle": "/usr/bin/bundle",
+            "rubocop": "/usr/bin/rubocop",
         }
         return mapping.get(name)
 
@@ -215,6 +219,7 @@ def test_php_stan_and_python_adapters_skip_composer_exec_and_uv_run_when_untrust
         PyrightAdapter()._find_runner(repo)
         PhpStanAdapter()._find_runner(repo)
         TypeScriptAdapter()._find_runner(repo)
+        RuboCopAdapter()._find_runner(repo)
 
     # Verify none of the indirect project-local runners were invoked when untrusted
     for cmd in invoked_cmds:
@@ -222,6 +227,8 @@ def test_php_stan_and_python_adapters_skip_composer_exec_and_uv_run_when_untrust
         assert cmd[:2] != ["/usr/bin/composer", "exec"]
         assert cmd[:2] != ["/usr/bin/npx", "--yes"]
         assert cmd[:1] != ["/usr/bin/bunx"]
+        assert cmd[:2] != ["/usr/bin/bundle", "exec"]
+        assert cmd[:1] != ["/usr/bin/rubocop"]
         assert not any(".vibetrace/tools/phpstan.phar" in part for part in cmd)
 
 

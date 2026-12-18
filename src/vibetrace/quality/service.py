@@ -318,7 +318,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in RuboCopAdapter.SUPPORTED_EXTENSIONS
         ]
         if ruby_files:
-            rubo_engine = RuboCopAdapter()
+            rubo_engine = RuboCopAdapter(allow_local_tools=allow_local_tools)
             if rubo_engine.is_available(project_root):
                 raw_findings.extend(rubo_engine.audit_project(project_root, ruby_files))
 
@@ -531,7 +531,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in RuboCopAdapter.SUPPORTED_EXTENSIONS
         ]
         if ruby_files:
-            rubo_engine = RuboCopAdapter()
+            rubo_engine = RuboCopAdapter(allow_local_tools=allow_local_tools)
             if rubo_engine.is_available(project_root):
                 results["engines"]["ruby"] = rubo_engine.fix_files(project_root, ruby_files)
 
