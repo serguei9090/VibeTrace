@@ -84,7 +84,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [scope, checkDeps, fetchReview]);
 
-  const handleInspectOnMap = (sym: string, filePath?: string) => {
+  const handleInspectOnMap = async (sym: string, filePath?: string) => {
     const match =
       rawNodes.find(
         (n) =>
@@ -92,6 +92,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ) || rawNodes.find((n) => n.name === sym || n.qualified_name === sym);
     if (match) {
       onSwitchToMapAndFocus(match.id);
+      return;
+    }
+    try {
+      const res = await axios.get<RawGraphNode[]>(`${apiUrl}/api/search`, {
+        params: { q: sym, limit: 10 },
+      });
+      if (Array.isArray(res.data) && res.data.length > 0) {
+        const remoteMatch =
+          res.data.find(
+            (n) =>
+              (n.name === sym || n.qualified_name === sym) &&
+              (!filePath || n.file_path === filePath)
+          ) ||
+          res.data.find((n) => n.name === sym || n.qualified_name === sym) ||
+          res.data[0];
+        if (remoteMatch?.id) {
+          onSwitchToMapAndFocus(remoteMatch.id);
+        }
+      }
+    } catch {
+      // ignore if offline
     }
   };
 

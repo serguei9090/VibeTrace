@@ -41,14 +41,44 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
   const [selectedSavedId, setSelectedSavedId] = useState<string>("");
   const [showSavePrompt, setShowSavePrompt] = useState(false);
   const [saveName, setSaveName] = useState("");
+  const [remoteSymbolOptions, setRemoteSymbolOptions] = useState<string[]>([]);
+
+  useEffect(() => {
+    const query = fromSymbol.trim() || toSymbol.trim();
+    if (query.length < 2) {
+      setRemoteSymbolOptions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await axios.get<RawGraphNode[]>(`${apiUrl}/api/search`, {
+          params: { q: query, limit: 25 },
+        });
+        if (!cancelled && Array.isArray(res.data)) {
+          setRemoteSymbolOptions(
+            res.data.map((n) => n.qualified_name || n.name).filter((s): s is string => Boolean(s))
+          );
+        }
+      } catch {
+        // fallback to local slice options
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [fromSymbol, toSymbol, apiUrl]);
 
   const symbolOptions = useMemo(
     () =>
-      Array.from(new Set(nodes.map((n) => n.qualified_name || n.name).filter(Boolean))).slice(
-        0,
-        300
-      ),
-    [nodes]
+      Array.from(
+        new Set([
+          ...remoteSymbolOptions,
+          ...nodes.map((n) => n.qualified_name || n.name).filter(Boolean),
+        ])
+      ).slice(0, 300),
+    [nodes, remoteSymbolOptions]
   );
 
   // Debounced fetch of reachable downstream symbols when fromSymbol changes

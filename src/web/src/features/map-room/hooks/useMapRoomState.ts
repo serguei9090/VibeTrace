@@ -13,6 +13,9 @@ import type {
   GraphData,
   LayoutMode,
   NodeNeighborsResponse,
+  PackageGraphResponse,
+  RawGraphEdge,
+  RawGraphNode,
   SecurityAuditReportUI,
   SecurityFindingUI,
   SelectedElement,
@@ -20,12 +23,17 @@ import type {
   ViewMode,
 } from "../types";
 import { getLayoutedElements, layoutPackageGraph } from "../utils/elkLayout";
+import { computeSliceSignature, mergeGraphEdges, mergeGraphNodes } from "../utils/graphSlice";
 import {
   buildFlowElements,
   computeSelectionHighlights,
   getConnectedComponent,
 } from "../utils/graphTraversal";
-import { buildPackageGraph, normalizeDirPath } from "../utils/packageGraph";
+import {
+  buildPackageGraph,
+  buildPackageGraphFromSummary,
+  normalizeDirPath,
+} from "../utils/packageGraph";
 import {
   calculateUnrevealedNeighbors,
   findRootEntryPoints,
@@ -91,6 +99,10 @@ export function useMapRoomState() {
 
   const rawData = useRef<GraphData>({ nodes: [], edges: [] });
   const [rawGraphData, setRawGraphData] = useState<GraphData>({ nodes: [], edges: [] });
+  const [totalNodesCount, setTotalNodesCount] = useState<number>(0);
+  const [totalEdgesCount, setTotalEdgesCount] = useState<number>(0);
+  const packageSummaryRef = useRef<PackageGraphResponse | null>(null);
+  const [packageSummaryVersion, setPackageSummaryVersion] = useState<number>(0);
   const securityFindings = useRef<SecurityFindingUI[]>([]);
   const [selectedElement, setSelectedElement] = useState<SelectedElement | null>(null);
   const cachedLayout = useRef<{
@@ -98,6 +110,24 @@ export function useMapRoomState() {
     nodes: Node[];
     edges: Edge[];
   } | null>(null);
+
+  const revealedNodeIdsRef = useRef<Set<string>>(revealedNodeIds);
+  revealedNodeIdsRef.current = revealedNodeIds;
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  viewModeRef.current = viewMode;
+  const showAnonymousRef = useRef<boolean>(showAnonymous);
+  showAnonymousRef.current = showAnonymous;
+  const didFetchSecurityRef = useRef<boolean>(false);
+
+  const syncRawGraphState = useCallback((nextNodes: RawGraphNode[], nextEdges: RawGraphEdge[]) => {
+    const nextData: GraphData = {
+      ...rawData.current,
+      nodes: nextNodes,
+      edges: nextEdges,
+    };
+    rawData.current = nextData;
+    setRawGraphData(nextData);
+  }, []);
 
   const handleLayoutModeChange = useCallback((mode: LayoutMode) => {
     setLayoutMode(mode);
@@ -113,17 +143,49 @@ export function useMapRoomState() {
     setLayoutMode((prev) => (enabled ? "impact" : prev === "impact" ? "map" : prev));
   }, []);
 
-  const handleTraceResult = useCallback((res: TracePathResponse | null) => {
-    setActiveTrace(res);
-    if (res?.found) {
-      setLayoutMode("trace");
-      setImpactMode(false);
-      // Auto-reveal nodes in trace
-      setRevealedNodeIds((prev) => new Set([...prev, ...res.node_ids]));
-    } else if (!res) {
-      setLayoutMode("map");
-    }
-  }, []);
+  const handleTraceResult = useCallback(
+    (res: TracePathResponse | null) => {
+      setActiveTrace(res);
+      if (res?.found) {
+        setLayoutMode("trace");
+        setImpactMode(false);
+        // Merge traced hop nodes & edges into client state so bounded slices can render full traces
+        const traceNodes: RawGraphNode[] = [];
+        const traceEdges: RawGraphEdge[] = [];
+        const allHops = res.paths ? res.paths.flat() : res.hops;
+        for (const hop of allHops) {
+          for (const hopNode of [hop.from_node, hop.to_node]) {
+            traceNodes.push({
+              id: hopNode.id,
+              name: hopNode.name,
+              qualified_name: hopNode.qualified_name,
+              kind: hopNode.kind,
+              file_path: hopNode.file_path,
+              start_line: hopNode.start_line ?? 1,
+              end_line: hopNode.end_line ?? hopNode.start_line ?? 1,
+              signature: hopNode.signature,
+            });
+          }
+          traceEdges.push({
+            from_node_id: hop.from_node.id,
+            to_node_id: hop.to_node.id,
+            relation_type: hop.relation_type,
+            call_line: hop.call_line,
+          });
+        }
+        if (traceNodes.length > 0 || traceEdges.length > 0) {
+          const mergedNodes = mergeGraphNodes(rawData.current.nodes, traceNodes);
+          const mergedEdges = mergeGraphEdges(rawData.current.edges, traceEdges);
+          syncRawGraphState(mergedNodes, mergedEdges);
+        }
+        // Auto-reveal nodes in trace
+        setRevealedNodeIds((prev) => new Set([...prev, ...res.node_ids]));
+      } else if (!res) {
+        setLayoutMode("map");
+      }
+    },
+    [syncRawGraphState]
+  );
 
   const showTracePath = useCallback(
     async (from: string, to: string) => {
@@ -145,155 +207,298 @@ export function useMapRoomState() {
     setLayoutMode("map");
   }, []);
 
-  const handleViewModeChange = useCallback((mode: ViewMode) => {
-    setViewMode(mode);
-    cachedLayout.current = null;
+  const fetchPackageSummary = useCallback(async (silent = false) => {
+    if (!silent && !packageSummaryRef.current) {
+      setLoading(true);
+    }
+    try {
+      const res = await axios.get<PackageGraphResponse>(`${API_URL}/api/graph`, {
+        params: { mode: "packages" },
+      });
+      if (res.data?.packages) {
+        packageSummaryRef.current = res.data;
+        setTotalNodesCount(res.data.total_nodes);
+        setTotalEdgesCount(res.data.total_edges);
+        setPackageSummaryVersion((v) => v + 1);
+        setLastUpdate(new Date().toLocaleTimeString());
+      }
+    } catch (err) {
+      console.error("Failed to fetch package graph summary", err);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const onResetToRoots = useCallback(() => {
-    const roots = findRootEntryPoints(rawData.current.nodes, rawData.current.edges, showAnonymous);
-    setRevealedNodeIds(new Set(roots));
+  const handleViewModeChange = useCallback(
+    (mode: ViewMode) => {
+      setViewMode(mode);
+      cachedLayout.current = null;
+      if (mode === "full") {
+        void fetchPackageSummary();
+      }
+    },
+    [fetchPackageSummary]
+  );
+
+  const onResetToRoots = useCallback(async () => {
     setSelectedElement(null);
     cachedLayout.current = null;
-  }, [showAnonymous]);
-
-  const onToggleNodeVisibility = useCallback((nodeId: string) => {
-    setRevealedNodeIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(nodeId)) next.delete(nodeId);
-      else next.add(nodeId);
-      return next;
-    });
-    cachedLayout.current = null;
-  }, []);
-
-  const onFocusNode = useCallback((nodeId: string) => {
-    setRevealedNodeIds((prev) => new Set([...prev, nodeId]));
-    setSelectedElement({ id: nodeId, type: "node" });
-    cachedLayout.current = null;
-  }, []);
-
-  const onExpandNodeConnections = useCallback((nodeId: string) => {
-    const edges = rawData.current.edges;
-    const neighborIds: string[] = [];
-    for (const e of edges) {
-      if (e.relation_type === "defines") continue;
-      if (e.from_node_id === nodeId) neighborIds.push(e.to_node_id);
-      if (e.to_node_id === nodeId) neighborIds.push(e.from_node_id);
-    }
-    setRevealedNodeIds((prev) => {
-      const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
-      return new Set([...activeBranch, nodeId, ...neighborIds]);
-    });
-    cachedLayout.current = null;
-  }, []);
-
-  const onExpandCallees = useCallback(async (nodeId: string) => {
     try {
-      const res = await axios.get<NodeNeighborsResponse>(
-        `${API_URL}/api/node/${nodeId}/neighbors?direction=down`
-      );
-      if (res.data?.nodes && res.data.nodes.length > 0) {
-        const existingNodeIds = new Set(rawData.current.nodes.map((n) => n.id));
-        for (const newNode of res.data.nodes) {
-          if (!existingNodeIds.has(newNode.id)) {
-            rawData.current.nodes.push(newNode);
-          }
-        }
-        const existingEdgeKeys = new Set(
-          rawData.current.edges.map((e) => `${e.from_node_id}-${e.to_node_id}-${e.relation_type}`)
-        );
-        for (const newEdge of res.data.edges) {
-          const key = `${newEdge.from_node_id}-${newEdge.to_node_id}-${newEdge.relation_type}`;
-          if (!existingEdgeKeys.has(key)) {
-            rawData.current.edges.push(newEdge);
-          }
-        }
-        const newIds = res.data.nodes.map((n) => n.id);
-        setRevealedNodeIds((prev) => {
-          const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
-          return new Set([...activeBranch, ...newIds]);
-        });
-        cachedLayout.current = null;
+      const res = await axios.get<GraphData>(`${API_URL}/api/graph`, {
+        params: { mode: "roots", show_anonymous: showAnonymousRef.current },
+      });
+      if (res.data?.nodes) {
+        rawData.current = res.data;
+        setRawGraphData(res.data);
+        setTotalNodesCount(res.data.total_nodes ?? res.data.nodes.length);
+        setTotalEdgesCount(res.data.total_edges ?? res.data.edges.length);
+        const rootIds = res.data.root_node_ids ?? res.data.nodes.map((n) => n.id);
+        setRevealedNodeIds(new Set(rootIds));
         return;
       }
     } catch {
-      // Fallback to local memory graph if offline or error
+      // Fallback to local memory graph if offline
     }
-
-    const calleeIds = rawData.current.edges
-      .filter((e) => e.from_node_id === nodeId && e.relation_type !== "defines")
-      .map((e) => e.to_node_id);
-    if (calleeIds.length > 0) {
-      setRevealedNodeIds((prev) => {
-        const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
-        return new Set([...activeBranch, ...calleeIds]);
-      });
-      cachedLayout.current = null;
-    }
+    const roots = findRootEntryPoints(
+      rawData.current.nodes,
+      rawData.current.edges,
+      showAnonymousRef.current
+    );
+    setRevealedNodeIds(new Set(roots));
   }, []);
 
-  const onExpandCallers = useCallback(async (nodeId: string) => {
-    try {
-      const res = await axios.get<NodeNeighborsResponse>(
-        `${API_URL}/api/node/${nodeId}/neighbors?direction=up`
-      );
-      if (res.data?.nodes && res.data.nodes.length > 0) {
-        const existingNodeIds = new Set(rawData.current.nodes.map((n) => n.id));
-        for (const newNode of res.data.nodes) {
-          if (!existingNodeIds.has(newNode.id)) {
-            rawData.current.nodes.push(newNode);
-          }
-        }
-        const existingEdgeKeys = new Set(
-          rawData.current.edges.map((e) => `${e.from_node_id}-${e.to_node_id}-${e.relation_type}`)
-        );
-        for (const newEdge of res.data.edges) {
-          const key = `${newEdge.from_node_id}-${newEdge.to_node_id}-${newEdge.relation_type}`;
-          if (!existingEdgeKeys.has(key)) {
-            rawData.current.edges.push(newEdge);
-          }
-        }
-        const newIds = res.data.nodes.map((n) => n.id);
-        setRevealedNodeIds((prev) => {
-          const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
-          return new Set([...activeBranch, ...newIds]);
-        });
-        cachedLayout.current = null;
+  const ensureNodeLoaded = useCallback(
+    async (nodeId: string) => {
+      if (rawData.current.nodes.some((n) => n.id === nodeId)) {
         return;
       }
-    } catch {
-      // Fallback to local memory graph
-    }
+      try {
+        const res = await axios.get<NodeNeighborsResponse>(
+          `${API_URL}/api/node/${encodeURIComponent(nodeId)}/neighbors`,
+          { params: { direction: "both" } }
+        );
+        if (res.data?.center_node) {
+          const mergedNodes = mergeGraphNodes(rawData.current.nodes, [
+            res.data.center_node,
+            ...(res.data.nodes || []),
+          ]);
+          const mergedEdges = mergeGraphEdges(rawData.current.edges, res.data.edges || []);
+          syncRawGraphState(mergedNodes, mergedEdges);
+        }
+      } catch {
+        // Ignore if offline
+      }
+    },
+    [syncRawGraphState]
+  );
 
-    const callerIds = rawData.current.edges
-      .filter((e) => e.to_node_id === nodeId && e.relation_type !== "defines")
-      .map((e) => e.from_node_id);
-    if (callerIds.length > 0) {
+  const onToggleNodeVisibility = useCallback(
+    (nodeId: string) => {
+      const willReveal = !revealedNodeIdsRef.current.has(nodeId);
+      if (willReveal && !rawData.current.nodes.some((n) => n.id === nodeId)) {
+        void ensureNodeLoaded(nodeId).then(() => {
+          setRevealedNodeIds((prev) => new Set([...prev, nodeId]));
+          cachedLayout.current = null;
+        });
+        return;
+      }
       setRevealedNodeIds((prev) => {
-        const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
-        return new Set([...activeBranch, ...callerIds]);
+        const next = new Set(prev);
+        if (next.has(nodeId)) next.delete(nodeId);
+        else next.add(nodeId);
+        return next;
       });
       cachedLayout.current = null;
-    }
-  }, []);
+    },
+    [ensureNodeLoaded]
+  );
 
-  const onExplorePackage = useCallback((dirPath: string) => {
-    const pkgSymbols = rawData.current.nodes.filter((n) => {
-      const dir = normalizeDirPath(n.file_path);
-      return dir === dirPath || dir.startsWith(`${dirPath}/`);
-    });
+  const onFocusNode = useCallback(
+    (nodeId: string) => {
+      const revealAndSelect = () => {
+        setRevealedNodeIds((prev) => new Set([...prev, nodeId]));
+        setSelectedElement({ id: nodeId, type: "node" });
+        cachedLayout.current = null;
+      };
+      if (!rawData.current.nodes.some((n) => n.id === nodeId)) {
+        void ensureNodeLoaded(nodeId).then(revealAndSelect);
+        return;
+      }
+      revealAndSelect();
+    },
+    [ensureNodeLoaded]
+  );
 
-    if (pkgSymbols.length > 0) {
-      const endpoints = pkgSymbols.filter((n) => n.kind === "endpoint");
-      const targets =
-        endpoints.length > 0 ? endpoints.map((n) => n.id) : pkgSymbols.slice(0, 8).map((n) => n.id);
-      setRevealedNodeIds(new Set(targets));
-      setSelectedElement(null);
-      setViewMode("explorer");
+  const onExpandNodeConnections = useCallback(
+    async (nodeId: string) => {
+      try {
+        const res = await axios.get<NodeNeighborsResponse>(
+          `${API_URL}/api/node/${encodeURIComponent(nodeId)}/neighbors`,
+          { params: { direction: "both" } }
+        );
+        if (res.data?.nodes) {
+          const incomingNodes = res.data.center_node
+            ? [res.data.center_node, ...res.data.nodes]
+            : res.data.nodes;
+          const mergedNodes = mergeGraphNodes(rawData.current.nodes, incomingNodes);
+          const mergedEdges = mergeGraphEdges(rawData.current.edges, res.data.edges || []);
+          syncRawGraphState(mergedNodes, mergedEdges);
+          const newIds = res.data.nodes.map((n) => n.id);
+          setRevealedNodeIds((prev) => {
+            const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
+            return new Set([...activeBranch, nodeId, ...newIds]);
+          });
+          cachedLayout.current = null;
+          return;
+        }
+      } catch {
+        // Fallback to local memory graph if offline
+      }
+
+      const edges = rawData.current.edges;
+      const neighborIds: string[] = [];
+      for (const e of edges) {
+        if (e.relation_type === "defines") continue;
+        if (e.from_node_id === nodeId) neighborIds.push(e.to_node_id);
+        if (e.to_node_id === nodeId) neighborIds.push(e.from_node_id);
+      }
+      setRevealedNodeIds((prev) => {
+        const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
+        return new Set([...activeBranch, nodeId, ...neighborIds]);
+      });
       cachedLayout.current = null;
-    }
-  }, []);
+    },
+    [syncRawGraphState]
+  );
+
+  const onExpandCallees = useCallback(
+    async (nodeId: string) => {
+      try {
+        const res = await axios.get<NodeNeighborsResponse>(
+          `${API_URL}/api/node/${encodeURIComponent(nodeId)}/neighbors?direction=down`
+        );
+        if (res.data?.nodes && res.data.nodes.length > 0) {
+          const incomingNodes = res.data.center_node
+            ? [res.data.center_node, ...res.data.nodes]
+            : res.data.nodes;
+          const mergedNodes = mergeGraphNodes(rawData.current.nodes, incomingNodes);
+          const mergedEdges = mergeGraphEdges(rawData.current.edges, res.data.edges || []);
+          syncRawGraphState(mergedNodes, mergedEdges);
+          const newIds = res.data.nodes.map((n) => n.id);
+          setRevealedNodeIds((prev) => {
+            const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
+            return new Set([...activeBranch, nodeId, ...newIds]);
+          });
+          cachedLayout.current = null;
+          return;
+        }
+      } catch {
+        // Fallback to local memory graph if offline or error
+      }
+
+      const calleeIds = rawData.current.edges
+        .filter((e) => e.from_node_id === nodeId && e.relation_type !== "defines")
+        .map((e) => e.to_node_id);
+      if (calleeIds.length > 0) {
+        setRevealedNodeIds((prev) => {
+          const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
+          return new Set([...activeBranch, ...calleeIds]);
+        });
+        cachedLayout.current = null;
+      }
+    },
+    [syncRawGraphState]
+  );
+
+  const onExpandCallers = useCallback(
+    async (nodeId: string) => {
+      try {
+        const res = await axios.get<NodeNeighborsResponse>(
+          `${API_URL}/api/node/${encodeURIComponent(nodeId)}/neighbors?direction=up`
+        );
+        if (res.data?.nodes && res.data.nodes.length > 0) {
+          const incomingNodes = res.data.center_node
+            ? [res.data.center_node, ...res.data.nodes]
+            : res.data.nodes;
+          const mergedNodes = mergeGraphNodes(rawData.current.nodes, incomingNodes);
+          const mergedEdges = mergeGraphEdges(rawData.current.edges, res.data.edges || []);
+          syncRawGraphState(mergedNodes, mergedEdges);
+          const newIds = res.data.nodes.map((n) => n.id);
+          setRevealedNodeIds((prev) => {
+            const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
+            return new Set([...activeBranch, nodeId, ...newIds]);
+          });
+          cachedLayout.current = null;
+          return;
+        }
+      } catch {
+        // Fallback to local memory graph
+      }
+
+      const callerIds = rawData.current.edges
+        .filter((e) => e.to_node_id === nodeId && e.relation_type !== "defines")
+        .map((e) => e.from_node_id);
+      if (callerIds.length > 0) {
+        setRevealedNodeIds((prev) => {
+          const activeBranch = getConnectedComponent(nodeId, prev, rawData.current.edges);
+          return new Set([...activeBranch, ...callerIds]);
+        });
+        cachedLayout.current = null;
+      }
+    },
+    [syncRawGraphState]
+  );
+
+  const onExplorePackage = useCallback(
+    async (dirPath: string) => {
+      try {
+        const res = await axios.get<GraphData>(`${API_URL}/api/graph`, {
+          params: {
+            file_path: dirPath === "root" ? undefined : dirPath,
+            include_docstring: false,
+          },
+        });
+        if (res.data?.nodes && res.data.nodes.length > 0) {
+          const mergedNodes = mergeGraphNodes(rawData.current.nodes, res.data.nodes);
+          const mergedEdges = mergeGraphEdges(rawData.current.edges, res.data.edges || []);
+          syncRawGraphState(mergedNodes, mergedEdges);
+          const pkgSymbols = res.data.nodes.filter((n) => {
+            const dir = normalizeDirPath(n.file_path);
+            return dir === dirPath || dir.startsWith(`${dirPath}/`);
+          });
+          const pool = pkgSymbols.length > 0 ? pkgSymbols : res.data.nodes;
+          const endpoints = pool.filter((n) => n.kind === "endpoint");
+          const targets =
+            endpoints.length > 0 ? endpoints.map((n) => n.id) : pool.slice(0, 8).map((n) => n.id);
+          setRevealedNodeIds(new Set(targets));
+          setSelectedElement(null);
+          setViewMode("explorer");
+          cachedLayout.current = null;
+          return;
+        }
+      } catch {
+        // Fallback to local memory graph
+      }
+
+      const pkgSymbols = rawData.current.nodes.filter((n) => {
+        const dir = normalizeDirPath(n.file_path);
+        return dir === dirPath || dir.startsWith(`${dirPath}/`);
+      });
+
+      if (pkgSymbols.length > 0) {
+        const endpoints = pkgSymbols.filter((n) => n.kind === "endpoint");
+        const targets =
+          endpoints.length > 0
+            ? endpoints.map((n) => n.id)
+            : pkgSymbols.slice(0, 8).map((n) => n.id);
+        setRevealedNodeIds(new Set(targets));
+        setSelectedElement(null);
+        setViewMode("explorer");
+        cachedLayout.current = null;
+      }
+    },
+    [syncRawGraphState]
+  );
 
   const applyLayoutAndFilters = useCallback(async () => {
     const { nodes: rawNodes, edges: rawEdges } = rawData.current;
@@ -301,13 +506,13 @@ export function useMapRoomState() {
 
     // Macro Full Map: Fast, Clustered Package Architecture Graph (Option 1)
     if (viewMode === "full") {
-      const { packageNodes, packageEdges } = buildPackageGraph(
-        rawNodes,
-        rawEdges,
-        onExplorePackage
-      );
+      const summary = packageSummaryRef.current;
+      const { packageNodes, packageEdges } =
+        summary && summary.packages.length > 0
+          ? buildPackageGraphFromSummary(summary.packages, summary.package_edges, onExplorePackage)
+          : buildPackageGraph(rawNodes, rawEdges, onExplorePackage);
 
-      const layoutKey = `pkg_${viewMode}_${packageNodes.length}_${packageEdges.length}`;
+      const layoutKey = `pkg_${viewMode}_${packageSummaryVersion}_${packageNodes.length}_${packageEdges.length}`;
       if (cachedLayout.current && cachedLayout.current.key === layoutKey) {
         return;
       }
@@ -502,55 +707,149 @@ export function useMapRoomState() {
     onExpandCallees,
     onExpandCallers,
     onExplorePackage,
+    packageSummaryVersion,
   ]);
 
-  const fetchGraph = useCallback(async (silent = false) => {
-    if (!silent || rawData.current.nodes.length === 0) {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const res = await axios.get(`${API_URL}/api/graph`);
-      if (!res.data?.nodes) {
-        setError("Invalid data format received from API");
+  const fetchGraph = useCallback(
+    async (silent = false) => {
+      if (viewModeRef.current === "full") {
+        await fetchPackageSummary(silent);
         return;
       }
-      rawData.current = res.data;
-      setRawGraphData(res.data);
-      cachedLayout.current = null;
-      setLastUpdate(new Date().toLocaleTimeString());
 
-      // Seed initial roots on first load
-      setRevealedNodeIds((prev) => {
-        if (prev.size === 0) {
-          const roots = findRootEntryPoints(res.data.nodes, res.data.edges, false);
-          return new Set(roots);
-        }
-        return prev;
-      });
-
-      if (res.data.nodes.length === 0) {
-        setError("Database is empty. Did you run the indexer?");
+      if (!silent || rawData.current.nodes.length === 0) {
+        setLoading(true);
       }
+      setError(null);
+      try {
+        const activeRevealed = Array.from(revealedNodeIdsRef.current);
+        const isSliceRefresh = activeRevealed.length > 0;
+        const params = isSliceRefresh
+          ? {
+              mode: "slice",
+              node_ids: activeRevealed.join(","),
+              show_anonymous: showAnonymousRef.current,
+            }
+          : {
+              mode: "roots",
+              show_anonymous: showAnonymousRef.current,
+            };
 
-      // Fetch security badges asynchronously in the background without blocking graph render
-      axios
-        .get<SecurityAuditReportUI>(`${API_URL}/api/security/audit`, {
-          params: { skip_deps: true },
-        })
-        .then((sec) => {
-          securityFindings.current = sec.data.findings.filter((f) => f.status !== "APPROVED");
-        })
-        .catch(() => {
-          securityFindings.current = [];
+        let res = await axios.get<GraphData>(`${API_URL}/api/graph`, { params });
+        if (!res.data?.nodes) {
+          setError("Invalid data format received from API");
+          return;
+        }
+
+        // If all previously revealed nodes were deleted on disk while repo still has symbols, re-seed roots
+        if (isSliceRefresh && res.data.nodes.length === 0 && (res.data.total_nodes ?? 0) > 0) {
+          res = await axios.get<GraphData>(`${API_URL}/api/graph`, {
+            params: { mode: "roots", show_anonymous: showAnonymousRef.current },
+          });
+          if (!res.data?.nodes) {
+            setError("Invalid data format received from API");
+            return;
+          }
+          rawData.current = res.data;
+          setRawGraphData(res.data);
+          setTotalNodesCount(res.data.total_nodes ?? res.data.nodes.length);
+          setTotalEdgesCount(res.data.total_edges ?? res.data.edges.length);
+          cachedLayout.current = null;
+          setLastUpdate(new Date().toLocaleTimeString());
+          const fallbackRoots = res.data.root_node_ids ?? res.data.nodes.map((n) => n.id);
+          setRevealedNodeIds(new Set(fallbackRoots));
+          return;
+        }
+
+        const prevSig = computeSliceSignature(rawData.current.nodes, rawData.current.edges);
+        const nextSig = computeSliceSignature(res.data.nodes, res.data.edges);
+        const structureChanged = !isSliceRefresh || prevSig !== nextSig;
+
+        // Preserve any already-fetched docstrings on matching nodes
+        const prevDocstrings = new Map(
+          rawData.current.nodes
+            .filter((n) => n.docstring !== undefined)
+            .map((n) => [n.id, n.docstring])
+        );
+        const hydratedNodes = res.data.nodes.map((n) =>
+          n.docstring === undefined && prevDocstrings.has(n.id)
+            ? { ...n, docstring: prevDocstrings.get(n.id) }
+            : n
+        );
+        const hydratedData: GraphData = { ...res.data, nodes: hydratedNodes };
+
+        rawData.current = hydratedData;
+        setRawGraphData(hydratedData);
+        setTotalNodesCount(res.data.total_nodes ?? res.data.nodes.length);
+        setTotalEdgesCount(res.data.total_edges ?? res.data.edges.length);
+        if (structureChanged) {
+          cachedLayout.current = null;
+        }
+        setLastUpdate(new Date().toLocaleTimeString());
+
+        // Seed initial roots on first load
+        if (!isSliceRefresh) {
+          const roots =
+            res.data.root_node_ids && res.data.root_node_ids.length > 0
+              ? res.data.root_node_ids
+              : findRootEntryPoints(res.data.nodes, res.data.edges, showAnonymousRef.current);
+          setRevealedNodeIds(new Set(roots));
+        }
+
+        if ((res.data.total_nodes ?? res.data.nodes.length) === 0) {
+          setError("Database is empty. Did you run the indexer?");
+        }
+
+        // Fetch security badges asynchronously in the background without blocking graph render
+        if (!silent || !didFetchSecurityRef.current) {
+          didFetchSecurityRef.current = true;
+          axios
+            .get<SecurityAuditReportUI>(`${API_URL}/api/security/audit`, {
+              params: { skip_deps: true },
+            })
+            .then((sec) => {
+              securityFindings.current = sec.data.findings.filter((f) => f.status !== "APPROVED");
+            })
+            .catch(() => {
+              securityFindings.current = [];
+            });
+        }
+      } catch (err: unknown) {
+        console.error("Failed to fetch graph", err);
+        setError(err instanceof Error ? err.message : "Failed to fetch graph");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [fetchPackageSummary]
+  );
+
+  // Server-side symbol search in Explorer mode so search works across the entire repository
+  useEffect(() => {
+    if (viewMode !== "explorer") return;
+    const term = filter.trim();
+    if (term.length < 2) return;
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await axios.get<RawGraphNode[]>(`${API_URL}/api/search`, {
+          params: { q: term, limit: 20 },
         });
-    } catch (err: unknown) {
-      console.error("Failed to fetch graph", err);
-      setError(err instanceof Error ? err.message : "Failed to fetch graph");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+        if (!cancelled && Array.isArray(res.data) && res.data.length > 0) {
+          const mergedNodes = mergeGraphNodes(rawData.current.nodes, res.data);
+          syncRawGraphState(mergedNodes, rawData.current.edges);
+        }
+      } catch {
+        // Fallback to local in-memory filter
+      }
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [filter, viewMode, syncRawGraphState]);
 
   fetchGraphRef.current = fetchGraph;
 
@@ -665,6 +964,8 @@ export function useMapRoomState() {
     onPaneClick,
     rawData,
     rawGraphData,
+    totalNodesCount,
+    totalEdgesCount,
     fetchGraph,
     showTracePath,
   };

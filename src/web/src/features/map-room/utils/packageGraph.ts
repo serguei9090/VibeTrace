@@ -1,5 +1,5 @@
 import { type Edge, MarkerType, type Node } from "@xyflow/react";
-import type { RawGraphEdge, RawGraphNode } from "../types";
+import type { PackageSummaryEdge, PackageSummaryNode, RawGraphEdge, RawGraphNode } from "../types";
 
 export interface PackageNodeData extends Record<string, unknown> {
   id: string;
@@ -180,6 +180,83 @@ export const buildPackageGraph = (
       labelBgPadding: [6, 4] as [number, number],
     });
   }
+
+  return { packageNodes, packageEdges };
+};
+
+export const buildPackageGraphFromSummary = (
+  packages: PackageSummaryNode[],
+  summaryEdges: PackageSummaryEdge[],
+  onExplorePackage: (dirPath: string) => void
+): { packageNodes: Node<PackageNodeData>[]; packageEdges: Edge[] } => {
+  const packageNodes: Node<PackageNodeData>[] = packages.map((pkg) => ({
+    id: `pkg:${pkg.dir}`,
+    type: "packageNode",
+    position: { x: 0, y: 0 },
+    data: {
+      id: `pkg:${pkg.dir}`,
+      label: pkg.dir,
+      shortName: pkg.short_name || pkg.dir.split("/").pop() || pkg.dir,
+      fileCount: pkg.file_count,
+      symbolCount: pkg.symbol_count,
+      endpointCount: pkg.endpoint_count,
+      classCount: pkg.class_count,
+      functionCount: pkg.function_count,
+      topSymbols: pkg.top_symbols,
+      onExplorePackage,
+    },
+  }));
+
+  const packageEdges: Edge[] = summaryEdges.map((agg) => {
+    const total = agg.calls + agg.imports + agg.routes + agg.other;
+    let stroke = "rgba(148, 163, 184, 0.4)";
+    let label = `${total} links`;
+
+    if (agg.routes > 0) {
+      stroke = "#f59e0b";
+      label = `${agg.routes} routes`;
+    } else if (agg.calls > 0) {
+      stroke = "#38bdf8";
+      label = `${agg.calls} calls`;
+    } else if (agg.imports > 0) {
+      stroke = "#a78bfa";
+      label = `${agg.imports} imports`;
+    }
+
+    const key = `${agg.from_dir}->${agg.to_dir}`;
+    return {
+      id: `pkg-edge:${key}`,
+      source: `pkg:${agg.from_dir}`,
+      target: `pkg:${agg.to_dir}`,
+      sourceHandle: "source-right",
+      targetHandle: "target-left",
+      label,
+      type: "smoothstep",
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: stroke,
+      },
+      style: {
+        stroke,
+        strokeWidth: Math.min(1.5 + Math.log2(total + 1), 4),
+        opacity: 0.75,
+      },
+      labelStyle: {
+        fill: "#f8fafc",
+        fontSize: 10,
+        fontWeight: 600,
+        fontFamily: "JetBrains Mono, monospace",
+      },
+      labelBgStyle: {
+        fill: "rgba(15, 17, 28, 0.95)",
+        stroke,
+        strokeWidth: 1,
+        rx: 4,
+        ry: 4,
+      },
+      labelBgPadding: [6, 4] as [number, number],
+    };
+  });
 
   return { packageNodes, packageEdges };
 };
