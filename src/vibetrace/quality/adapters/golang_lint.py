@@ -16,7 +16,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    normalize_finding_path,
+    sanitize_cli_path_arg,
+    sanitize_cli_path_args,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
 
@@ -150,11 +155,7 @@ class GolangLintAdapter(LinterSubEngine):
         if not raw_file:
             return None
 
-        file_path = (project_root / raw_file).resolve()
-        try:
-            rel_file = file_path.relative_to(project_root).as_posix()
-        except ValueError:
-            rel_file = raw_file
+        rel_file = normalize_finding_path(raw_file, project_root)
 
         start_line = int(pos.get("Line") or 1)
         text = str(issue.get("Text") or f"Issue flagged by {linter}").strip()
@@ -208,7 +209,8 @@ class GolangLintAdapter(LinterSubEngine):
         config_arg = (
             ["--config", str(config_path)] if config_path else ["--enable=gocyclo,errcheck,revive"]
         )
-        cmd = [*runner, "run", "--out-format=json", *config_arg, *file_args]
+        safe_file_args = sanitize_cli_path_args(file_args, with_separator=True)
+        cmd = [*runner, "run", "--out-format=json", *config_arg, *safe_file_args]
 
         try:
             res = subprocess.run(
@@ -272,8 +274,8 @@ class GolangLintAdapter(LinterSubEngine):
                     rel_p = p.relative_to(project_root).as_posix()
                 except ValueError:
                     rel_p = str(p).replace("\\", "/")
-                target_rel_paths.add(rel_p)
-                rel_files.append(rel_p)
+                target_rel_paths.add(normalize_finding_path(rel_p, project_root))
+                rel_files.append(sanitize_cli_path_arg(rel_p))
             file_args = rel_files if rel_files else ["./..."]
         else:
             file_args = ["./..."]
@@ -313,7 +315,8 @@ class GolangLintAdapter(LinterSubEngine):
             else str(p).replace("\\", "/")
             for p in (file_list or [])
         ]
-        cmd = [*runner, "run", "--fix", *config_arg, *(target_args or ["./..."])]
+        safe_targets = sanitize_cli_path_args(target_args or ["./..."], with_separator=True)
+        cmd = [*runner, "run", "--fix", *config_arg, *safe_targets]
 
         try:
             res = subprocess.run(

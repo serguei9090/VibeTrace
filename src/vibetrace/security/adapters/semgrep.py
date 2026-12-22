@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from vibetrace.indexer.db import IndexerDB
+from vibetrace.quality.adapters.base import sanitize_cli_path_args
 from vibetrace.security.models import SecurityFinding
 from vibetrace.security.sarif_ingest import SarifIngestEngine
 
@@ -59,9 +60,9 @@ class SemgrepAdapter:
             eff_config,
         ]
         if target_files:
-            cmd.extend(target_files)
+            cmd.extend(sanitize_cli_path_args(target_files, with_separator=True))
         else:
-            cmd.append(".")
+            cmd.extend(["--", "."])
 
         try:
             proc = subprocess.run(
