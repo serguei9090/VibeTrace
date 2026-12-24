@@ -103,7 +103,7 @@ def test_shellcheck_neutralizes_leading_dash_filenames(tmp_path: Path, monkeypat
 
 def test_golang_lint_neutralizes_leading_dash_filenames(tmp_path: Path, monkeypatch) -> None:
     """GolangLintAdapter passes -- and ./ prefix in audit and fix, preserving target filtering."""
-    adapter = GolangLintAdapter()
+    adapter = GolangLintAdapter(allow_local_tools=True)
     monkeypatch.setattr(adapter, "_find_runner", lambda root: ["golangci-lint"])
 
     go_file = tmp_path / "--config=evil.go"
@@ -148,7 +148,7 @@ def test_golang_lint_neutralizes_leading_dash_filenames(tmp_path: Path, monkeypa
 
 def test_phpstan_neutralizes_leading_dash_filenames(tmp_path: Path, monkeypatch) -> None:
     """PhpStanAdapter passes -- and ./ prefix in audit and fix, preserving target filtering."""
-    adapter = PhpStanAdapter()
+    adapter = PhpStanAdapter(allow_local_tools=True)
     monkeypatch.setattr(adapter, "_find_runner", lambda root: ["phpstan"])
     monkeypatch.setattr(adapter, "_find_fixer", lambda root: ["pint"])
 
@@ -199,7 +199,7 @@ def test_phpstan_neutralizes_leading_dash_filenames(tmp_path: Path, monkeypatch)
 
 def test_sqlfluff_neutralizes_leading_dash_filenames(tmp_path: Path, monkeypatch) -> None:
     """SqlFluffAdapter passes -- and ./ prefix in audit and fix, normalizing finding paths."""
-    adapter = SqlFluffAdapter()
+    adapter = SqlFluffAdapter(allow_local_tools=True)
     monkeypatch.setattr(adapter, "_find_runner", lambda root: ["sqlfluff"])
 
     sql_file = tmp_path / "--dialect=postgres.sql"

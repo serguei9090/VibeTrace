@@ -50,31 +50,36 @@ class SqlFluffAdapter(LinterSubEngine):
     def __init__(self, timeout_sec: float = 30.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
         self.allow_local_tools = allow_local_tools
-        self._cached_runner: list[str] | None = None
+        self._cached_runners: dict[Path, list[str]] = {}
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
-        """Finds sqlfluff executable in PATH or virtual environment."""
-        if self._cached_runner is not None:
-            return self._cached_runner
+        """Finds sqlfluff executable in PATH or virtual environment for trusted repositories."""
+        # SQLFluff loads .sqlfluff inside project_root, which can import executable Python
+        # modules via Jinja library_path, so require explicit repository trust.
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return None
+
+        resolved_root = project_root.resolve(strict=False)
+        cached = self._cached_runners.get(resolved_root)
+        if cached is not None:
+            return cached
 
         is_win = os.name == "nt"
         binary_name = "sqlfluff.exe" if is_win else "sqlfluff"
-        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
 
         candidates: list[list[str]] = []
 
-        # 1. Project virtualenv (.venv/Scripts/sqlfluff.exe or .venv/bin/sqlfluff) when trusted
-        if trusted:
-            venv_bin = resolve_binary(
-                project_root / ".venv" / ("Scripts" if is_win else "bin") / binary_name,
-                project_root,
-                allow_local_tools=True,
-            )
-            if venv_bin:
-                candidates.append([venv_bin])
+        # 1. Project virtualenv (.venv/Scripts/sqlfluff.exe or .venv/bin/sqlfluff)
+        venv_bin = resolve_binary(
+            project_root / ".venv" / ("Scripts" if is_win else "bin") / binary_name,
+            project_root,
+            allow_local_tools=True,
+        )
+        if venv_bin:
+            candidates.append([venv_bin])
 
         # 2. System PATH
-        which_sql = resolve_binary(binary_name, project_root, allow_local_tools=trusted)
+        which_sql = resolve_binary(binary_name, project_root, allow_local_tools=True)
         if which_sql:
             candidates.append([which_sql])
 
@@ -82,7 +87,7 @@ class SqlFluffAdapter(LinterSubEngine):
         local_bin = resolve_binary(
             Path.home() / ".vibetrace" / "bin" / binary_name,
             project_root,
-            allow_local_tools=trusted,
+            allow_local_tools=True,
         )
         if local_bin:
             candidates.append([local_bin])
@@ -98,7 +103,7 @@ class SqlFluffAdapter(LinterSubEngine):
                     check=False,
                 )
                 if res.returncode == 0:
-                    self._cached_runner = cmd
+                    self._cached_runners[resolved_root] = cmd
                     return cmd
             except Exception:
                 continue
@@ -113,6 +118,8 @@ class SqlFluffAdapter(LinterSubEngine):
         return "ansi"
 
     def is_available(self, project_root: Path) -> bool:
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return False
         return self._find_runner(project_root) is not None
 
     def audit_file(self, file_path: Path, project_root: Path) -> list[QualityFinding]:
@@ -123,6 +130,8 @@ class SqlFluffAdapter(LinterSubEngine):
         project_root: Path,
         file_list: list[Path] | None = None,
     ) -> list[QualityFinding]:
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return []
         runner = self._find_runner(project_root)
         if not runner:
             return []
@@ -240,6 +249,8 @@ class SqlFluffAdapter(LinterSubEngine):
         file_list: list[Path] | None = None,
     ) -> dict[str, Any]:
         """Runs sqlfluff fix --force to apply automated safe auto-fixes."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return {"status": "unavailable", "fixed_files": 0}
         runner = self._find_runner(project_root)
         if not runner:
             return {"status": "unavailable", "fixed_files": 0}
