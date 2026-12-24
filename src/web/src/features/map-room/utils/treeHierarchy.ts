@@ -155,9 +155,9 @@ export const calculateUnrevealedNeighbors = (
   showAnonymous = false
 ): Map<string, NeighborInfo> => {
   const result = new Map<string, NeighborInfo>();
-  const validNodeIds = new Set(
-    (showAnonymous ? allNodes : allNodes.filter((n) => !isAnonymousSymbol(n))).map((n) => n.id)
-  );
+  const validNodes = showAnonymous ? allNodes : allNodes.filter((n) => !isAnonymousSymbol(n));
+  const nodeMap = new Map(validNodes.map((n) => [n.id, n]));
+  const validNodeIds = new Set(nodeMap.keys());
 
   const outEdges = new Map<string, string[]>();
   const inEdges = new Map<string, string[]>();
@@ -176,15 +176,32 @@ export const calculateUnrevealedNeighbors = (
   }
 
   for (const nodeId of visibleIds) {
-    const rawCallees = outEdges.get(nodeId) || [];
-    const rawCallers = inEdges.get(nodeId) || [];
+    const rawCallees = Array.from(new Set(outEdges.get(nodeId) || []));
+    const rawCallers = Array.from(new Set(inEdges.get(nodeId) || []));
 
-    const calleeIds = Array.from(new Set(rawCallees)).filter((id) => !visibleIds.has(id));
-    const callerIds = Array.from(new Set(rawCallers)).filter((id) => !visibleIds.has(id));
+    const calleeIds = rawCallees.filter((id) => !visibleIds.has(id));
+    const callerIds = rawCallers.filter((id) => !visibleIds.has(id));
+    const visibleCalleesCount = rawCallees.length - calleeIds.length;
+    const visibleCallersCount = rawCallers.length - callerIds.length;
+
+    const node = nodeMap.get(nodeId);
+    let unrevealedCallees = calleeIds.length;
+    if (typeof node?.total_callees === "number") {
+      unrevealedCallees = Math.max(unrevealedCallees, node.total_callees - visibleCalleesCount);
+    } else if (typeof node?.unrevealed_callees === "number") {
+      unrevealedCallees = Math.max(unrevealedCallees, node.unrevealed_callees);
+    }
+
+    let unrevealedCallers = callerIds.length;
+    if (typeof node?.total_callers === "number") {
+      unrevealedCallers = Math.max(unrevealedCallers, node.total_callers - visibleCallersCount);
+    } else if (typeof node?.unrevealed_callers === "number") {
+      unrevealedCallers = Math.max(unrevealedCallers, node.unrevealed_callers);
+    }
 
     result.set(nodeId, {
-      unrevealedCallees: calleeIds.length,
-      unrevealedCallers: callerIds.length,
+      unrevealedCallees,
+      unrevealedCallers,
       calleeIds,
       callerIds,
     });

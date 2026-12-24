@@ -29,6 +29,10 @@ export interface RawGraphNode {
   docstring?: string | null;
   decorators?: string | null;
   visibility?: string | null;
+  unrevealed_callers?: number;
+  unrevealed_callees?: number;
+  total_callers?: number;
+  total_callees?: number;
 }
 
 export interface RawGraphEdge {
@@ -42,6 +46,38 @@ export interface RawGraphEdge {
 export interface GraphData {
   nodes: RawGraphNode[];
   edges: RawGraphEdge[];
+  mode?: string;
+  root_node_ids?: string[];
+  total_nodes?: number;
+  total_edges?: number;
+}
+
+export interface PackageSummaryNode {
+  dir: string;
+  short_name: string;
+  file_count: number;
+  symbol_count: number;
+  endpoint_count: number;
+  class_count: number;
+  function_count: number;
+  top_symbols: string[];
+}
+
+export interface PackageSummaryEdge {
+  from_dir: string;
+  to_dir: string;
+  calls: number;
+  imports: number;
+  routes: number;
+  other: number;
+}
+
+export interface PackageGraphResponse {
+  packages: PackageSummaryNode[];
+  package_edges: PackageSummaryEdge[];
+  mode: "packages";
+  total_nodes: number;
+  total_edges: number;
 }
 
 export interface VibeNodeData extends Record<string, unknown> {

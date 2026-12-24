@@ -4,7 +4,7 @@ import { ArrowDownRight, ArrowUpRight, Code2, FileCode, Network, X } from "lucid
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 import { DrawerPanel, StatusRegion } from "../../../components/ui";
-import type { RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
+import type { NodeNeighborsResponse, RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
 import { getEdgeId } from "../utils/graphTraversal";
 import { CallerGuardBadge } from "./CallerGuardBadge";
 import { QualityAuditCard } from "./QualityAuditCard";
@@ -56,6 +56,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   const [sourceData, setSourceData] = useState<SourceResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [errText, setErrText] = useState<string | null>(null);
+  const [nodeDetails, setNodeDetails] = useState<NodeNeighborsResponse | null>(null);
   const [expandedCallersNodeId, setExpandedCallersNodeId] = useState<string | null>(null);
   const [expandedCalleesNodeId, setExpandedCalleesNodeId] = useState<string | null>(null);
 
@@ -81,29 +82,90 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   const targetNode = selectedNode || callerNode;
   const highlightCallLine = selectedEdge?.call_line || null;
 
-  const rawNodesMap = useMemo(() => new Map(rawNodes.map((n) => [n.id, n])), [rawNodes]);
+  // Fetch full symbol metadata (including docstring) and 1-hop neighbors on demand
+  useEffect(() => {
+    if (!targetNode?.id) {
+      setNodeDetails(null);
+      return;
+    }
+
+    let cancelled = false;
+    axios
+      .get<NodeNeighborsResponse>(
+        `${apiUrl}/api/node/${encodeURIComponent(targetNode.id)}/neighbors`,
+        { params: { direction: "both" } }
+      )
+      .then((res) => {
+        if (!cancelled && res.data?.center_node) {
+          setNodeDetails(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setNodeDetails(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiUrl, targetNode?.id]);
+
+  const effectiveDocstring =
+    (nodeDetails?.center_node?.id === targetNode?.id
+      ? nodeDetails?.center_node?.docstring
+      : undefined) ?? targetNode?.docstring;
+
+  const rawNodesMap = useMemo(() => {
+    const map = new Map(rawNodes.map((n) => [n.id, n]));
+    if (nodeDetails && nodeDetails.center_node?.id === targetNode?.id) {
+      for (const n of nodeDetails.nodes || []) {
+        if (!map.has(n.id)) map.set(n.id, n);
+      }
+    }
+    return map;
+  }, [rawNodes, nodeDetails, targetNode?.id]);
+
+  const effectiveEdges = useMemo(() => {
+    if (!targetNode) return rawEdges;
+    if (
+      !nodeDetails ||
+      nodeDetails.center_node?.id !== targetNode.id ||
+      !nodeDetails.edges?.length
+    ) {
+      return rawEdges;
+    }
+    const byKey = new Map<string, RawGraphEdge>(
+      rawEdges.map((e) => [`${e.from_node_id}-${e.to_node_id}-${e.relation_type}`, e])
+    );
+    for (const e of nodeDetails.edges) {
+      const key = `${e.from_node_id}-${e.to_node_id}-${e.relation_type}`;
+      if (!byKey.has(key)) byKey.set(key, e);
+    }
+    return Array.from(byKey.values());
+  }, [rawEdges, nodeDetails, targetNode]);
 
   const incomingCallers = useMemo(() => {
     if (!targetNode) return [];
-    return rawEdges
+    return effectiveEdges
       .filter((e) => e.to_node_id === targetNode.id && e.relation_type !== "defines")
       .map((e) => ({
         edge: e,
         node: rawNodesMap.get(e.from_node_id),
       }))
       .filter((c): c is { edge: RawGraphEdge; node: RawGraphNode } => Boolean(c.node));
-  }, [targetNode, rawEdges, rawNodesMap]);
+  }, [targetNode, effectiveEdges, rawNodesMap]);
 
   const outgoingCallees = useMemo(() => {
     if (!targetNode) return [];
-    return rawEdges
+    return effectiveEdges
       .filter((e) => e.from_node_id === targetNode.id && e.relation_type !== "defines")
       .map((e) => ({
         edge: e,
         node: rawNodesMap.get(e.to_node_id),
       }))
       .filter((c): c is { edge: RawGraphEdge; node: RawGraphNode } => Boolean(c.node));
-  }, [targetNode, rawEdges, rawNodesMap]);
+  }, [targetNode, effectiveEdges, rawNodesMap]);
 
   const targetNodeId = targetNode?.id ?? null;
   const showAllCallers = targetNodeId !== null && expandedCallersNodeId === targetNodeId;
@@ -275,7 +337,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
             </div>
           )}
 
-          {targetNode.docstring && (
+          {effectiveDocstring && (
             <div
               style={{
                 fontSize: "11px",
@@ -285,7 +347,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                 paddingLeft: 8,
               }}
             >
-              {targetNode.docstring}
+              {effectiveDocstring}
             </div>
           )}
 

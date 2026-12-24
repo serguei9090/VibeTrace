@@ -84,6 +84,8 @@ export default function App() {
     onEdgeClick,
     onPaneClick,
     rawGraphData,
+    totalNodesCount,
+    totalEdgesCount,
     fetchGraph,
   } = useMapRoomState();
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -144,8 +146,8 @@ export default function App() {
           onFilterChange={setFilter}
           loading={loading}
           onRefresh={() => fetchGraph()}
-          totalSymbols={rawGraphData.nodes.length}
-          totalEdges={rawGraphData.edges.length}
+          totalSymbols={totalNodesCount || rawGraphData.nodes.length}
+          totalEdges={totalEdgesCount || rawGraphData.edges.length}
           visibleSymbols={
             nodes.filter((n) => n.type !== "districtGroup" && n.type !== "fileGroup").length
           }
@@ -196,6 +198,8 @@ export default function App() {
             >
               <TreeSidebar
                 id={sidebarId}
+                apiUrl={API_URL}
+                lastUpdate={lastUpdate}
                 isOpen={isSidebarOpen}
                 onClose={() => setIsSidebarOpen(false)}
                 returnFocusRef={sidebarTriggerRef}

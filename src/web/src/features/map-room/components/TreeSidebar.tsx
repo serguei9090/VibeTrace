@@ -1,3 +1,4 @@
+import axios from "axios";
 import {
   ChevronDown,
   ChevronLeft,
@@ -23,11 +24,13 @@ import {
   ToggleGroup,
   useAnnouncer,
 } from "../../../components/ui";
-import type { RawGraphEdge, RawGraphNode } from "../types";
+import type { GraphData, RawGraphEdge, RawGraphNode } from "../types";
 import { buildFileTree } from "../utils/treeHierarchy";
 
 interface TreeSidebarProps {
   id?: string;
+  apiUrl?: string;
+  lastUpdate?: string;
   isOpen: boolean;
   onClose: () => void;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
@@ -40,6 +43,7 @@ interface TreeSidebarProps {
   onResetToRoots: () => void;
   showAnonymous: boolean;
   onToggleAnonymous: (val: boolean) => void;
+  buildTreeFn?: typeof buildFileTree;
 }
 
 const KIND_COLORS: Record<string, string> = {
@@ -57,6 +61,8 @@ const KIND_COLORS: Record<string, string> = {
 
 export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   id,
+  apiUrl,
+  lastUpdate,
   isOpen,
   onClose,
   returnFocusRef,
@@ -69,24 +75,62 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   onResetToRoots,
   showAnonymous,
   onToggleAnonymous,
+  buildTreeFn = buildFileTree,
 }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
   const [collapsedFiles, setCollapsedFiles] = useState<Set<string>>(new Set());
+  const [summaryNodes, setSummaryNodes] = useState<RawGraphNode[] | null>(null);
+  const lastFetchedKeyRef = useRef("");
   const { announce, clear } = useAnnouncer();
   const prevFilterKeyRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen || !apiUrl) return;
+    const fetchKey = `${apiUrl}|${showAnonymous}|${lastUpdate ?? ""}`;
+    if (lastFetchedKeyRef.current === fetchKey) return;
+    let cancelled = false;
+    axios
+      .get<GraphData>(`${apiUrl}/api/graph`, {
+        params: { mode: "summary", show_anonymous: showAnonymous },
+      })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data?.nodes)) {
+          lastFetchedKeyRef.current = fetchKey;
+          setSummaryNodes(res.data.nodes);
+        }
+      })
+      .catch(() => {
+        // Fallback to rawNodes if summary endpoint is unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, apiUrl, showAnonymous, lastUpdate]);
+
+  const effectiveNodes = summaryNodes && summaryNodes.length > 0 ? summaryNodes : rawNodes;
+
   const tree = useMemo(() => {
-    return buildFileTree(
-      rawNodes,
+    if (!isOpen) return [];
+    return buildTreeFn(
+      effectiveNodes,
       rawEdges,
       revealedNodeIds,
       searchTerm,
       kindFilter,
       showAnonymous
     );
-  }, [rawNodes, rawEdges, revealedNodeIds, searchTerm, kindFilter, showAnonymous]);
+  }, [
+    isOpen,
+    buildTreeFn,
+    effectiveNodes,
+    rawEdges,
+    revealedNodeIds,
+    searchTerm,
+    kindFilter,
+    showAnonymous,
+  ]);
 
   const totalVisibleCount = useMemo(() => {
     let count = 0;
