@@ -1,4 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const mockNodes = [
   {
@@ -698,6 +699,541 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(sidebarToggle).toBeFocused();
+  });
+
+  test("verifies VibeNode native inspect button keyboard activation (Enter/Space) and expand button semantics", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Verify VibeNode inspect button has nodrag and nopan
+    const inspectEndpointBtn = page.getByRole("button", {
+      name: "Inspect api.get_graph (endpoint)",
+    });
+    await expect(inspectEndpointBtn).toBeVisible();
+    await expect(inspectEndpointBtn).toHaveClass(/nodrag/);
+    await expect(inspectEndpointBtn).toHaveClass(/nopan/);
+
+    // Hide App via TreeSidebar so api.get_graph has 1 unrevealed callee and CodeInspectorDrawer has 1 unrevealed caller
+    await page.getByRole("button", { name: /Code Hierarchy Sidebar/i }).click();
+    await page.getByRole("button", { name: "Hide App on canvas" }).first().click();
+    await page.getByRole("button", { name: "Close Hierarchy Sidebar" }).click();
+
+    // Verify expand callees and callers buttons have nodrag, nopan, and explicit aria-labels
+    const expandCalleesBtn = page.getByRole("button", {
+      name: /Reveal 1 downstream callee for api\.get_graph/i,
+    });
+    await expect(expandCalleesBtn).toBeVisible();
+    await expect(expandCalleesBtn).toHaveClass(/nodrag/);
+    await expect(expandCalleesBtn).toHaveClass(/nopan/);
+
+    const expandCallersBtn = page.getByRole("button", {
+      name: /Reveal 1 upstream caller for src\.CodeInspectorDrawer/i,
+    });
+    await expect(expandCallersBtn).toBeVisible();
+    await expect(expandCallersBtn).toHaveClass(/nodrag/);
+    await expect(expandCallersBtn).toHaveClass(/nopan/);
+
+    // Activate VibeNode inspect button with Enter -> opens CodeInspectorDrawer
+    await inspectEndpointBtn.focus();
+    await expect(inspectEndpointBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const dialog = page.getByRole("dialog", { name: "api.get_graph" });
+    await expect(dialog).toBeVisible();
+
+    // Escape closes drawer and returns focus to the VibeNode inspect button
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(inspectEndpointBtn).toBeFocused();
+
+    // Re-open with Space -> opens CodeInspectorDrawer again
+    await page.keyboard.press("Space");
+    await expect(dialog).toBeVisible();
+
+    // Close via Escape
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(inspectEndpointBtn).toBeFocused();
+  });
+
+  test("verifies CodeInspectorDrawer keyboard call-site edge inspection, highlighted call_line, and show-all toggles", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    // Build a graph with >5 incoming callers and >6 outgoing callees for node-app
+    const extraCallers = Array.from({ length: 6 }, (_, i) => ({
+      id: `caller-${i + 1}`,
+      name: `Caller${i + 1}`,
+      qualified_name: `src.Caller${i + 1}`,
+      kind: "function",
+      file_path: `src/caller_${i + 1}.ts`,
+      start_line: 10,
+      end_line: 30,
+    }));
+    const extraCallees = Array.from({ length: 7 }, (_, i) => ({
+      id: `callee-${i + 1}`,
+      name: `Callee${i + 1}`,
+      qualified_name: `src.Callee${i + 1}`,
+      kind: "function",
+      file_path: `src/callee_${i + 1}.ts`,
+      start_line: 10,
+      end_line: 30,
+    }));
+    const denseNodes = [...mockNodes, ...extraCallers, ...extraCallees];
+    const denseEdges = [
+      ...mockEdges,
+      ...extraCallers.map((c, i) => ({
+        from_node_id: c.id,
+        to_node_id: "node-app",
+        relation_type: "calls",
+        call_line: 15 + i,
+      })),
+      ...extraCallees.map((c, i) => ({
+        from_node_id: "node-app",
+        to_node_id: c.id,
+        relation_type: "calls",
+        call_line: 40 + i,
+      })),
+    ];
+
+    await page.route("**/api/graph**", async (route) => {
+      await route.fulfill({ json: { nodes: denseNodes, edges: denseEdges } });
+    });
+
+    await page.route("**/api/source**", async (route) => {
+      const url = new URL(route.request().url());
+      const filePath = url.searchParams.get("file_path") || "";
+      if (filePath.includes("server_api.py")) {
+        await route.fulfill({
+          json: {
+            file_path: filePath,
+            start_line: 20,
+            end_line: 25,
+            source_code: "21: def get_graph():\n22:     return App()\n23: ",
+          },
+        });
+      } else {
+        await route.fulfill({
+          json: {
+            file_path: filePath,
+            start_line: 30,
+            end_line: 82,
+            source_code:
+              "30: export default function App() {\n46:   Callee7();\n80:   return <CodeInspectorDrawer />;\n81: }",
+          },
+        });
+      }
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Open CodeInspectorDrawer for App via TreeSidebar
+    await page.getByRole("button", { name: /Code Hierarchy Sidebar/i }).click();
+    await page
+      .getByRole("complementary", { name: "Code Hierarchy" })
+      .getByRole("button", { name: /App\s+L31/i })
+      .click();
+
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+
+    // Initially capped at 5 callers and 6 callees; show-all toggles reveal the rest
+    const showAllCallersBtn = dialog.getByRole("button", { name: /Show all 7 callers/i });
+    await expect(showAllCallersBtn).toHaveAttribute("aria-expanded", "false");
+    await showAllCallersBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Show fewer callers" })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Inspect calls edge from Caller6 to App at line 20" })
+    ).toBeVisible();
+
+    const showAllCalleesBtn = dialog.getByRole("button", { name: /Show all 8 callees/i });
+    await expect(showAllCalleesBtn).toHaveAttribute("aria-expanded", "false");
+    await showAllCalleesBtn.focus();
+    await page.keyboard.press("Space");
+    await expect(dialog.getByRole("button", { name: "Show fewer callees" })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
+
+    // Activate outgoing call-site edge button via keyboard (Enter)
+    const callee7EdgeBtn = dialog.getByRole("button", {
+      name: "Inspect calls edge from App to Callee7 at line 46",
+    });
+    await expect(callee7EdgeBtn).toBeVisible();
+    await callee7EdgeBtn.focus();
+    await page.keyboard.press("Enter");
+
+    // Edge summary banner appears and line 46 is highlighted in source view
+    await expect(dialog).toContainText("Edge: src.App → [calls] src.Callee7 at Line 46");
+    const highlightedLine46 = dialog.locator('[data-line-number="46"][data-highlighted="true"]');
+    await expect(highlightedLine46).toBeVisible();
+    await expect(highlightedLine46).toContainText("Callee7()");
+
+    // Activate incoming caller edge button via keyboard (Space) -> switches to caller source and highlights line 22
+    const incomingEdgeBtn = dialog.getByRole("button", {
+      name: "Inspect routes edge from get_graph to App at line 22",
+    });
+    await incomingEdgeBtn.focus();
+    await page.keyboard.press("Space");
+
+    const callerDialog = page.getByRole("dialog", { name: "api.get_graph" });
+    await expect(callerDialog).toContainText("Edge: api.get_graph → [routes] src.App at Line 22");
+    const highlightedLine22 = callerDialog.locator(
+      '[data-line-number="22"][data-highlighted="true"]'
+    );
+    await expect(highlightedLine22).toBeVisible();
+    await expect(highlightedLine22).toContainText("return App()");
+  });
+
+  test("verifies WebGPUCanvas tooltip is hoverable with 150ms hover bridge and dismissible via Escape", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Enable WebGPU Turbo mode
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const gpuCanvas = page.locator("canvas[role='img']");
+    await expect(gpuCanvas).toBeVisible();
+
+    // 1. Keyboard navigator focus shows tooltip; Escape dismisses it without blurring or clearing focusedIndex
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await expect(navigatorBtn).toHaveAttribute("aria-label", /Graph symbol 1 of 3: App/i);
+
+    const tooltip = page.getByRole("tooltip");
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("App");
+    await expect(tooltip).toHaveCSS("pointer-events", "auto");
+
+    // Press Escape -> hides tooltip, keeps focus on navigatorBtn and keeps Graph symbol 1 of 3
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+    await expect(navigatorBtn).toBeFocused();
+    await expect(navigatorBtn).toHaveAttribute("aria-label", /Graph symbol 1 of 3: App/i);
+
+    // ArrowRight moves to next node and clears dismissal so tooltip re-appears
+    await page.keyboard.press("ArrowRight");
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("CodeInspectorDrawer");
+
+    // Blur navigator before testing pointer hover
+    await navigatorBtn.evaluate((el) => (el as HTMLElement).blur());
+    await expect(tooltip).toHaveCount(0);
+
+    // 2. Pointer hover over a canvas node -> shows tooltip, moving onto tooltip keeps it open, moving away hides it
+    // Find a node's screen position by using the navigator temporarily to read tooltip coordinates
+    await navigatorBtn.focus();
+    await expect(tooltip).toBeVisible();
+    const tooltipBox = await tooltip.boundingBox();
+    expect(tooltipBox).not.toBeNull();
+    // Tooltip is placed at (nodeScreenX + 12, nodeScreenY - 12)
+    const nodeScreenX = (tooltipBox?.x ?? 0) - 12;
+    const nodeScreenY = (tooltipBox?.y ?? 0) + 12;
+
+    await navigatorBtn.evaluate((el) => (el as HTMLElement).blur());
+    await expect(tooltip).toHaveCount(0);
+
+    // Move mouse onto the node on the canvas
+    await page.mouse.move(nodeScreenX, nodeScreenY);
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("App");
+
+    // Move mouse onto the tooltip itself and wait past the 150ms hover bridge -> tooltip stays visible
+    const hoveredTooltipBox = await tooltip.boundingBox();
+    expect(hoveredTooltipBox).not.toBeNull();
+    await page.mouse.move(
+      (hoveredTooltipBox?.x ?? 0) + (hoveredTooltipBox?.width ?? 20) / 2,
+      (hoveredTooltipBox?.y ?? 0) + (hoveredTooltipBox?.height ?? 20) / 2
+    );
+    await page.waitForTimeout(300);
+    await expect(tooltip).toBeVisible();
+
+    // Press Escape while pointer is hovering the tooltip -> dismisses immediately
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+
+    // Move pointer away to clear hover state, then re-hover the node -> tooltip shows again
+    await page.mouse.move(10, 10);
+    await page.waitForTimeout(250);
+    await page.mouse.move(nodeScreenX, nodeScreenY);
+    await expect(tooltip).toBeVisible();
+
+    // Move pointer off the node onto empty canvas -> hides after 150ms hover bridge
+    await page.mouse.move(10, 10);
+    await page.waitForTimeout(250);
+    await expect(tooltip).toHaveCount(0);
+  });
+});
+
+async function expectNoColorContrastViolations(page: Page, contextLabel: string) {
+  const results = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
+  expect(
+    results.violations,
+    `Expected zero color-contrast violations in ${contextLabel}, found:\n${JSON.stringify(
+      results.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        nodes: v.nodes.map((n) => ({
+          target: n.target,
+          html: n.html,
+          failureSummary: n.failureSummary,
+        })),
+      })),
+      null,
+      2
+    )}`
+  ).toEqual([]);
+}
+
+async function expectVisibleFocusOutline(locator: Locator, label: string) {
+  const style = await locator.evaluate((el) => {
+    const computed = window.getComputedStyle(el);
+    return {
+      isFocusVisible: el.matches(":focus-visible"),
+      outlineStyle: computed.outlineStyle,
+      outlineWidth: computed.outlineWidth,
+      outlineColor: computed.outlineColor,
+    };
+  });
+  expect(style.isFocusVisible, `${label} should match :focus-visible`).toBe(true);
+  expect(style.outlineStyle, `${label} should have a visible outlineStyle`).not.toBe("none");
+  expect(
+    Number.parseFloat(style.outlineWidth),
+    `${label} should have at least 2px outlineWidth`
+  ).toBeGreaterThanOrEqual(2);
+}
+
+async function mockAuditFindings(page: Page) {
+  await page.route("**/api/security/audit**", async (route) => {
+    await route.fulfill({
+      json: {
+        total_findings: 1,
+        critical_count: 1,
+        high_count: 0,
+        medium_count: 0,
+        low_count: 0,
+        unapproved_count: 1,
+        modified_count: 0,
+        approved_count: 0,
+        findings: [
+          {
+            id: "SEC-APP-1",
+            rule_id: "ts:CWE-79",
+            cwe_id: "CWE-79",
+            category: "injection",
+            severity: "CRITICAL",
+            title: "Unsanitized render input",
+            message: "Escape untrusted values before rendering.",
+            file_path: "src/web/src/App.tsx",
+            start_line: 35,
+            end_line: 40,
+            code_hash: "deadbeef1234",
+            status: "UNAPPROVED",
+            symbol_name: "App",
+          },
+        ],
+      },
+    });
+  });
+
+  await page.route("**/api/quality/audit**", async (route) => {
+    await route.fulfill({
+      json: {
+        findings: [
+          {
+            id: "QUAL-APP-1",
+            rule_id: "ts:cognitive-complexity",
+            severity: "HIGH",
+            title: "High cognitive complexity in App",
+            message: "Extract subcomponents to reduce nesting.",
+            file_path: "src/web/src/App.tsx",
+            start_line: 31,
+            end_line: 120,
+            code_hash: "cafebabe1234",
+            status: "UNAPPROVED",
+          },
+        ],
+        complexities: [
+          {
+            name: "App",
+            file_path: "src/web/src/App.tsx",
+            start_line: 31,
+            end_line: 120,
+            cognitive_complexity: 18,
+            cyclomatic_complexity: 10,
+          },
+        ],
+      },
+    });
+  });
+}
+
+test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
+  test("passes axe-core color-contrast across Map Room, Code Inspector, Quality Gate, Docs, and Error Banner", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await mockAuditFindings(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Map Room default state
+    await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
+    await expectNoColorContrastViolations(page, "Map Room");
+
+    // 2. Map Room with active Trace (Route 1 & Route 2)
+    await page.getByLabel("From symbol").fill("src.App");
+    await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Route 1/i })).toBeVisible();
+    await expectNoColorContrastViolations(page, "Map Room (Trace Route 1)");
+
+    await page.getByRole("button", { name: /Route 2/i }).click();
+    await expectNoColorContrastViolations(page, "Map Room (Trace Route 2)");
+    await page.getByRole("button", { name: "Clear tracepath" }).click();
+
+    // 3. Code Inspector Drawer with Split, Security, and Quality audit cards
+    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+    await gpuToggle.click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await page.keyboard.press("Enter");
+
+    await expect(page.getByRole("button", { name: "Close code inspector" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Unsanitized render input/i })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /High cognitive complexity in App/i })
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Approve Split" }).click();
+    await expect(page.getByRole("button", { name: "Confirm Baseline" })).toBeVisible();
+    await expectNoColorContrastViolations(page, "Code Inspector Drawer");
+
+    await page.getByRole("button", { name: "Close code inspector" }).click();
+
+    // 4. Quality Gate workspace
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Unified AI Quality Gate" })
+    ).toBeVisible();
+    await expectNoColorContrastViolations(page, "Quality Gate");
+
+    // 5. Docs Workspace (Search Results + Catalogs)
+    await page.getByRole("tab", { name: "Docs" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expectNoColorContrastViolations(page, "Docs Workspace (Search)");
+
+    const catalogsTab = page.getByRole("tab", { name: /Catalogs/i });
+    if ((await catalogsTab.count()) > 0) {
+      await catalogsTab.click();
+      await expectNoColorContrastViolations(page, "Docs Workspace (Catalogs)");
+    }
+
+    // 6. Error Banner in StatusOverlays
+    await page.route("**/api/graph**", async (route) => {
+      await route.fulfill({ status: 500, json: { detail: "Backend unavailable" } });
+    });
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expectNoColorContrastViolations(page, "StatusOverlays Error Banner");
+  });
+
+  test("renders visible 2px :focus-visible outlines via Tab in standard and forced-colors modes", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await mockAuditFindings(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const verifyTabFocusAcrossApp = async (modeLabel: string) => {
+      // Map Room: Tab onto workspace tab and search input
+      const mapTab = page.getByRole("tab", { name: "Map Room" });
+      await mapTab.click();
+      await page.keyboard.press("Tab");
+      const activeAfterTab = page.locator(":focus");
+      await expectVisibleFocusOutline(activeAfterTab, `${modeLabel} Map Room header control`);
+
+      const symbolSearch = page.getByLabel("Search symbols");
+      await symbolSearch.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(symbolSearch).toBeFocused();
+      await expectVisibleFocusOutline(symbolSearch, `${modeLabel} symbol search input`);
+
+      // Open Code Inspector via GPU Turbo keyboard navigator and verify audit disclosure triggers
+      const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+      if ((await gpuToggle.count()) > 0) {
+        await gpuToggle.click();
+      }
+      const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+      await navigatorBtn.focus();
+      await page.keyboard.press("Enter");
+
+      const securityTrigger = page.getByRole("button", { name: /Unsanitized render input/i });
+      await expect(securityTrigger).toBeVisible();
+      await securityTrigger.focus();
+      // Trigger keyboard modality via Shift+Tab then Tab
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(securityTrigger).toBeFocused();
+      await expectVisibleFocusOutline(
+        securityTrigger,
+        `${modeLabel} SecurityAuditCard disclosure trigger`
+      );
+
+      const qualityTrigger = page.getByRole("button", {
+        name: /High cognitive complexity in App/i,
+      });
+      await expect(qualityTrigger).toBeVisible();
+      await qualityTrigger.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(qualityTrigger).toBeFocused();
+      await expectVisibleFocusOutline(
+        qualityTrigger,
+        `${modeLabel} QualityAuditCard disclosure trigger`
+      );
+
+      await page.getByRole("button", { name: "Close code inspector" }).click();
+
+      // Docs Workspace: verify search input and expand button focus-visible
+      await page.getByRole("tab", { name: "Docs" }).click();
+      const docsSearch = page.getByLabel("Search documentation");
+      await expect(docsSearch).toBeVisible();
+      await docsSearch.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(docsSearch).toBeFocused();
+      await expectVisibleFocusOutline(docsSearch, `${modeLabel} Docs search input`);
+
+      const expandChunkBtn = page.getByRole("button", { name: /Expand docs\/ARCHITECTURE\.md/i });
+      await expect(expandChunkBtn).toBeVisible();
+      await expandChunkBtn.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(expandChunkBtn).toBeFocused();
+      await expectVisibleFocusOutline(expandChunkBtn, `${modeLabel} DocChunkCard expand button`);
+
+      // Return to Map Room for next mode
+      await page.getByRole("tab", { name: "Map Room" }).click();
+    };
+
+    await verifyTabFocusAcrossApp("Standard mode");
+
+    await page.emulateMedia({ forcedColors: "active" });
+    await verifyTabFocusAcrossApp("Forced-colors mode");
   });
 });
 

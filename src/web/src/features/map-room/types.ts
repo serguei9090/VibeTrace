@@ -105,6 +105,7 @@ export interface VibeNodeData extends Record<string, unknown> {
   viewMode?: ViewMode;
   unrevealedCallees?: number;
   unrevealedCallers?: number;
+  onSelectNode?: (id: string) => void;
   onExpandCallees?: (id: string) => void;
   onExpandCallers?: (id: string) => void;
   onCollapseNode?: (id: string) => void;
