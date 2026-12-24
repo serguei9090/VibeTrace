@@ -1,7 +1,8 @@
 import axios from "axios";
 import { Check, Copy, Sparkles } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useAnnouncer } from "../../../components/ui";
 
 interface VibeBundleResponse {
   intent: string;
@@ -21,10 +22,21 @@ const VIBE_BUNDLE_BUDGET = 1500;
 export const VibeBundleButton: React.FC<VibeBundleButtonProps> = ({ apiUrl, symbolName }) => {
   const [loading, setLoading] = useState(false);
   const [copiedTokens, setCopiedTokens] = useState<number | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { announce } = useAnnouncer();
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopyBundle = async () => {
     if (!symbolName || loading) return;
     setLoading(true);
+    announce("Packing Vibe Bundle...", { politeness: "polite" });
 
     try {
       const res = await axios.get<VibeBundleResponse>(`${apiUrl}/api/vibe/bundle`, {
@@ -38,8 +50,16 @@ export const VibeBundleButton: React.FC<VibeBundleButtonProps> = ({ apiUrl, symb
       if (res.data?.formatted_prompt) {
         try {
           await navigator.clipboard.writeText(res.data.formatted_prompt);
-          setCopiedTokens(res.data.estimated_tokens || 1000);
-          setTimeout(() => setCopiedTokens(null), 2500);
+          const tokens = res.data.estimated_tokens || 1000;
+          setCopiedTokens(tokens);
+          announce(`Copied Vibe Bundle (${tokens} tokens)`, { politeness: "polite" });
+          if (copyTimerRef.current !== null) {
+            clearTimeout(copyTimerRef.current);
+          }
+          copyTimerRef.current = setTimeout(() => {
+            copyTimerRef.current = null;
+            setCopiedTokens(null);
+          }, 2500);
         } catch (clipboardErr) {
           console.warn("Failed to copy bundle prompt to clipboard:", clipboardErr);
         }

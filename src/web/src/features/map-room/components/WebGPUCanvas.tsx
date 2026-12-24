@@ -1,6 +1,7 @@
 import { useViewport } from "@xyflow/react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAnnouncer } from "../../../components/ui";
 import type { RawGraphEdge, RawGraphNode, TracePathResponse } from "../types";
 import {
   type GPUEdgeData,
@@ -42,6 +43,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   const viewport = useViewport();
   const [hoveredNode, setHoveredNode] = useState<GPUNodeData | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
+  const { announce } = useAnnouncer();
 
   const traceNodeIds = useMemo(() => {
     if (!activeTrace?.node_ids) return new Set<string>();
@@ -202,6 +204,14 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     focusedIndex >= 0 && focusedIndex < gpuNodes.length ? gpuNodes[focusedIndex] : null;
   const displayedNode = hoveredNode ?? activeKeyboardNode;
 
+  useEffect(() => {
+    if (!activeKeyboardNode) return;
+    announce(
+      `${activeKeyboardNode.label}, ${activeKeyboardNode.kind}, ${focusedIndex + 1} of ${gpuNodes.length}`,
+      { politeness: "polite" }
+    );
+  }, [activeKeyboardNode, focusedIndex, gpuNodes.length, announce]);
+
   const handleNavigatorFocus = () => {
     if (gpuNodes.length > 0 && focusedIndex < 0) {
       setFocusedIndex(0);
@@ -281,11 +291,6 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
             : `Browse ${gpuNodes.length} graph symbols (Arrow keys, Enter)`}
         </button>
       )}
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {activeKeyboardNode
-          ? `${activeKeyboardNode.label}, ${activeKeyboardNode.kind}, ${focusedIndex + 1} of ${gpuNodes.length}`
-          : ""}
-      </div>
       {displayedNode && (
         <div
           style={{
