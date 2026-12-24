@@ -126,13 +126,21 @@ class TaintEngine:
         sanitizers: frozenset[str],
         project_root: Path | None,
         max_depth: int = DEFAULT_MAX_DEPTH,
+        containers_by_file: dict[str, list[tuple[str, int, int]]] | None = None,
+        source_ids: set[str] | None = None,
     ) -> None:
-        sink_id = cls._enclosing_node_id(nodes, finding)
+        sink_id = cls._enclosing_node_id(nodes, finding, containers_by_file=containers_by_file)
         if sink_id is None:
             return
         scoped_sanitizers = get_scoped_sanitizers(finding.file_path) | sanitizers
         candidate_paths = cls._paths_from_sources(
-            nodes, callers, sink_id, scoped_sanitizers, max_paths=24, max_depth=max_depth
+            nodes,
+            callers,
+            sink_id,
+            scoped_sanitizers,
+            max_paths=24,
+            max_depth=max_depth,
+            source_ids=source_ids,
         )
         if not candidate_paths:
             return
@@ -212,10 +220,33 @@ class TaintEngine:
             ).fetchall():
                 callers.setdefault(r["to_node_id"], []).append(r["from_node_id"])
 
+        containers_by_file: dict[str, list[tuple[str, int, int]]] = {}
+        source_ids: set[str] = set()
+        for nid, n in nodes.items():
+            if _is_source(n["kind"], n["decorators"]):
+                source_ids.add(nid)
+            file_path = n["file_path"]
+            start_line = n["start_line"]
+            end_line = n["end_line"]
+            if (
+                n["kind"] in _CONTAINER_KINDS
+                and file_path is not None
+                and start_line is not None
+                and end_line is not None
+            ):
+                containers_by_file.setdefault(file_path, []).append((nid, start_line, end_line))
+
         try:
             for finding in candidates:
                 cls._process_candidate(
-                    finding, nodes, callers, sanitizers, project_root, max_depth=effective_depth
+                    finding,
+                    nodes,
+                    callers,
+                    sanitizers,
+                    project_root,
+                    max_depth=effective_depth,
+                    containers_by_file=containers_by_file,
+                    source_ids=source_ids,
                 )
         finally:
             clear_taint_file_cache()
@@ -267,9 +298,20 @@ class TaintEngine:
         return slices
 
     @staticmethod
-    def _enclosing_node_id(nodes: dict, finding: SecurityFinding) -> str | None:
+    def _enclosing_node_id(
+        nodes: dict,
+        finding: SecurityFinding,
+        containers_by_file: dict[str, list[tuple[str, int, int]]] | None = None,
+    ) -> str | None:
         fpath = finding.file_path.replace("\\", "/")
         best: tuple[int, str] | None = None
+        if containers_by_file is not None:
+            for nid, start_line, end_line in containers_by_file.get(fpath, ()):
+                if start_line <= finding.start_line <= end_line:
+                    span = end_line - start_line
+                    if best is None or span < best[0]:
+                        best = (span, nid)
+            return best[1] if best else None
         for nid, n in nodes.items():
             if n["kind"] not in _CONTAINER_KINDS or n["file_path"] != fpath:
                 continue
@@ -290,6 +332,7 @@ class TaintEngine:
         max_paths: int = 24,
         max_states: int = 2048,
         max_depth: int = DEFAULT_MAX_DEPTH,
+        source_ids: set[str] | None = None,
     ) -> list[list[str]]:
         """Reverse BFS from sink; returns candidate paths ordered source -> sink."""
         results: list[list[str]] = []
@@ -301,8 +344,12 @@ class TaintEngine:
             current_path = queue.popleft()
             states_explored += 1
             tip = current_path[-1]
-            n = nodes[tip]
-            if _is_source(n["kind"], n["decorators"]):
+            if source_ids is not None:
+                tip_is_source = tip in source_ids
+            else:
+                n = nodes[tip]
+                tip_is_source = _is_source(n["kind"], n["decorators"])
+            if tip_is_source:
                 results.append(list(reversed(current_path)))
                 continue
 
@@ -315,8 +362,11 @@ class TaintEngine:
                     continue
                 if nodes[caller_id]["name"] in sanitizers:
                     continue
-                caller_node = nodes[caller_id]
-                is_src = _is_source(caller_node["kind"], caller_node["decorators"])
+                if source_ids is not None:
+                    is_src = caller_id in source_ids
+                else:
+                    caller_node = nodes[caller_id]
+                    is_src = _is_source(caller_node["kind"], caller_node["decorators"])
                 if not is_src:
                     prev_best = best_depth.get(caller_id)
                     if prev_best is not None and next_depth > prev_best + 1:
@@ -329,8 +379,14 @@ class TaintEngine:
 
     @staticmethod
     def _path_from_source(
-        nodes: dict, callers: dict[str, list[str]], sink_id: str, sanitizers: frozenset[str]
+        nodes: dict,
+        callers: dict[str, list[str]],
+        sink_id: str,
+        sanitizers: frozenset[str],
+        source_ids: set[str] | None = None,
     ) -> list[str] | None:
         """Reverse BFS from sink; returns node ids ordered source -> sink, or None."""
-        paths = TaintEngine._paths_from_sources(nodes, callers, sink_id, sanitizers, max_paths=1)
+        paths = TaintEngine._paths_from_sources(
+            nodes, callers, sink_id, sanitizers, max_paths=1, source_ids=source_ids
+        )
         return paths[0] if paths else None

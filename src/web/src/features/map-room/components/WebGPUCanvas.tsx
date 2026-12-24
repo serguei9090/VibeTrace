@@ -1,6 +1,7 @@
 import { useViewport } from "@xyflow/react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAnnouncer } from "../../../components/ui";
 import type { RawGraphEdge, RawGraphNode, TracePathResponse } from "../types";
 import {
   type GPUEdgeData,
@@ -45,6 +46,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   const [dismissedNodeId, setDismissedNodeId] = useState<string | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTooltipHoveredRef = useRef(false);
+  const { announce } = useAnnouncer();
 
   const cancelHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -254,6 +256,14 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     return () => window.removeEventListener("keydown", handleWindowKeyDown);
   }, [displayedNode]);
 
+  useEffect(() => {
+    if (!activeKeyboardNode) return;
+    announce(
+      `${activeKeyboardNode.label}, ${activeKeyboardNode.kind}, ${focusedIndex + 1} of ${gpuNodes.length}`,
+      { politeness: "polite" }
+    );
+  }, [activeKeyboardNode, focusedIndex, gpuNodes.length, announce]);
+
   const handleNavigatorFocus = () => {
     if (gpuNodes.length > 0 && focusedIndex < 0) {
       setFocusedIndex(0);
@@ -349,11 +359,6 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
             : `Browse ${gpuNodes.length} graph symbols (Arrow keys, Enter)`}
         </button>
       )}
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {activeKeyboardNode
-          ? `${activeKeyboardNode.label}, ${activeKeyboardNode.kind}, ${focusedIndex + 1} of ${gpuNodes.length}`
-          : ""}
-      </div>
       {displayedNode && (
         <div
           role="tooltip"

@@ -11,12 +11,18 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    is_local_tools_allowed,
+    normalize_finding_path,
+    resolve_binary,
+    sanitize_cli_path_arg,
+    sanitize_cli_path_args,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
 
@@ -47,10 +53,10 @@ class GolangLintAdapter(LinterSubEngine):
     name = "golangci-lint"
     SUPPORTED_EXTENSIONS = SUPPORTED_EXTENSIONS
 
-    def __init__(self, timeout_sec: float = 30.0) -> None:
+    def __init__(self, timeout_sec: float = 30.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
-        self._cached_runner: list[str] | None = None
-        self._runner_probed: bool = False
+        self.allow_local_tools = allow_local_tools
+        self._cached_runners: dict[Path, list[str]] = {}
 
     def _find_go_mod(self, project_root: Path) -> Path | None:
         """Locates go.mod at project root or subdirectories."""
@@ -73,33 +79,56 @@ class GolangLintAdapter(LinterSubEngine):
         return None
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
-        """Finds golangci-lint executable in PATH or workspace (caches pos & neg)."""
-        if self._runner_probed:
-            return self._cached_runner
+        """Finds golangci-lint executable in PATH or workspace for trusted repositories."""
+        # golangci-lint loads .golangci.yml and invokes Go tooling inside project_root,
+        # so require explicit repository trust before discovering or running it.
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return None
+
+        resolved_root = project_root.resolve(strict=False)
+        cached = self._cached_runners.get(resolved_root)
+        if cached is not None:
+            return cached
 
         candidates: list[list[str]] = []
         is_win = os.name == "nt"
         exe_ext = ".exe" if is_win else ""
 
         # 1. System PATH
-        which_gl = shutil.which("golangci-lint")
+        which_gl = resolve_binary(
+            "golangci-lint",
+            project_root,
+            allow_local_tools=self.allow_local_tools,
+        )
         if which_gl:
             candidates.append([which_gl])
 
         # 2. GOPATH / GOBIN
         gopath = os.environ.get("GOPATH")
         if gopath:
-            bin_gl = Path(gopath) / "bin" / f"golangci-lint{exe_ext}"
-            if bin_gl.is_file():
-                candidates.append([str(bin_gl)])
+            bin_gl = resolve_binary(
+                Path(gopath) / "bin" / f"golangci-lint{exe_ext}",
+                project_root,
+                allow_local_tools=self.allow_local_tools,
+            )
+            if bin_gl:
+                candidates.append([bin_gl])
 
         # 3. User home go/bin
-        home_go_bin = Path.home() / "go" / "bin" / f"golangci-lint{exe_ext}"
-        if home_go_bin.is_file():
-            candidates.append([str(home_go_bin)])
+        home_go_bin = resolve_binary(
+            Path.home() / "go" / "bin" / f"golangci-lint{exe_ext}",
+            project_root,
+            allow_local_tools=self.allow_local_tools,
+        )
+        if home_go_bin:
+            candidates.append([home_go_bin])
 
         # 4. go run fallback if go exists (pinned version)
-        which_go = shutil.which("go")
+        which_go = resolve_binary(
+            "go",
+            project_root,
+            allow_local_tools=self.allow_local_tools,
+        )
         if which_go:
             candidates.append(
                 [
@@ -119,18 +148,17 @@ class GolangLintAdapter(LinterSubEngine):
                     timeout=5.0,
                 )
                 if res.returncode == 0:
-                    self._cached_runner = cand
-                    self._runner_probed = True
-                    return self._cached_runner
+                    self._cached_runners[resolved_root] = cand
+                    return cand
             except (OSError, subprocess.SubprocessError):
                 continue
 
-        self._runner_probed = True
-        self._cached_runner = None
         return None
 
     def is_available(self, project_root: Path) -> bool:
-        """Returns True if golangci-lint or go is found and a go.mod or .go files exist."""
+        """Returns True if repository is trusted, runner is found, and go.mod or .go exists."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return False
         has_runner = self._find_runner(project_root) is not None
         if not has_runner:
             return False
@@ -150,11 +178,7 @@ class GolangLintAdapter(LinterSubEngine):
         if not raw_file:
             return None
 
-        file_path = (project_root / raw_file).resolve()
-        try:
-            rel_file = file_path.relative_to(project_root).as_posix()
-        except ValueError:
-            rel_file = raw_file
+        rel_file = normalize_finding_path(raw_file, project_root)
 
         start_line = int(pos.get("Line") or 1)
         text = str(issue.get("Text") or f"Issue flagged by {linter}").strip()
@@ -200,6 +224,8 @@ class GolangLintAdapter(LinterSubEngine):
 
     def _run_golangci_lint(self, project_root: Path, file_args: list[str]) -> list[dict[str, Any]]:
         """Executes golangci-lint with JSON output format."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return []
         runner = self._find_runner(project_root)
         if not runner:
             return []
@@ -208,7 +234,8 @@ class GolangLintAdapter(LinterSubEngine):
         config_arg = (
             ["--config", str(config_path)] if config_path else ["--enable=gocyclo,errcheck,revive"]
         )
-        cmd = [*runner, "run", "--out-format=json", *config_arg, *file_args]
+        safe_file_args = sanitize_cli_path_args(file_args, with_separator=True)
+        cmd = [*runner, "run", "--out-format=json", *config_arg, *safe_file_args]
 
         try:
             res = subprocess.run(
@@ -272,8 +299,8 @@ class GolangLintAdapter(LinterSubEngine):
                     rel_p = p.relative_to(project_root).as_posix()
                 except ValueError:
                     rel_p = str(p).replace("\\", "/")
-                target_rel_paths.add(rel_p)
-                rel_files.append(rel_p)
+                target_rel_paths.add(normalize_finding_path(rel_p, project_root))
+                rel_files.append(sanitize_cli_path_arg(rel_p))
             file_args = rel_files if rel_files else ["./..."]
         else:
             file_args = ["./..."]
@@ -295,6 +322,13 @@ class GolangLintAdapter(LinterSubEngine):
         file_list: list[Path] | None = None,
     ) -> dict[str, Any]:
         """Runs golangci-lint run --fix on target Go files."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return {
+                "engine": "golangci-lint",
+                "available": False,
+                "success": False,
+                "files_count": 0,
+            }
         runner = self._find_runner(project_root)
         if not runner:
             return {
@@ -313,7 +347,8 @@ class GolangLintAdapter(LinterSubEngine):
             else str(p).replace("\\", "/")
             for p in (file_list or [])
         ]
-        cmd = [*runner, "run", "--fix", *config_arg, *(target_args or ["./..."])]
+        safe_targets = sanitize_cli_path_args(target_args or ["./..."], with_separator=True)
+        cmd = [*runner, "run", "--fix", *config_arg, *safe_targets]
 
         try:
             res = subprocess.run(

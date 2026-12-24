@@ -291,7 +291,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in GolangLintAdapter.SUPPORTED_EXTENSIONS
         ]
         if go_files:
-            go_engine = GolangLintAdapter()
+            go_engine = GolangLintAdapter(allow_local_tools=allow_local_tools)
             if go_engine.is_available(project_root):
                 raw_findings.extend(go_engine.audit_project(project_root, go_files))
 
@@ -507,7 +507,7 @@ class QualityService:
             p for p in target_files if p.suffix.lower() in GolangLintAdapter.SUPPORTED_EXTENSIONS
         ]
         if go_files:
-            go_engine = GolangLintAdapter()
+            go_engine = GolangLintAdapter(allow_local_tools=allow_local_tools)
             if go_engine.is_available(project_root):
                 results["engines"]["golang"] = go_engine.fix_files(project_root, go_files)
 

@@ -7,8 +7,10 @@ import {
   getTabElementId,
   getTabPanelElementId,
   SearchInput,
+  StatusRegion,
   ToggleButton,
   ToggleGroup,
+  useAnnouncer,
 } from "../../../components/ui";
 import type { DocCatalog, DocChunk } from "../types";
 import { CatalogCard } from "./CatalogCard";
@@ -35,6 +37,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
   const [catalogs, setCatalogs] = useState<DocCatalog[]>(() => cachedCatalogs || []);
   const [loadingCatalogs, setLoadingCatalogs] = useState(false);
   const [indexingCatalog, setIndexingCatalog] = useState<string | null>(null);
+  const { announce } = useAnnouncer();
 
   const fetchCatalogs = useCallback(
     async (force = false) => {
@@ -62,8 +65,15 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
       if (!queryText.trim()) return;
       const key = `${queryText.trim()}:${scopeVal}`;
       if (!force && cachedSearches.has(key)) {
-        setSearchResults(cachedSearches.get(key) || []);
+        const cached = cachedSearches.get(key) || [];
+        setSearchResults(cached);
         setHasSearched(true);
+        if (cached.length > 0) {
+          announce(
+            `${cached.length} documentation ${cached.length === 1 ? "chunk" : "chunks"} matched "${queryText.trim()}" in ${scopeVal.toUpperCase()} scope.`,
+            { politeness: "polite", debounceMs: 350 }
+          );
+        }
         return;
       }
       try {
@@ -78,6 +88,12 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
         });
         cachedSearches.set(key, res.data);
         setSearchResults(res.data);
+        if (res.data.length > 0) {
+          announce(
+            `${res.data.length} documentation ${res.data.length === 1 ? "chunk" : "chunks"} matched "${queryText.trim()}" in ${scopeVal.toUpperCase()} scope.`,
+            { politeness: "polite", debounceMs: 350 }
+          );
+        }
       } catch (err) {
         console.error("Failed to execute docs search:", err);
         setSearchResults([]);
@@ -85,7 +101,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
         setSearching(false);
       }
     },
-    [apiUrl]
+    [apiUrl, announce]
   );
 
   useEffect(() => {
@@ -184,11 +200,17 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               gap: 10,
             }}
           >
-            {loadingCatalogs && (
-              <div style={{ fontSize: 12, color: "var(--text-dim)", textAlign: "center" }}>
-                Loading catalogs...
-              </div>
-            )}
+            <StatusRegion
+              politeness="polite"
+              visuallyHidden={!loadingCatalogs}
+              style={
+                loadingCatalogs
+                  ? { fontSize: 12, color: "var(--text-dim)", textAlign: "center" }
+                  : undefined
+              }
+            >
+              {loadingCatalogs ? "Loading catalogs..." : null}
+            </StatusRegion>
             {catalogs.map((cat) => (
               <CatalogCard
                 key={`${cat.scope}-${cat.name}`}
@@ -280,20 +302,25 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               <DocChunkCard key={chunk.id} chunk={chunk} />
             ))}
 
-            {hasSearched && searchResults.length === 0 && !searching && (
-              <div
-                style={{
-                  gridColumn: "1 / -1",
-                  textAlign: "center",
-                  color: "var(--text-muted)",
-                  fontSize: 13,
-                  padding: "48px 0",
-                }}
-              >
-                No documentation chunks matched "{searchQuery}" in {searchScope.toUpperCase()}{" "}
-                scope.
-              </div>
-            )}
+            <StatusRegion
+              politeness="polite"
+              visuallyHidden={!(hasSearched && searchResults.length === 0 && !searching)}
+              style={
+                hasSearched && searchResults.length === 0 && !searching
+                  ? {
+                      gridColumn: "1 / -1",
+                      textAlign: "center",
+                      color: "var(--text-muted)",
+                      fontSize: 13,
+                      padding: "48px 0",
+                    }
+                  : undefined
+              }
+            >
+              {hasSearched && searchResults.length === 0 && !searching
+                ? `No documentation chunks matched "${searchQuery}" in ${searchScope.toUpperCase()} scope.`
+                : null}
+            </StatusRegion>
           </div>
         </section>
       </AccessibleTabPanel>

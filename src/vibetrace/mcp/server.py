@@ -614,6 +614,16 @@ async def vibetrace_add_doc_catalog(params: AddDocCatalogInput) -> str:
         from vibetrace.docs.service import DocCatalogManager
 
         _, root = get_context_for_path(params.scope_path)
+        if not params.global_scope:
+            root_resolved = Path(root).resolve()
+            candidate = Path(params.path)
+            resolved = (
+                candidate.resolve()
+                if candidate.is_absolute()
+                else (root_resolved / candidate).resolve()
+            )
+            if not resolved.is_relative_to(root_resolved):
+                raise ValueError("Documentation catalog path must reside within the project root.")
         DocCatalogManager.add_path(
             catalog_name=params.name,
             path_str=params.path,
@@ -685,7 +695,12 @@ async def vibetrace_index_docs(params: IndexDocsInput) -> str:
             doc_db = get_global_doc_db() if c.scope == "global" else get_local_doc_db(root)
             base_dir = Path.home() if c.scope == "global" else root
             res = DocIndexService.index_catalog(
-                c.name, c.paths, doc_db, base_dir, force=params.force
+                c.name,
+                c.paths,
+                doc_db,
+                base_dir,
+                force=params.force,
+                confine_to_base=(c.scope != "global"),
             )
             results[c.name] = res
             total_files += int(res.get("files", 0))

@@ -13,8 +13,19 @@ from vibetrace.cli import main
 from vibetrace.docs.chunker import chunk_markdown, chunk_text
 from vibetrace.docs.db import DocDB
 from vibetrace.docs.service import DocCatalogManager, DocIndexService, DocSearchService
-from vibetrace.mcp.schemas import DocCatalogsInput, DocSearchInput, ResponseFormat
-from vibetrace.mcp.server import vibetrace_list_doc_catalogs, vibetrace_search_docs
+from vibetrace.mcp.schemas import (
+    AddDocCatalogInput,
+    DocCatalogsInput,
+    DocSearchInput,
+    IndexDocsInput,
+    ResponseFormat,
+)
+from vibetrace.mcp.server import (
+    vibetrace_add_doc_catalog,
+    vibetrace_index_docs,
+    vibetrace_list_doc_catalogs,
+    vibetrace_search_docs,
+)
 from vibetrace.server_api import app
 
 
@@ -136,7 +147,11 @@ def test_indexing_and_hybrid_search(doc_workspace):
     # Index global
     global_db = doc_workspace["global_dir"] / "docs.db"
     res_global = DocIndexService.index_catalog(
-        "master_stack", [str(global_docs_dir)], DocDB(global_db), Path.home()
+        "master_stack",
+        [str(global_docs_dir)],
+        DocDB(global_db),
+        Path.home(),
+        confine_to_base=False,
     )
     assert res_global["files"] >= 1
 
@@ -347,3 +362,201 @@ def test_multilingual_docs_locale_detection_and_ranking(tmp_path: Path):
     )
     assert hits_es
     assert all(h.file_path.startswith("docs/es/") for h in hits_es)
+
+
+def test_local_catalog_confines_paths_and_symlinks(tmp_path: Path, monkeypatch, capsys):
+    """Local catalogs reject ../, absolute out-of-root paths, out-of-root globs, and symlinks."""
+    global_dir = tmp_path / "global_user" / ".vibetrace"
+    global_dir.mkdir(parents=True)
+    monkeypatch.setenv("VIBETRACE_GLOBAL_ROOT", str(global_dir))
+
+    proj_root = tmp_path / "untrusted_repo"
+    docs_dir = proj_root / "docs"
+    docs_dir.mkdir(parents=True)
+    (docs_dir / "legit.md").write_text(
+        "# Legit Local Doc\n\nLEGIT_LOCAL_DOC_1A2B content inside repo.\n",
+        encoding="utf-8",
+    )
+
+    outside_rel = tmp_path / "outside_rel"
+    outside_rel.mkdir()
+    (outside_rel / "canary_rel.md").write_text(
+        "# Relative Escape\n\nCANARY_REL_PATH_TRAVERSAL_9F3A secret.\n",
+        encoding="utf-8",
+    )
+
+    outside_abs = tmp_path / "outside_abs"
+    outside_abs.mkdir()
+    (outside_abs / "canary_abs.md").write_text(
+        "# Absolute Escape\n\nCANARY_ABS_PATH_TRAVERSAL_7C2B secret.\n",
+        encoding="utf-8",
+    )
+
+    outside_symlink_target = tmp_path / "outside_symlink_secret.md"
+    outside_symlink_target.write_text(
+        "# Symlink Escape\n\nCANARY_SYMLINK_ESCAPE_4E8D secret.\n",
+        encoding="utf-8",
+    )
+    (docs_dir / "escape_link.md").symlink_to(outside_symlink_target)
+
+    # Configure untrusted .vibetrace.toml directly
+    (proj_root / ".vibetrace.toml").write_text(
+        "[docs.catalogs]\n"
+        'core = ["docs"]\n'
+        'escape_rel = ["../outside_rel"]\n'
+        f"escape_abs = [{json.dumps(str(outside_abs))}]\n"
+        f"escape_glob = [{json.dumps(str(outside_abs) + '/*.md')}]\n",
+        encoding="utf-8",
+    )
+
+    # Also register a global catalog outside Path.home() to ensure it still indexes normally
+    global_docs_dir = tmp_path / "global_shared"
+    global_docs_dir.mkdir()
+    (global_docs_dir / "global_guide.md").write_text(
+        "# Global Guide\n\nGLOBAL_SHARED_TOKEN_55AA guidelines.\n",
+        encoding="utf-8",
+    )
+    DocCatalogManager.add_path(
+        "global_notes", str(global_docs_dir), global_scope=True, project_root=proj_root
+    )
+
+    code = main(["docs", "index", "--root", str(proj_root), "--json"])
+    assert code == 0
+    captured = capsys.readouterr()
+    idx_data = json.loads(captured.out)
+    assert idx_data["status"] == "ok"
+
+    # Warnings recorded for out-of-root entries and symlink escape
+    assert any("resolves outside" in w for w in idx_data["catalogs"]["core"]["warnings"])
+    assert any("resolves outside" in w for w in idx_data["catalogs"]["escape_rel"]["warnings"])
+    assert any("resolves outside" in w for w in idx_data["catalogs"]["escape_abs"]["warnings"])
+    assert any("resolves outside" in w for w in idx_data["catalogs"]["escape_glob"]["warnings"])
+    assert idx_data["catalogs"]["escape_rel"]["files"] == 0
+    assert idx_data["catalogs"]["escape_abs"]["files"] == 0
+    assert idx_data["catalogs"]["escape_glob"]["files"] == 0
+    assert idx_data["catalogs"]["global_notes"]["files"] >= 1
+
+    # Legit local doc matches
+    code = main(["docs", "search", "LEGIT_LOCAL_DOC_1A2B", "--root", str(proj_root), "--json"])
+    assert code == 0
+    legit_hits = json.loads(capsys.readouterr().out)
+    assert len(legit_hits) >= 1
+
+    # All out-of-root canaries must return []
+    for canary in (
+        "CANARY_REL_PATH_TRAVERSAL_9F3A",
+        "CANARY_ABS_PATH_TRAVERSAL_7C2B",
+        "CANARY_SYMLINK_ESCAPE_4E8D",
+    ):
+        code = main(["docs", "search", canary, "--root", str(proj_root), "--json"])
+        assert code == 0
+        assert json.loads(capsys.readouterr().out) == []
+
+    # Global catalog outside Path.home() still searchable with --scope global
+    code = main(
+        [
+            "docs",
+            "search",
+            "GLOBAL_SHARED_TOKEN_55AA",
+            "--root",
+            str(proj_root),
+            "--scope",
+            "global",
+            "--json",
+        ]
+    )
+    assert code == 0
+    global_hits = json.loads(capsys.readouterr().out)
+    assert len(global_hits) >= 1
+
+
+def test_symlinked_project_root_allows_in_root_docs_and_rest_registration(
+    tmp_path: Path, monkeypatch
+):
+    """Symlinked project roots resolve cleanly for both indexing and REST add_catalog."""
+    global_dir = tmp_path / "global_user" / ".vibetrace"
+    global_dir.mkdir(parents=True)
+    monkeypatch.setenv("VIBETRACE_GLOBAL_ROOT", str(global_dir))
+
+    real_root = tmp_path / "real_proj"
+    docs_dir = real_root / "docs"
+    docs_dir.mkdir(parents=True)
+    (docs_dir / "guide.md").write_text("# Guide\n\nSYMLINK_ROOT_OK_9911.\n", encoding="utf-8")
+
+    link_root = tmp_path / "link_proj"
+    link_root.symlink_to(real_root)
+
+    monkeypatch.setenv("VIBETRACE_PROJECT_ROOT", str(link_root))
+    client = TestClient(app)
+
+    # In-root registration succeeds even through symlinked project root
+    res_ok = client.post("/api/docs/catalogs", json={"name": "core", "path": "docs"})
+    assert res_ok.status_code == 200
+
+    # Out-of-root registration is rejected with 403
+    res_bad = client.post("/api/docs/catalogs", json={"name": "escape", "path": "../outside"})
+    assert res_bad.status_code == 403
+
+    # Indexing via REST succeeds for in-root docs under symlinked project root
+    res_idx = client.post("/api/docs/index", json={"catalog": "core"})
+    assert res_idx.status_code == 200
+    assert res_idx.json()["total_files"] == 1
+
+
+@pytest.mark.asyncio
+async def test_mcp_add_and_index_doc_catalog_confinement(doc_workspace):
+    """MCP vibetrace_add_doc_catalog rejects out-of-root local paths and allows global paths."""
+    proj_root = doc_workspace["proj_root"]
+    global_docs_dir = doc_workspace["global_docs_dir"]
+
+    # Local out-of-root relative path rejected
+    res_rel = await vibetrace_add_doc_catalog(
+        AddDocCatalogInput(
+            name="escape_rel",
+            path="../global_shared_docs",
+            global_scope=False,
+            scope_path=str(proj_root),
+            response_format=ResponseFormat.JSON,
+        )
+    )
+    assert "must reside within the project root" in res_rel
+
+    # Local out-of-root absolute path rejected
+    res_abs = await vibetrace_add_doc_catalog(
+        AddDocCatalogInput(
+            name="escape_abs",
+            path=str(global_docs_dir),
+            global_scope=False,
+            scope_path=str(proj_root),
+            response_format=ResponseFormat.JSON,
+        )
+    )
+    assert "must reside within the project root" in res_abs
+
+    # Neither rejected catalog was written to .vibetrace.toml
+    local_cats = [c for c in DocCatalogManager.list_catalogs(proj_root) if c.scope == "local"]
+    assert all(c.name not in ("escape_rel", "escape_abs") for c in local_cats)
+
+    # Global catalog outside Path.home() is allowed and indexes via vibetrace_index_docs
+    res_global_add = await vibetrace_add_doc_catalog(
+        AddDocCatalogInput(
+            name="mcp_global",
+            path=str(global_docs_dir),
+            global_scope=True,
+            scope_path=str(proj_root),
+            response_format=ResponseFormat.JSON,
+        )
+    )
+    assert json.loads(res_global_add)["status"] == "ok"
+
+    res_global_idx = await vibetrace_index_docs(
+        IndexDocsInput(
+            catalog="mcp_global",
+            global_scope=True,
+            scope_path=str(proj_root),
+            response_format=ResponseFormat.JSON,
+        )
+    )
+    idx_payload = json.loads(res_global_idx)
+    assert idx_payload["status"] == "ok"
+    assert idx_payload["total_files"] >= 1

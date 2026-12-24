@@ -3,7 +3,7 @@ import axios from "axios";
 import { ArrowDownRight, ArrowUpRight, Code2, FileCode, Network, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
-import { DrawerPanel } from "../../../components/ui";
+import { DrawerPanel, StatusRegion } from "../../../components/ui";
 import type { RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
 import { getEdgeId } from "../utils/graphTraversal";
 import { CallerGuardBadge } from "./CallerGuardBadge";
@@ -675,8 +675,20 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
               lineHeight: 1.5,
             }}
           >
-            {loading && <div style={{ color: "var(--text-dim)" }}>Loading source slice...</div>}
-            {errText && <div style={{ color: "#f87171" }}>{errText}</div>}
+            <StatusRegion
+              politeness="polite"
+              visuallyHidden={!loading}
+              style={loading ? { color: "var(--text-dim)" } : undefined}
+            >
+              {loading ? "Loading source slice..." : null}
+            </StatusRegion>
+            <StatusRegion
+              politeness="assertive"
+              visuallyHidden={!errText}
+              style={errText ? { color: "#f87171" } : undefined}
+            >
+              {errText || null}
+            </StatusRegion>
             {!loading &&
               !errText &&
               sourceData?.source_code.split("\n").map((line, idx) => {
