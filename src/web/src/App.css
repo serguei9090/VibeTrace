@@ -441,6 +441,74 @@ body {
   text-overflow: ellipsis;
 }
 
+.node-inspect-btn {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  border-radius: 4px;
+  color: #a7f3d0;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+  line-height: 1.2;
+}
+
+.node-inspect-btn:hover {
+  background: #059669;
+  border-color: #34d399;
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+.drawer-edge-btn {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.drawer-edge-btn:hover,
+.drawer-edge-btn.is-active {
+  background: rgba(16, 185, 129, 0.32);
+  border-color: #34d399;
+  color: #ecfdf5;
+}
+
+.drawer-connection-toggle-btn {
+  align-self: flex-start;
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #94a3b8;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 2px;
+}
+
+.drawer-connection-toggle-btn:hover {
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.5);
+  background: rgba(255, 255, 255, 0.05);
+}
+
 .node-expand-pill {
   background: rgba(99, 102, 241, 0.18);
   border: 1px solid rgba(99, 102, 241, 0.35);

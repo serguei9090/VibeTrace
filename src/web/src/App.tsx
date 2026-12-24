@@ -64,6 +64,7 @@ export default function App() {
     setIsSidebarOpen,
     onResetToRoots,
     onToggleNodeVisibility,
+    onSelectEdge,
     onFocusNode,
     onExpandNodeConnections,
     onExpandCallees,
@@ -281,6 +282,7 @@ export default function App() {
                   revealedNodeIds={revealedNodeIds}
                   onClose={() => setSelectedElement(null)}
                   onFocusNode={onFocusNode}
+                  onSelectEdge={onSelectEdge}
                   onExpandCallees={onExpandCallees}
                   onExpandCallers={onExpandCallers}
                   onExpandNodeConnections={onExpandNodeConnections}

@@ -700,6 +700,280 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(dialog).toHaveCount(0);
     await expect(sidebarToggle).toBeFocused();
   });
+
+  test("verifies VibeNode native inspect button keyboard activation (Enter/Space) and expand button semantics", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Verify VibeNode inspect button has nodrag and nopan
+    const inspectEndpointBtn = page.getByRole("button", {
+      name: "Inspect api.get_graph (endpoint)",
+    });
+    await expect(inspectEndpointBtn).toBeVisible();
+    await expect(inspectEndpointBtn).toHaveClass(/nodrag/);
+    await expect(inspectEndpointBtn).toHaveClass(/nopan/);
+
+    // Hide App via TreeSidebar so api.get_graph has 1 unrevealed callee and CodeInspectorDrawer has 1 unrevealed caller
+    await page.getByRole("button", { name: /Code Hierarchy Sidebar/i }).click();
+    await page.getByRole("button", { name: "Hide App on canvas" }).first().click();
+    await page.getByRole("button", { name: "Close Hierarchy Sidebar" }).click();
+
+    // Verify expand callees and callers buttons have nodrag, nopan, and explicit aria-labels
+    const expandCalleesBtn = page.getByRole("button", {
+      name: /Reveal 1 downstream callee for api\.get_graph/i,
+    });
+    await expect(expandCalleesBtn).toBeVisible();
+    await expect(expandCalleesBtn).toHaveClass(/nodrag/);
+    await expect(expandCalleesBtn).toHaveClass(/nopan/);
+
+    const expandCallersBtn = page.getByRole("button", {
+      name: /Reveal 1 upstream caller for src\.CodeInspectorDrawer/i,
+    });
+    await expect(expandCallersBtn).toBeVisible();
+    await expect(expandCallersBtn).toHaveClass(/nodrag/);
+    await expect(expandCallersBtn).toHaveClass(/nopan/);
+
+    // Activate VibeNode inspect button with Enter -> opens CodeInspectorDrawer
+    await inspectEndpointBtn.focus();
+    await expect(inspectEndpointBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const dialog = page.getByRole("dialog", { name: "api.get_graph" });
+    await expect(dialog).toBeVisible();
+
+    // Escape closes drawer and returns focus to the VibeNode inspect button
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(inspectEndpointBtn).toBeFocused();
+
+    // Re-open with Space -> opens CodeInspectorDrawer again
+    await page.keyboard.press("Space");
+    await expect(dialog).toBeVisible();
+
+    // Close via Escape
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(inspectEndpointBtn).toBeFocused();
+  });
+
+  test("verifies CodeInspectorDrawer keyboard call-site edge inspection, highlighted call_line, and show-all toggles", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    // Build a graph with >5 incoming callers and >6 outgoing callees for node-app
+    const extraCallers = Array.from({ length: 6 }, (_, i) => ({
+      id: `caller-${i + 1}`,
+      name: `Caller${i + 1}`,
+      qualified_name: `src.Caller${i + 1}`,
+      kind: "function",
+      file_path: `src/caller_${i + 1}.ts`,
+      start_line: 10,
+      end_line: 30,
+    }));
+    const extraCallees = Array.from({ length: 7 }, (_, i) => ({
+      id: `callee-${i + 1}`,
+      name: `Callee${i + 1}`,
+      qualified_name: `src.Callee${i + 1}`,
+      kind: "function",
+      file_path: `src/callee_${i + 1}.ts`,
+      start_line: 10,
+      end_line: 30,
+    }));
+    const denseNodes = [...mockNodes, ...extraCallers, ...extraCallees];
+    const denseEdges = [
+      ...mockEdges,
+      ...extraCallers.map((c, i) => ({
+        from_node_id: c.id,
+        to_node_id: "node-app",
+        relation_type: "calls",
+        call_line: 15 + i,
+      })),
+      ...extraCallees.map((c, i) => ({
+        from_node_id: "node-app",
+        to_node_id: c.id,
+        relation_type: "calls",
+        call_line: 40 + i,
+      })),
+    ];
+
+    await page.route("**/api/graph**", async (route) => {
+      await route.fulfill({ json: { nodes: denseNodes, edges: denseEdges } });
+    });
+
+    await page.route("**/api/source**", async (route) => {
+      const url = new URL(route.request().url());
+      const filePath = url.searchParams.get("file_path") || "";
+      if (filePath.includes("server_api.py")) {
+        await route.fulfill({
+          json: {
+            file_path: filePath,
+            start_line: 20,
+            end_line: 25,
+            source_code: "21: def get_graph():\n22:     return App()\n23: ",
+          },
+        });
+      } else {
+        await route.fulfill({
+          json: {
+            file_path: filePath,
+            start_line: 30,
+            end_line: 82,
+            source_code:
+              "30: export default function App() {\n46:   Callee7();\n80:   return <CodeInspectorDrawer />;\n81: }",
+          },
+        });
+      }
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Open CodeInspectorDrawer for App via TreeSidebar
+    await page.getByRole("button", { name: /Code Hierarchy Sidebar/i }).click();
+    await page
+      .getByRole("complementary", { name: "Code Hierarchy" })
+      .getByRole("button", { name: /App\s+L31/i })
+      .click();
+
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+
+    // Initially capped at 5 callers and 6 callees; show-all toggles reveal the rest
+    const showAllCallersBtn = dialog.getByRole("button", { name: /Show all 7 callers/i });
+    await expect(showAllCallersBtn).toHaveAttribute("aria-expanded", "false");
+    await showAllCallersBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Show fewer callers" })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Inspect calls edge from Caller6 to App at line 20" })
+    ).toBeVisible();
+
+    const showAllCalleesBtn = dialog.getByRole("button", { name: /Show all 8 callees/i });
+    await expect(showAllCalleesBtn).toHaveAttribute("aria-expanded", "false");
+    await showAllCalleesBtn.focus();
+    await page.keyboard.press("Space");
+    await expect(dialog.getByRole("button", { name: "Show fewer callees" })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
+
+    // Activate outgoing call-site edge button via keyboard (Enter)
+    const callee7EdgeBtn = dialog.getByRole("button", {
+      name: "Inspect calls edge from App to Callee7 at line 46",
+    });
+    await expect(callee7EdgeBtn).toBeVisible();
+    await callee7EdgeBtn.focus();
+    await page.keyboard.press("Enter");
+
+    // Edge summary banner appears and line 46 is highlighted in source view
+    await expect(dialog).toContainText("Edge: src.App → [calls] src.Callee7 at Line 46");
+    const highlightedLine46 = dialog.locator('[data-line-number="46"][data-highlighted="true"]');
+    await expect(highlightedLine46).toBeVisible();
+    await expect(highlightedLine46).toContainText("Callee7()");
+
+    // Activate incoming caller edge button via keyboard (Space) -> switches to caller source and highlights line 22
+    const incomingEdgeBtn = dialog.getByRole("button", {
+      name: "Inspect routes edge from get_graph to App at line 22",
+    });
+    await incomingEdgeBtn.focus();
+    await page.keyboard.press("Space");
+
+    const callerDialog = page.getByRole("dialog", { name: "api.get_graph" });
+    await expect(callerDialog).toContainText("Edge: api.get_graph → [routes] src.App at Line 22");
+    const highlightedLine22 = callerDialog.locator(
+      '[data-line-number="22"][data-highlighted="true"]'
+    );
+    await expect(highlightedLine22).toBeVisible();
+    await expect(highlightedLine22).toContainText("return App()");
+  });
+
+  test("verifies WebGPUCanvas tooltip is hoverable with 150ms hover bridge and dismissible via Escape", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Enable WebGPU Turbo mode
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const gpuCanvas = page.locator("canvas[role='img']");
+    await expect(gpuCanvas).toBeVisible();
+
+    // 1. Keyboard navigator focus shows tooltip; Escape dismisses it without blurring or clearing focusedIndex
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await expect(navigatorBtn).toHaveAttribute("aria-label", /Graph symbol 1 of 3: App/i);
+
+    const tooltip = page.getByRole("tooltip");
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("App");
+    await expect(tooltip).toHaveCSS("pointer-events", "auto");
+
+    // Press Escape -> hides tooltip, keeps focus on navigatorBtn and keeps Graph symbol 1 of 3
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+    await expect(navigatorBtn).toBeFocused();
+    await expect(navigatorBtn).toHaveAttribute("aria-label", /Graph symbol 1 of 3: App/i);
+
+    // ArrowRight moves to next node and clears dismissal so tooltip re-appears
+    await page.keyboard.press("ArrowRight");
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("CodeInspectorDrawer");
+
+    // Blur navigator before testing pointer hover
+    await navigatorBtn.evaluate((el) => (el as HTMLElement).blur());
+    await expect(tooltip).toHaveCount(0);
+
+    // 2. Pointer hover over a canvas node -> shows tooltip, moving onto tooltip keeps it open, moving away hides it
+    // Find a node's screen position by using the navigator temporarily to read tooltip coordinates
+    await navigatorBtn.focus();
+    await expect(tooltip).toBeVisible();
+    const tooltipBox = await tooltip.boundingBox();
+    expect(tooltipBox).not.toBeNull();
+    // Tooltip is placed at (nodeScreenX + 12, nodeScreenY - 12)
+    const nodeScreenX = (tooltipBox?.x ?? 0) - 12;
+    const nodeScreenY = (tooltipBox?.y ?? 0) + 12;
+
+    await navigatorBtn.evaluate((el) => (el as HTMLElement).blur());
+    await expect(tooltip).toHaveCount(0);
+
+    // Move mouse onto the node on the canvas
+    await page.mouse.move(nodeScreenX, nodeScreenY);
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("App");
+
+    // Move mouse onto the tooltip itself and wait past the 150ms hover bridge -> tooltip stays visible
+    const hoveredTooltipBox = await tooltip.boundingBox();
+    expect(hoveredTooltipBox).not.toBeNull();
+    await page.mouse.move(
+      (hoveredTooltipBox?.x ?? 0) + (hoveredTooltipBox?.width ?? 20) / 2,
+      (hoveredTooltipBox?.y ?? 0) + (hoveredTooltipBox?.height ?? 20) / 2
+    );
+    await page.waitForTimeout(300);
+    await expect(tooltip).toBeVisible();
+
+    // Press Escape while pointer is hovering the tooltip -> dismisses immediately
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+
+    // Move pointer away to clear hover state, then re-hover the node -> tooltip shows again
+    await page.mouse.move(10, 10);
+    await page.waitForTimeout(250);
+    await page.mouse.move(nodeScreenX, nodeScreenY);
+    await expect(tooltip).toBeVisible();
+
+    // Move pointer off the node onto empty canvas -> hides after 150ms hover bridge
+    await page.mouse.move(10, 10);
+    await page.waitForTimeout(250);
+    await expect(tooltip).toHaveCount(0);
+  });
 });
 
 async function expectNoColorContrastViolations(page: Page, contextLabel: string) {

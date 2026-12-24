@@ -167,6 +167,18 @@ export function useMapRoomState() {
     cachedLayout.current = null;
   }, []);
 
+  const onSelectNode = useCallback((nodeId: string) => {
+    setSelectedElement((prev) =>
+      prev?.type === "node" && prev.id === nodeId ? null : { id: nodeId, type: "node" }
+    );
+  }, []);
+
+  const onSelectEdge = useCallback((edgeId: string) => {
+    setSelectedElement((prev) =>
+      prev?.type === "edge" && prev.id === edgeId ? null : { id: edgeId, type: "edge" }
+    );
+  }, []);
+
   const onFocusNode = useCallback((nodeId: string) => {
     setRevealedNodeIds((prev) => new Set([...prev, nodeId]));
     setSelectedElement({ id: nodeId, type: "node" });
@@ -424,6 +436,7 @@ export function useMapRoomState() {
           viewMode,
           unrevealedCallees: info?.unrevealedCallees || 0,
           unrevealedCallers: info?.unrevealedCallers || 0,
+          onSelectNode,
           onExpandCallees: onExpandCallees,
           onExpandCallers: onExpandCallers,
           onCollapseNode: (id: string) => {
@@ -499,6 +512,7 @@ export function useMapRoomState() {
     lastAgentEvent,
     setNodes,
     setEdges,
+    onSelectNode,
     onExpandCallees,
     onExpandCallers,
     onExplorePackage,
@@ -567,11 +581,14 @@ export function useMapRoomState() {
     [setEdges]
   );
 
-  const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
-    if (node.type === "vibeNode") {
-      setSelectedElement((prev) => (prev?.id === node.id ? null : { id: node.id, type: "node" }));
-    }
-  }, []);
+  const onNodeClick = useCallback(
+    (_: React.MouseEvent, node: Node) => {
+      if (node.type === "vibeNode") {
+        onSelectNode(node.id);
+      }
+    },
+    [onSelectNode]
+  );
 
   const onNodeDoubleClick = useCallback(
     (_: React.MouseEvent, node: Node) => {
@@ -589,9 +606,12 @@ export function useMapRoomState() {
     [onExpandCallees, onExplorePackage]
   );
 
-  const onEdgeClick = useCallback((_: React.MouseEvent, edge: Edge) => {
-    setSelectedElement((prev) => (prev?.id === edge.id ? null : { id: edge.id, type: "edge" }));
-  }, []);
+  const onEdgeClick = useCallback(
+    (_: React.MouseEvent, edge: Edge) => {
+      onSelectEdge(edge.id);
+    },
+    [onSelectEdge]
+  );
 
   const onPaneClick = useCallback(() => {
     setSelectedElement(null);
@@ -646,6 +666,8 @@ export function useMapRoomState() {
     setIsSidebarOpen,
     onResetToRoots,
     onToggleNodeVisibility,
+    onSelectNode,
+    onSelectEdge,
     onFocusNode,
     onExpandNodeConnections,
     onExpandCallees,

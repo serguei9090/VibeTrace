@@ -1,6 +1,6 @@
 import { useViewport } from "@xyflow/react";
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAnnouncer } from "../../../components/ui";
 import type { RawGraphEdge, RawGraphNode, TracePathResponse } from "../types";
 import {
@@ -43,7 +43,32 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   const viewport = useViewport();
   const [hoveredNode, setHoveredNode] = useState<GPUNodeData | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
+  const [dismissedNodeId, setDismissedNodeId] = useState<string | null>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isTooltipHoveredRef = useRef(false);
   const { announce } = useAnnouncer();
+
+  const cancelHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideHover = useCallback(() => {
+    if (hideTimerRef.current !== null) return;
+    hideTimerRef.current = setTimeout(() => {
+      hideTimerRef.current = null;
+      if (!isTooltipHoveredRef.current) {
+        setHoveredNode(null);
+        setDismissedNodeId(null);
+      }
+    }, 150);
+  }, []);
+
+  useEffect(() => {
+    return () => cancelHideTimer();
+  }, [cancelHideTimer]);
 
   const traceNodeIds = useMemo(() => {
     if (!activeTrace?.node_ids) return new Set<string>();
@@ -182,7 +207,19 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     const mouseY = e.clientY - rect.top;
 
     const hit = renderer.hitTest(mouseX, mouseY, viewport, gpuNodes);
-    setHoveredNode(hit);
+    if (hit) {
+      cancelHideTimer();
+      setHoveredNode((prev) => (prev?.id === hit.id ? prev : hit));
+      setDismissedNodeId((prev) => (prev !== null && prev !== hit.id ? null : prev));
+    } else if (hoveredNode !== null) {
+      scheduleHideHover();
+    }
+  };
+
+  const handleCanvasMouseLeave = () => {
+    if (hoveredNode !== null) {
+      scheduleHideHover();
+    }
   };
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -202,7 +239,22 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
 
   const activeKeyboardNode =
     focusedIndex >= 0 && focusedIndex < gpuNodes.length ? gpuNodes[focusedIndex] : null;
-  const displayedNode = hoveredNode ?? activeKeyboardNode;
+  const candidateNode = hoveredNode ?? activeKeyboardNode;
+  const displayedNode =
+    candidateNode && candidateNode.id !== dismissedNodeId ? candidateNode : null;
+
+  useEffect(() => {
+    if (!displayedNode) return;
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        isTooltipHoveredRef.current = false;
+        setDismissedNodeId(displayedNode.id);
+      }
+    };
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => window.removeEventListener("keydown", handleWindowKeyDown);
+  }, [displayedNode]);
 
   useEffect(() => {
     if (!activeKeyboardNode) return;
@@ -215,26 +267,41 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   const handleNavigatorFocus = () => {
     if (gpuNodes.length > 0 && focusedIndex < 0) {
       setFocusedIndex(0);
+      setDismissedNodeId(null);
     }
   };
 
   const handleNavigatorBlur = () => {
     setFocusedIndex(-1);
+    setDismissedNodeId(null);
   };
 
   const handleNavigatorKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (gpuNodes.length === 0) return;
+    if (e.key === "Escape") {
+      if (displayedNode) {
+        e.preventDefault();
+        e.stopPropagation();
+        isTooltipHoveredRef.current = false;
+        setDismissedNodeId(displayedNode.id);
+      }
+      return;
+    }
     if (e.key === "ArrowRight" || e.key === "ArrowDown") {
       e.preventDefault();
+      setDismissedNodeId(null);
       setFocusedIndex((prev) => (prev + 1) % gpuNodes.length);
     } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
       e.preventDefault();
+      setDismissedNodeId(null);
       setFocusedIndex((prev) => (prev <= 0 ? gpuNodes.length - 1 : prev - 1));
     } else if (e.key === "Home") {
       e.preventDefault();
+      setDismissedNodeId(null);
       setFocusedIndex(0);
     } else if (e.key === "End") {
       e.preventDefault();
+      setDismissedNodeId(null);
       setFocusedIndex(gpuNodes.length - 1);
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -246,12 +313,13 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   };
 
   return (
-    <div style={{ position: "absolute", inset: 0, pointerEvents: "auto", zIndex: 1 }}>
+    <div style={{ position: "absolute", inset: 0, pointerEvents: "auto", zIndex: 4 }}>
       <canvas
         ref={canvasRef}
         role="img"
         aria-label={`Interactive architecture graph canvas displaying ${gpuNodes.length} symbols and ${gpuEdges.length} connections`}
         onMouseMove={handleMouseMove}
+        onMouseLeave={handleCanvasMouseLeave}
         onClick={handleClick}
         style={{
           width: "100%",
@@ -293,10 +361,19 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
       )}
       {displayedNode && (
         <div
+          role="tooltip"
+          onMouseEnter={() => {
+            isTooltipHoveredRef.current = true;
+            cancelHideTimer();
+          }}
+          onMouseLeave={() => {
+            isTooltipHoveredRef.current = false;
+            scheduleHideHover();
+          }}
           style={{
             position: "absolute",
-            left: displayedNode.x * viewport.zoom + viewport.x + 15,
-            top: displayedNode.y * viewport.zoom + viewport.y - 15,
+            left: displayedNode.x * viewport.zoom + viewport.x + 12,
+            top: displayedNode.y * viewport.zoom + viewport.y - 12,
             backgroundColor: "rgba(15, 23, 42, 0.95)",
             border: "1px solid rgba(99, 102, 241, 0.5)",
             borderRadius: 6,
@@ -304,7 +381,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
             color: "#ffffff",
             fontSize: 12,
             fontFamily: "Inter, sans-serif",
-            pointerEvents: "none",
+            pointerEvents: "auto",
             boxShadow: "0 4px 12px rgba(0, 0, 0, 0.5)",
             zIndex: 10,
           }}
