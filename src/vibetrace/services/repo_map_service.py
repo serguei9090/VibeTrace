@@ -87,7 +87,7 @@ class RepoMapService:
                         SELECT name, kind, signature, start_line, file_path, centrality
                         FROM nodes
                         WHERE kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
-                        ORDER BY centrality DESC, file_path ASC, start_line ASC
+                        ORDER BY centrality DESC, file_path ASC, start_line ASC, id ASC
                         LIMIT ?
                         """,
                         (row_limit,),
@@ -99,7 +99,7 @@ class RepoMapService:
                         FROM nodes
                         WHERE (file_path = ? OR file_path LIKE ?)
                           AND kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
-                        ORDER BY centrality DESC, file_path ASC, start_line ASC
+                        ORDER BY centrality DESC, file_path ASC, start_line ASC, id ASC
                         LIMIT ?
                         """,
                         (clean_scope, like_pattern, row_limit),

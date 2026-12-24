@@ -66,7 +66,7 @@ def _reference_unbounded_repo_map(
                 SELECT name, kind, signature, start_line, file_path, centrality
                 FROM nodes
                 WHERE kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
-                ORDER BY centrality DESC, file_path ASC, start_line ASC
+                ORDER BY centrality DESC, file_path ASC, start_line ASC, id ASC
                 """
             )
         else:
@@ -76,7 +76,7 @@ def _reference_unbounded_repo_map(
                 FROM nodes
                 WHERE (file_path = ? OR file_path LIKE ?)
                   AND kind IN ('function', 'class', 'method', 'endpoint', 'struct', 'trait')
-                ORDER BY centrality DESC, file_path ASC, start_line ASC
+                ORDER BY centrality DESC, file_path ASC, start_line ASC, id ASC
                 """,
                 (clean_scope, f"{clean_scope}/%"),
             )
