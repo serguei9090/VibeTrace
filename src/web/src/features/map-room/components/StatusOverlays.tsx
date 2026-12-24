@@ -61,18 +61,16 @@ export const StatusOverlays: React.FC<StatusOverlaysProps> = ({ loading, error, 
 
       {error && (
         <div
+          className="vibe-error-banner"
           style={{
             position: "absolute",
             top: 20,
             left: "50%",
             transform: "translateX(-50%)",
-            background: "rgba(239, 68, 68, 0.9)",
-            color: "white",
             padding: "12px 24px",
             borderRadius: "8px",
             zIndex: 30,
             backdropFilter: "blur(4px)",
-            border: "1px solid rgba(255,255,255,0.2)",
             display: "flex",
             alignItems: "center",
             gap: 12,
@@ -80,19 +78,7 @@ export const StatusOverlays: React.FC<StatusOverlaysProps> = ({ loading, error, 
         >
           <div style={{ fontWeight: 600 }}>Error:</div>
           <div>{error}</div>
-          <button
-            type="button"
-            onClick={onRetry}
-            style={{
-              background: "rgba(255,255,255,0.2)",
-              border: "none",
-              borderRadius: 4,
-              padding: "4px 8px",
-              color: "white",
-              cursor: "pointer",
-              marginLeft: 12,
-            }}
-          >
+          <button type="button" onClick={onRetry} className="vibe-error-retry-btn">
             Retry
           </button>
         </div>

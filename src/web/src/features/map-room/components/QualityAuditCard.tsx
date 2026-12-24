@@ -2,6 +2,7 @@ import axios from "axios";
 import { Check, ChevronDown, ChevronUp, ClipboardCopy, Gauge, Sparkles } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
+import { Disclosure } from "../../../components/ui";
 import type { FunctionComplexityUI, QualityAuditReportUI, QualityFindingUI } from "../types";
 
 interface QualityAuditCardProps {
@@ -249,158 +250,158 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
             const approved = f.status === "APPROVED";
             const color = SEVERITY_COLOR[f.severity] ?? "#94a3b8";
             return (
-              <div
+              <Disclosure
                 key={f.id}
-                style={{
-                  fontSize: 11,
-                  color: "#e2e8f0",
-                  background: "rgba(0, 0, 0, 0.2)",
-                  padding: 6,
-                  borderRadius: 6,
-                }}
+                open={open}
+                onOpenChange={(next) => setOpenId(next ? f.id : null)}
+                closeOnEscape
               >
-                <button
-                  type="button"
-                  onClick={() => setOpenId(open ? null : f.id)}
-                  aria-expanded={open}
-                  style={{
-                    all: "unset",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    width: "100%",
-                  }}
-                >
-                  <Sparkles size={13} color={approved ? "#34d399" : color} />
-                  <span style={{ color, fontWeight: 700, fontSize: 10 }}>{f.severity}</span>
-                  <span
-                    style={{
-                      fontSize: 9,
-                      padding: "1px 5px",
-                      borderRadius: 4,
-                      background: "rgba(99, 102, 241, 0.2)",
-                      color: "#c7d2fe",
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    {f.rule_id.split(":").pop() ?? f.rule_id}
-                  </span>
-                  <span
-                    style={{
-                      flex: 1,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {f.title}
-                  </span>
-                  {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                </button>
-
-                {open && (
+                {({ triggerProps, panelProps, containerProps }) => (
                   <div
+                    {...containerProps}
                     style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 6,
-                      marginTop: 6,
+                      fontSize: 11,
+                      color: "#e2e8f0",
+                      background: "rgba(0, 0, 0, 0.2)",
+                      padding: 6,
+                      borderRadius: 6,
                     }}
                   >
-                    <div style={{ color: "#cbd5e1" }}>{f.message}</div>
-                    {f.remediation_guidance && (
-                      <div style={{ color: "#93c5fd", fontSize: 10 }}>{f.remediation_guidance}</div>
-                    )}
-                    {f.non_compliant_snippet && (
-                      <pre
+                    <button {...triggerProps} className="vibe-disclosure-trigger">
+                      <Sparkles size={13} color={approved ? "#34d399" : color} />
+                      <span style={{ color, fontWeight: 700, fontSize: 10 }}>{f.severity}</span>
+                      <span
                         style={{
-                          margin: 0,
-                          color: "#fca5a5",
-                          whiteSpace: "pre-wrap",
-                          fontSize: 10,
-                          background: "rgba(0,0,0,0.3)",
-                          padding: 4,
+                          fontSize: 9,
+                          padding: "1px 5px",
                           borderRadius: 4,
+                          background: "rgba(99, 102, 241, 0.2)",
+                          color: "#c7d2fe",
+                          textTransform: "uppercase",
                         }}
                       >
-                        {f.non_compliant_snippet}
-                      </pre>
-                    )}
-                    {f.compliant_snippet && (
-                      <pre
+                        {f.rule_id.split(":").pop() ?? f.rule_id}
+                      </span>
+                      <span
                         style={{
-                          margin: 0,
-                          color: "#6ee7b7",
-                          whiteSpace: "pre-wrap",
-                          fontSize: 10,
-                          background: "rgba(0,0,0,0.3)",
-                          padding: 4,
-                          borderRadius: 4,
+                          flex: 1,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        {f.compliant_snippet}
-                      </pre>
-                    )}
-                    {approved && (f.rationale || f.tag) && (
-                      <div style={{ color: "#34d399", fontSize: 10 }}>
-                        Approved{f.tag ? ` [${f.tag}]` : ""}: {f.rationale}
-                      </div>
-                    )}
-                    <div
-                      style={{
-                        display: "flex",
-                        gap: 6,
-                        alignItems: "center",
-                        marginTop: 2,
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => copyPrompt(f)}
+                        {f.title}
+                      </span>
+                      {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    </button>
+
+                    {open && (
+                      <div
+                        {...panelProps}
                         style={{
-                          fontSize: 10,
-                          padding: "2px 6px",
                           display: "flex",
-                          alignItems: "center",
-                          gap: 4,
+                          flexDirection: "column",
+                          gap: 6,
+                          marginTop: 6,
                         }}
                       >
-                        {copiedId === f.id ? <Check size={11} /> : <ClipboardCopy size={11} />} Copy
-                        Prompt
-                      </button>
-                      {!approved && (
-                        <>
-                          <select
-                            aria-label="Disposition tag"
-                            value={tag}
-                            onChange={(e) => setTag(e.target.value)}
-                            style={{ fontSize: 10, padding: "2px 4px" }}
+                        <div style={{ color: "#cbd5e1" }}>{f.message}</div>
+                        {f.remediation_guidance && (
+                          <div style={{ color: "#93c5fd", fontSize: 10 }}>
+                            {f.remediation_guidance}
+                          </div>
+                        )}
+                        {f.non_compliant_snippet && (
+                          <pre
+                            style={{
+                              margin: 0,
+                              color: "#fca5a5",
+                              whiteSpace: "pre-wrap",
+                              fontSize: 10,
+                              background: "rgba(0,0,0,0.3)",
+                              padding: 4,
+                              borderRadius: 4,
+                            }}
                           >
-                            <option value="intentional">intentional</option>
-                            <option value="legacy">legacy</option>
-                            <option value="perf-critical">perf-critical</option>
-                          </select>
-                          <input
-                            aria-label="Approval rationale"
-                            value={rationale}
-                            onChange={(e) => setRationale(e.target.value)}
-                            style={{ flex: 1, fontSize: 10, padding: "2px 4px" }}
-                          />
+                            {f.non_compliant_snippet}
+                          </pre>
+                        )}
+                        {f.compliant_snippet && (
+                          <pre
+                            style={{
+                              margin: 0,
+                              color: "#6ee7b7",
+                              whiteSpace: "pre-wrap",
+                              fontSize: 10,
+                              background: "rgba(0,0,0,0.3)",
+                              padding: 4,
+                              borderRadius: 4,
+                            }}
+                          >
+                            {f.compliant_snippet}
+                          </pre>
+                        )}
+                        {approved && (f.rationale || f.tag) && (
+                          <div style={{ color: "#34d399", fontSize: 10 }}>
+                            Approved{f.tag ? ` [${f.tag}]` : ""}: {f.rationale}
+                          </div>
+                        )}
+                        <div
+                          style={{
+                            display: "flex",
+                            gap: 6,
+                            alignItems: "center",
+                            marginTop: 2,
+                          }}
+                        >
                           <button
                             type="button"
-                            disabled={busyId === f.id}
-                            onClick={() => approve(f)}
-                            style={{ fontSize: 10, padding: "2px 6px" }}
+                            onClick={() => copyPrompt(f)}
+                            style={{
+                              fontSize: 10,
+                              padding: "2px 6px",
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 4,
+                            }}
                           >
-                            Approve
+                            {copiedId === f.id ? <Check size={11} /> : <ClipboardCopy size={11} />}{" "}
+                            Copy Prompt
                           </button>
-                        </>
-                      )}
-                    </div>
+                          {!approved && (
+                            <>
+                              <select
+                                aria-label="Disposition tag"
+                                value={tag}
+                                onChange={(e) => setTag(e.target.value)}
+                                style={{ fontSize: 10, padding: "2px 4px" }}
+                              >
+                                <option value="intentional">intentional</option>
+                                <option value="legacy">legacy</option>
+                                <option value="perf-critical">perf-critical</option>
+                              </select>
+                              <input
+                                aria-label="Approval rationale"
+                                value={rationale}
+                                onChange={(e) => setRationale(e.target.value)}
+                                style={{ flex: 1, fontSize: 10, padding: "2px 4px" }}
+                              />
+                              <button
+                                type="button"
+                                disabled={busyId === f.id}
+                                onClick={() => approve(f)}
+                                style={{ fontSize: 10, padding: "2px 6px" }}
+                              >
+                                Approve
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
-              </div>
+              </Disclosure>
             );
           })}
         </div>
