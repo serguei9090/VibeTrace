@@ -386,11 +386,11 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
 
             {/* Incoming Callers */}
             <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-              <div style={{ fontSize: "10px", color: "#64748b", fontWeight: 600 }}>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", fontWeight: 600 }}>
                 Incoming Callers ({incomingCallers.length})
               </div>
               {incomingCallers.length === 0 ? (
-                <div style={{ fontSize: "10px", color: "#475569", fontStyle: "italic" }}>
+                <div style={{ fontSize: "10px", color: "var(--text-muted)", fontStyle: "italic" }}>
                   No incoming callers (root / entrypoint)
                 </div>
               ) : (
@@ -525,11 +525,11 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
 
             {/* Outgoing Callees */}
             <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-              <div style={{ fontSize: "10px", color: "#64748b", fontWeight: 600 }}>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", fontWeight: 600 }}>
                 Outgoing Callees ({outgoingCallees.length})
               </div>
               {outgoingCallees.length === 0 ? (
-                <div style={{ fontSize: "10px", color: "#475569", fontStyle: "italic" }}>
+                <div style={{ fontSize: "10px", color: "var(--text-muted)", fontStyle: "italic" }}>
                   Leaf node (no outgoing calls)
                 </div>
               ) : (

@@ -83,21 +83,7 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
           {data.kind}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-          {data.stepBadge && (
-            <span
-              style={{
-                background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
-                color: "#ffffff",
-                fontWeight: 700,
-                fontSize: "10px",
-                padding: "2px 7px",
-                borderRadius: "999px",
-                boxShadow: "0 2px 6px rgba(16, 185, 129, 0.4)",
-              }}
-            >
-              {data.stepBadge}
-            </span>
-          )}
+          {data.stepBadge && <span className="vibe-badge vibe-badge-step">{data.stepBadge}</span>}
           {data.splitBadge && (
             <span
               style={{
@@ -123,23 +109,13 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
           )}
           {data.securityBadge && (
             <span
-              style={{
-                background:
-                  data.securityBadge === "CRITICAL"
-                    ? "linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)"
-                    : data.securityBadge === "HIGH"
-                      ? "linear-gradient(135deg, #f97316 0%, #c2410c 100%)"
-                      : "linear-gradient(135deg, #eab308 0%, #a16207 100%)",
-                color: "#fff",
-                fontWeight: 700,
-                fontSize: "10px",
-                padding: "2px 6px",
-                borderRadius: "999px",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 2,
-                boxShadow: "0 0 8px rgba(239, 68, 68, 0.4)",
-              }}
+              className={`vibe-badge vibe-badge-security ${
+                data.securityBadge === "CRITICAL"
+                  ? "vibe-badge-critical"
+                  : data.securityBadge === "HIGH"
+                    ? "vibe-badge-high"
+                    : "vibe-badge-medium"
+              }`}
               title={`Security Finding: ${data.securityBadge}`}
             >
               🛡️ {data.securityBadge}
@@ -147,17 +123,9 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
           )}
           {data.impactBadge && (
             <span
-              style={{
-                background:
-                  data.impactBadge === "TARGET"
-                    ? "linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)"
-                    : "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
-                color: "#fff",
-                fontWeight: 700,
-                fontSize: "10px",
-                padding: "2px 7px",
-                borderRadius: "999px",
-              }}
+              className={`vibe-badge ${
+                data.impactBadge === "TARGET" ? "vibe-badge-target" : "vibe-badge-impacted"
+              }`}
             >
               {data.impactBadge}
             </span>
