@@ -49,6 +49,8 @@ def test_untrusted_repo_custom_feed_falls_back_to_default_with_warning(
         encoding="utf-8",
     )
 
+    monkeypatch.setattr(logging.getLogger("vibetrace"), "propagate", True)
+    monkeypatch.setattr(logging.getLogger("vibetrace.security.rule_sync"), "propagate", True)
     with caplog.at_level(logging.WARNING, logger="vibetrace.security.rule_sync"):
         ttl, feed_url = RuleCatalogManager.get_sync_config(repo)
 
