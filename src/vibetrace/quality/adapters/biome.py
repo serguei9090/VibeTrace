@@ -19,7 +19,10 @@ from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     extract_json_payload,
     is_local_tools_allowed,
+    normalize_finding_path,
     resolve_binary,
+    sanitize_cli_path_arg,
+    sanitize_cli_path_args,
 )
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
@@ -266,7 +269,13 @@ class BiomeAdapter(LinterSubEngine):
         """Returns True if a working Biome runner is available."""
         return self._find_runner(project_root) is not None
 
-    def _run_biome(self, args: list[str], project_root: Path) -> list[dict[str, Any]]:
+    def _run_biome(
+        self,
+        args: list[str],
+        project_root: Path,
+        *,
+        extra_flags: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """Executes Biome with SARIF output formatting and returns parsed results."""
         runner = self._find_runner(project_root)
         if not runner:
@@ -277,7 +286,10 @@ class BiomeAdapter(LinterSubEngine):
         cmd = [*runner, "lint"]
         if config_arg:
             cmd.append(config_arg)
-        cmd.extend(["--reporter=sarif", "--no-errors-on-unmatched", *args])
+        cmd.extend(["--reporter=sarif", "--no-errors-on-unmatched"])
+        if extra_flags:
+            cmd.extend(extra_flags)
+        cmd.extend(sanitize_cli_path_args(args, with_separator=True))
         try:
             res = subprocess.run(
                 cmd,
@@ -357,10 +369,7 @@ class BiomeAdapter(LinterSubEngine):
         if not uri_str:
             return None
 
-        try:
-            rel_path = Path(uri_str).relative_to(project_root).as_posix()
-        except ValueError:
-            rel_path = uri_str.lstrip("/")
+        rel_path = normalize_finding_path(uri_str, project_root).lstrip("/")
 
         region = first_loc.get("region") or {}
         start_line = int(region.get("startLine") or 1)
@@ -398,7 +407,11 @@ class BiomeAdapter(LinterSubEngine):
         except ValueError:
             rel_str = str(file_path)
 
-        results = self._run_biome(["--vcs-use-ignore-file=false", rel_str], project_root)
+        results = self._run_biome(
+            [sanitize_cli_path_arg(rel_str)],
+            project_root,
+            extra_flags=["--vcs-use-ignore-file=false"],
+        )
         findings: list[QualityFinding] = []
         for r in results:
             f = self._map_sarif_result(r, project_root)
@@ -421,16 +434,17 @@ class BiomeAdapter(LinterSubEngine):
             chunks = [[Path(".")]]
 
         findings: list[QualityFinding] = []
+        extra_flags = ["--vcs-use-ignore-file=false"] if file_list is not None else None
         for chunk in chunks:
-            args: list[str] = ["--vcs-use-ignore-file=false"] if file_list is not None else []
+            path_args: list[str] = []
             for p in chunk:
                 try:
                     rel_str = p.relative_to(project_root).as_posix()
                 except ValueError:
                     rel_str = str(p)
-                args.append(rel_str)
+                path_args.append(sanitize_cli_path_arg(rel_str))
 
-            results = self._run_biome(args, project_root)
+            results = self._run_biome(path_args, project_root, extra_flags=extra_flags)
             for r in results:
                 f = self._map_sarif_result(r, project_root)
                 if f:
@@ -458,14 +472,16 @@ class BiomeAdapter(LinterSubEngine):
             targets = [p for p in file_list if p.suffix.lower() in SUPPORTED_EXTENSIONS]
             if not targets:
                 return {"engine": "biome", "available": True, "success": True, "files_count": 0}
+            rel_targets: list[str] = []
             for p in targets:
                 try:
-                    cmd.append(p.relative_to(project_root).as_posix())
+                    rel_targets.append(p.relative_to(project_root).as_posix())
                 except ValueError:
-                    cmd.append(str(p))
+                    rel_targets.append(str(p))
+            cmd.extend(sanitize_cli_path_args(rel_targets, with_separator=True))
             count = len(targets)
         else:
-            cmd.append(".")
+            cmd.extend(["--", "."])
             count = 0
 
         try:

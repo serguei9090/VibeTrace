@@ -13,14 +13,16 @@ import {
   Sparkles,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Disclosure,
   DrawerPanel,
   IconButton,
   SearchInput,
+  StatusRegion,
   ToggleButton,
   ToggleGroup,
+  useAnnouncer,
 } from "../../../components/ui";
 import type { GraphData, RawGraphEdge, RawGraphNode } from "../types";
 import { buildFileTree } from "../utils/treeHierarchy";
@@ -80,7 +82,9 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
   const [collapsedFiles, setCollapsedFiles] = useState<Set<string>>(new Set());
   const [summaryNodes, setSummaryNodes] = useState<RawGraphNode[] | null>(null);
-  const lastFetchedKeyRef = useState(() => ({ current: "" }))[0];
+  const lastFetchedKeyRef = useRef("");
+  const { announce, clear } = useAnnouncer();
+  const prevFilterKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isOpen || !apiUrl) return;
@@ -103,7 +107,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, apiUrl, showAnonymous, lastUpdate, lastFetchedKeyRef]);
+  }, [isOpen, apiUrl, showAnonymous, lastUpdate]);
 
   const effectiveNodes = summaryNodes && summaryNodes.length > 0 ? summaryNodes : rawNodes;
 
@@ -138,6 +142,31 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
     return count;
   }, [tree]);
 
+  useEffect(() => {
+    const filterKey = `${searchTerm}|${kindFilter}|${showAnonymous}`;
+    if (!isOpen) {
+      prevFilterKeyRef.current = null;
+      return;
+    }
+    if (prevFilterKeyRef.current === null) {
+      prevFilterKeyRef.current = filterKey;
+      return;
+    }
+    if (prevFilterKeyRef.current === filterKey) {
+      return;
+    }
+    prevFilterKeyRef.current = filterKey;
+
+    if (totalVisibleCount === 0) {
+      clear("polite");
+      return;
+    }
+
+    announce(
+      `${totalVisibleCount} ${totalVisibleCount === 1 ? "symbol" : "symbols"} shown in Code Hierarchy`,
+      { politeness: "polite", debounceMs: 350 }
+    );
+  }, [isOpen, searchTerm, kindFilter, showAnonymous, totalVisibleCount, announce, clear]);
   const toggleDir = (dirPath: string) => {
     setCollapsedDirs((prev) => {
       const next = new Set(prev);
@@ -224,18 +253,23 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
 
       {/* Tree Content */}
       <div className="tree-sidebar-body">
-        {tree.length === 0 ? (
-          <div
-            style={{
-              padding: 24,
-              textAlign: "center",
-              color: "var(--text-dim)",
-              fontSize: "12px",
-            }}
-          >
-            No symbols match current filter.
-          </div>
-        ) : (
+        <StatusRegion
+          politeness="polite"
+          visuallyHidden={tree.length > 0}
+          style={
+            tree.length === 0
+              ? {
+                  padding: 24,
+                  textAlign: "center",
+                  color: "var(--text-dim)",
+                  fontSize: "12px",
+                }
+              : undefined
+          }
+        >
+          {tree.length === 0 ? "No symbols match current filter." : null}
+        </StatusRegion>
+        {tree.length > 0 &&
           tree.map((dir) => {
             const isDirCollapsed = collapsedDirs.has(dir.dirPath);
             return (
@@ -379,8 +413,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
                 )}
               </Disclosure>
             );
-          })
-        )}
+          })}
       </div>
 
       {/* Sidebar Footer Controls */}

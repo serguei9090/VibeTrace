@@ -47,9 +47,12 @@ def add_catalog(body: AddCatalogRequest) -> dict[str, Any]:
             detail="Global documentation catalogs cannot be modified over HTTP.",
         )
     root = _get_project_root()
+    root_resolved = root.resolve()
     candidate = Path(body.path)
-    resolved = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
-    if not resolved.is_relative_to(root):
+    resolved = (
+        candidate.resolve() if candidate.is_absolute() else (root_resolved / candidate).resolve()
+    )
+    if not resolved.is_relative_to(root_resolved):
         raise HTTPException(
             status_code=403,
             detail="Documentation catalog path must reside within the project root.",
@@ -98,7 +101,14 @@ def index_documentation(body: IndexCatalogRequest) -> dict[str, Any]:
     for c in cats:
         db = get_global_doc_db() if c.scope == "global" else get_local_doc_db(root)
         base_dir = Path.home() if c.scope == "global" else root
-        res = DocIndexService.index_catalog(c.name, c.paths, db, base_dir, force=body.force)
+        res = DocIndexService.index_catalog(
+            c.name,
+            c.paths,
+            db,
+            base_dir,
+            force=body.force,
+            confine_to_base=(c.scope != "global"),
+        )
         results[c.name] = res
         total_files += res["files"]
         total_chunks += res["chunks"]

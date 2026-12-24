@@ -19,7 +19,10 @@ from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     extract_json_payload,
     is_local_tools_allowed,
+    normalize_finding_path,
     resolve_binary,
+    sanitize_cli_path_arg,
+    sanitize_cli_path_args,
 )
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
@@ -119,8 +122,8 @@ class PhpStanAdapter(LinterSubEngine):
     def __init__(self, timeout_sec: float = 30.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
         self.allow_local_tools = allow_local_tools
-        self._cached_runner: list[str] | None = None
-        self._cached_fixer: list[str] | None = None
+        self._cached_runners: dict[Path, list[str]] = {}
+        self._cached_fixers: dict[Path, list[str]] = {}
 
     def _find_composer_json(self, project_root: Path) -> Path | None:
         """Locates composer.json at project root or subdirectories."""
@@ -155,27 +158,32 @@ class PhpStanAdapter(LinterSubEngine):
         return None
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
-        """Finds working PHPStan executable in workspace or system."""
-        if self._cached_runner is not None:
-            return self._cached_runner
+        """Finds working PHPStan executable in workspace or system for trusted repositories."""
+        # PHPStan evaluates phpstan.neon (including bootstrapFiles) and vendor/autoload.php
+        # inside project_root, so require explicit repository trust.
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return None
+
+        resolved_root = project_root.resolve(strict=False)
+        cached = self._cached_runners.get(resolved_root)
+        if cached is not None:
+            return cached
 
         candidates: list[list[str]] = []
         is_win = os.name == "nt"
         bat_ext = ".bat" if is_win else ""
-        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
 
-        # 1. Project local vendor/bin/phpstan (only when explicitly trusted)
-        if trusted:
-            vendor_bin = resolve_binary(
-                project_root / "vendor" / "bin" / f"phpstan{bat_ext}",
-                project_root,
-                allow_local_tools=True,
-            )
-            if vendor_bin:
-                candidates.append([vendor_bin])
+        # 1. Project local vendor/bin/phpstan
+        vendor_bin = resolve_binary(
+            project_root / "vendor" / "bin" / f"phpstan{bat_ext}",
+            project_root,
+            allow_local_tools=True,
+        )
+        if vendor_bin:
+            candidates.append([vendor_bin])
 
         # 2. System PATH
-        which_phpstan = resolve_binary("phpstan", project_root, allow_local_tools=trusted)
+        which_phpstan = resolve_binary("phpstan", project_root, allow_local_tools=True)
         if which_phpstan:
             candidates.append([which_phpstan])
 
@@ -183,28 +191,27 @@ class PhpStanAdapter(LinterSubEngine):
         user_bin = resolve_binary(
             Path.home() / ".vibetrace" / "bin" / f"phpstan{bat_ext}",
             project_root,
-            allow_local_tools=trusted,
+            allow_local_tools=True,
         )
         if user_bin:
             candidates.append([user_bin])
 
         # 4. Standalone phpstan.phar with PHP runtime
-        which_php = resolve_binary("php", project_root, allow_local_tools=trusted)
+        which_php = resolve_binary("php", project_root, allow_local_tools=True)
         if which_php:
-            phar_paths: list[Path] = []
-            if trusted:
-                phar_paths.append(project_root / ".vibetrace" / "tools" / "phpstan.phar")
-            phar_paths.append(Path.home() / ".vibetrace" / "bin" / "phpstan.phar")
+            phar_paths: list[Path] = [
+                project_root / ".vibetrace" / "tools" / "phpstan.phar",
+                Path.home() / ".vibetrace" / "bin" / "phpstan.phar",
+            ]
             for ph in phar_paths:
-                resolved_ph = resolve_binary(ph, project_root, allow_local_tools=trusted)
+                resolved_ph = resolve_binary(ph, project_root, allow_local_tools=True)
                 if resolved_ph:
                     candidates.append([which_php, resolved_ph])
 
-        # 5. Composer exec phpstan (only when explicitly trusted)
-        if trusted:
-            which_composer = resolve_binary("composer", project_root, allow_local_tools=True)
-            if which_composer:
-                candidates.append([which_composer, "exec", "phpstan", "--"])
+        # 5. Composer exec phpstan
+        which_composer = resolve_binary("composer", project_root, allow_local_tools=True)
+        if which_composer:
+            candidates.append([which_composer, "exec", "phpstan", "--"])
 
         for cand in candidates:
             try:
@@ -216,74 +223,73 @@ class PhpStanAdapter(LinterSubEngine):
                     timeout=5.0,
                 )
                 if res.returncode == 0:
-                    self._cached_runner = cand
-                    return self._cached_runner
+                    self._cached_runners[resolved_root] = cand
+                    return cand
             except (OSError, subprocess.SubprocessError):
                 continue
 
         return None
 
     def _find_fixer(self, project_root: Path) -> list[str] | None:
-        """Finds safe auto-fixer runner (Pint, PHP-CS-Fixer, phpcbf)."""
-        if self._cached_fixer is not None:
-            return self._cached_fixer
+        """Finds safe auto-fixer runner (Pint, PHP-CS-Fixer, phpcbf) for trusted repositories."""
+        # PHP fixers evaluate repository configs such as .php-cs-fixer.dist.php,
+        # so require explicit repository trust.
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return None
+
+        resolved_root = project_root.resolve(strict=False)
+        cached = self._cached_fixers.get(resolved_root)
+        if cached is not None:
+            return cached
 
         is_win = os.name == "nt"
         bat_ext = ".bat" if is_win else ""
-        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
         fixer_candidates: list[list[str]] = []
 
         # 1. Laravel Pint
-        pint_local = (
-            resolve_binary(
-                project_root / "vendor" / "bin" / f"pint{bat_ext}",
-                project_root,
-                allow_local_tools=True,
-            )
-            if trusted
-            else None
+        pint_local = resolve_binary(
+            project_root / "vendor" / "bin" / f"pint{bat_ext}",
+            project_root,
+            allow_local_tools=True,
         )
         if pint_local:
             fixer_candidates.append([pint_local])
         else:
-            which_pint = resolve_binary("pint", project_root, allow_local_tools=trusted)
+            which_pint = resolve_binary("pint", project_root, allow_local_tools=True)
             if which_pint:
                 fixer_candidates.append([which_pint])
 
         # 2. PHP-CS-Fixer
-        cs_local = (
-            resolve_binary(
-                project_root / "vendor" / "bin" / f"php-cs-fixer{bat_ext}",
-                project_root,
-                allow_local_tools=True,
-            )
-            if trusted
-            else None
+        cs_local = resolve_binary(
+            project_root / "vendor" / "bin" / f"php-cs-fixer{bat_ext}",
+            project_root,
+            allow_local_tools=True,
         )
         if cs_local:
             fixer_candidates.append([cs_local, "fix"])
         else:
-            which_cs = resolve_binary("php-cs-fixer", project_root, allow_local_tools=trusted)
+            which_cs = resolve_binary("php-cs-fixer", project_root, allow_local_tools=True)
             if which_cs:
                 fixer_candidates.append([which_cs, "fix"])
 
-        # 3. phpcbf (project-local vendor/bin/phpcbf only when trusted)
-        if trusted:
-            phpcbf_local = resolve_binary(
-                project_root / "vendor" / "bin" / f"phpcbf{bat_ext}",
-                project_root,
-                allow_local_tools=True,
-            )
-            if phpcbf_local:
-                fixer_candidates.append([phpcbf_local])
+        # 3. phpcbf
+        phpcbf_local = resolve_binary(
+            project_root / "vendor" / "bin" / f"phpcbf{bat_ext}",
+            project_root,
+            allow_local_tools=True,
+        )
+        if phpcbf_local:
+            fixer_candidates.append([phpcbf_local])
 
         for cand in fixer_candidates:
-            self._cached_fixer = cand
+            self._cached_fixers[resolved_root] = cand
             return cand
         return None
 
     def is_available(self, project_root: Path) -> bool:
-        """Returns True if PHPStan runner is found and composer.json or .php files exist."""
+        """Returns True if repo is trusted, PHPStan runner is found, and PHP files exist."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return False
         has_runner = self._find_runner(project_root) is not None
         if not has_runner:
             return False
@@ -298,11 +304,7 @@ class PhpStanAdapter(LinterSubEngine):
         project_root: Path,
     ) -> QualityFinding | None:
         """Maps a PHPStan diagnostic message to a Sonar RSPEC QualityFinding."""
-        file_path = (project_root / raw_file).resolve()
-        try:
-            rel_file = file_path.relative_to(project_root).as_posix()
-        except ValueError:
-            rel_file = str(raw_file).replace("\\", "/")
+        rel_file = normalize_finding_path(raw_file, project_root)
 
         line = int(msg_obj.get("line") or 1)
         text = str(msg_obj.get("message") or "PHPStan quality issue").strip()
@@ -407,13 +409,16 @@ class PhpStanAdapter(LinterSubEngine):
 
     def _run_phpstan(self, project_root: Path, args: list[str]) -> str:
         """Executes PHPStan process in project root."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return ""
         runner = self._find_runner(project_root)
         if not runner:
             return ""
 
         config_path = self._resolve_config_path(project_root)
         config_arg = ["-c", str(config_path)] if config_path else []
-        cmd = [*runner, "analyse", "--error-format=json", "--no-progress", *config_arg, *args]
+        safe_args = sanitize_cli_path_args(args, with_separator=True)
+        cmd = [*runner, "analyse", "--error-format=json", "--no-progress", *config_arg, *safe_args]
 
         try:
             res = subprocess.run(
@@ -456,8 +461,8 @@ class PhpStanAdapter(LinterSubEngine):
                     rel = p.relative_to(project_root).as_posix()
                 except ValueError:
                     rel = str(p).replace("\\", "/")
-                target_rel_paths.add(rel)
-                target_args.append(rel)
+                target_rel_paths.add(normalize_finding_path(rel, project_root))
+                target_args.append(sanitize_cli_path_arg(rel))
         else:
             target_args = ["."]
 
@@ -475,6 +480,8 @@ class PhpStanAdapter(LinterSubEngine):
         file_list: list[Path] | None = None,
     ) -> dict[str, Any]:
         """Applies safe code fixes using Pint, PHP-CS-Fixer, or phpcbf."""
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return {"engine": "php", "available": False, "success": False, "files_count": 0}
         fixer = self._find_fixer(project_root)
         if not fixer:
             return {"engine": "php", "available": False, "success": False, "files_count": 0}
@@ -492,7 +499,8 @@ class PhpStanAdapter(LinterSubEngine):
         else:
             targets = ["."]
 
-        cmd = [*fixer, *targets]
+        safe_targets = sanitize_cli_path_args(targets, with_separator=True)
+        cmd = [*fixer, *safe_targets]
         try:
             res = subprocess.run(
                 cmd,
