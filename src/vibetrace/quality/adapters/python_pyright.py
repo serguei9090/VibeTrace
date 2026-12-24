@@ -18,7 +18,10 @@ from typing import Any
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     is_local_tools_allowed,
+    normalize_finding_path,
     resolve_binary,
+    sanitize_cli_path_arg,
+    sanitize_cli_path_args,
 )
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 
@@ -119,7 +122,8 @@ class PyrightAdapter(LinterSubEngine):
             return []
 
         config_path = self._resolve_config_path(project_root)
-        cmd = [*runner, "--project", str(config_path), "--outputjson", *args]
+        safe_args = sanitize_cli_path_args(args, with_separator=False)
+        cmd = [*runner, "--project", str(config_path), "--outputjson", *safe_args]
 
         try:
             res = subprocess.run(
@@ -145,11 +149,8 @@ class PyrightAdapter(LinterSubEngine):
         project_root: Path,
     ) -> QualityFinding | None:
         """Translates a raw Pyright JSON diagnostic item into a QualityFinding."""
-        file_path_str = str(item.get("file") or "").replace("\\", "/")
-        try:
-            rel_path = Path(file_path_str).relative_to(project_root).as_posix()
-        except ValueError:
-            rel_path = file_path_str
+        file_path_str = str(item.get("file") or "")
+        rel_path = normalize_finding_path(file_path_str, project_root)
 
         # Skip vendor directories
         if "/.venv/" in f"/{rel_path}/" or "/node_modules/" in f"/{rel_path}/":
@@ -217,7 +218,7 @@ class PyrightAdapter(LinterSubEngine):
         """Audits a single Python file for semantic type issues."""
         if file_path.suffix.lower() != ".py":
             return []
-        items = self._run_pyright([str(file_path)], project_root)
+        items = self._run_pyright([sanitize_cli_path_arg(file_path)], project_root)
         findings: list[QualityFinding] = []
         for item in items:
             f = self._map_item_to_finding(item, project_root)
@@ -233,7 +234,7 @@ class PyrightAdapter(LinterSubEngine):
         """Audits target files or entire project root for type errors."""
         args: list[str] = []
         if file_list is not None:
-            py_files = [str(p) for p in file_list if p.suffix.lower() == ".py"]
+            py_files = [sanitize_cli_path_arg(p) for p in file_list if p.suffix.lower() == ".py"]
             if not py_files:
                 return []
             args = py_files

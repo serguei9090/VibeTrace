@@ -19,7 +19,9 @@ from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     extract_json_payload,
     is_local_tools_allowed,
+    normalize_finding_path,
     resolve_binary,
+    sanitize_cli_path_args,
 )
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
@@ -151,9 +153,9 @@ class SqlFluffAdapter(LinterSubEngine):
                     continue
             if not rel_files:
                 return []
-            cmd.extend(rel_files)
+            cmd.extend(sanitize_cli_path_args(rel_files, with_separator=True))
         else:
-            cmd.append(".")
+            cmd.extend(["--", "."])
 
         try:
             res = subprocess.run(
@@ -183,7 +185,7 @@ class SqlFluffAdapter(LinterSubEngine):
         findings: list[QualityFinding] = []
 
         for entry in entries:
-            file_path = str(entry.get("filepath", "")).replace("\\", "/")
+            file_path = normalize_finding_path(str(entry.get("filepath", "")), project_root)
             violations = entry.get("violations", [])
 
             for v in violations:
@@ -258,7 +260,13 @@ class SqlFluffAdapter(LinterSubEngine):
         if dialect:
             cmd.extend(["--dialect", dialect])
         if file_list:
-            cmd.extend([str(p.relative_to(project_root)) for p in file_list])
+            rel_files = []
+            for p in file_list:
+                try:
+                    rel_files.append(str(p.relative_to(project_root)))
+                except ValueError:
+                    rel_files.append(str(p))
+            cmd.extend(sanitize_cli_path_args(rel_files, with_separator=True))
 
         try:
             res = subprocess.run(

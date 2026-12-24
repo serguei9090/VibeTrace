@@ -15,7 +15,11 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from vibetrace.quality.adapters.base import LinterSubEngine
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    normalize_finding_path,
+    sanitize_cli_path_args,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
 
@@ -102,7 +106,7 @@ class ShellCheckAdapter(LinterSubEngine):
                     rel_files.append(str(p))
             if not rel_files:
                 return []
-            cmd.extend(rel_files)
+            cmd.extend(sanitize_cli_path_args(rel_files, with_separator=True))
         else:
             # Audit all shell files
             matches = [
@@ -112,7 +116,7 @@ class ShellCheckAdapter(LinterSubEngine):
             ]
             if not matches:
                 return []
-            cmd.extend(matches)
+            cmd.extend(sanitize_cli_path_args(matches, with_separator=True))
 
         try:
             res = subprocess.run(
@@ -134,7 +138,6 @@ class ShellCheckAdapter(LinterSubEngine):
     def parse_shellcheck_output(
         self, raw_json: str, project_root: Path | None = None
     ) -> list[QualityFinding]:
-        _ = project_root
         try:
             items = json.loads(raw_json)
             if not isinstance(items, list):
@@ -145,7 +148,7 @@ class ShellCheckAdapter(LinterSubEngine):
         findings: list[QualityFinding] = []
 
         for item in items:
-            file_path = str(item.get("file", "")).replace("\\", "/")
+            file_path = normalize_finding_path(str(item.get("file", "")), project_root)
             line = int(item.get("line") or 1)
             end_line = int(item.get("endLine") or line)
             code = int(item.get("code") or 0)

@@ -19,7 +19,10 @@ from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     extract_json_payload,
     is_local_tools_allowed,
+    normalize_finding_path,
     resolve_binary,
+    sanitize_cli_path_arg,
+    sanitize_cli_path_args,
 )
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
@@ -301,11 +304,7 @@ class PhpStanAdapter(LinterSubEngine):
         project_root: Path,
     ) -> QualityFinding | None:
         """Maps a PHPStan diagnostic message to a Sonar RSPEC QualityFinding."""
-        file_path = (project_root / raw_file).resolve()
-        try:
-            rel_file = file_path.relative_to(project_root).as_posix()
-        except ValueError:
-            rel_file = str(raw_file).replace("\\", "/")
+        rel_file = normalize_finding_path(raw_file, project_root)
 
         line = int(msg_obj.get("line") or 1)
         text = str(msg_obj.get("message") or "PHPStan quality issue").strip()
@@ -418,7 +417,8 @@ class PhpStanAdapter(LinterSubEngine):
 
         config_path = self._resolve_config_path(project_root)
         config_arg = ["-c", str(config_path)] if config_path else []
-        cmd = [*runner, "analyse", "--error-format=json", "--no-progress", *config_arg, *args]
+        safe_args = sanitize_cli_path_args(args, with_separator=True)
+        cmd = [*runner, "analyse", "--error-format=json", "--no-progress", *config_arg, *safe_args]
 
         try:
             res = subprocess.run(
@@ -461,8 +461,8 @@ class PhpStanAdapter(LinterSubEngine):
                     rel = p.relative_to(project_root).as_posix()
                 except ValueError:
                     rel = str(p).replace("\\", "/")
-                target_rel_paths.add(rel)
-                target_args.append(rel)
+                target_rel_paths.add(normalize_finding_path(rel, project_root))
+                target_args.append(sanitize_cli_path_arg(rel))
         else:
             target_args = ["."]
 
@@ -499,7 +499,8 @@ class PhpStanAdapter(LinterSubEngine):
         else:
             targets = ["."]
 
-        cmd = [*fixer, *targets]
+        safe_targets = sanitize_cli_path_args(targets, with_separator=True)
+        cmd = [*fixer, *safe_targets]
         try:
             res = subprocess.run(
                 cmd,
