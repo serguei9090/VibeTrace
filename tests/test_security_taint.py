@@ -702,3 +702,199 @@ def test_high_fanout_dead_end_callers_do_not_drop_taint_path(tmp_path: Path) -> 
     f = next(x for x in report.findings if x.cwe_id == "CWE-78" and x.file_path == "fanout.py")
     assert f.category == FindingCategory.TAINT_REACHABILITY
     assert f.metadata["taint_path"] == ["unsafe_ep", "sink_fn"]
+
+
+def test_enclosing_node_id_nested_ties_missing_bounds_and_windows_path() -> None:
+    """Verifies indexed and fallback _enclosing_node_id match on edge cases."""
+    from vibetrace.security.models import SecurityFinding
+    from vibetrace.security.taint_engine import _CONTAINER_KINDS, TaintEngine
+
+    nodes = {
+        "outer": {
+            "id": "outer",
+            "kind": "function",
+            "file_path": "src/api/routes.py",
+            "start_line": 1,
+            "end_line": 50,
+        },
+        "inner_first": {
+            "id": "inner_first",
+            "kind": "method",
+            "file_path": "src/api/routes.py",
+            "start_line": 10,
+            "end_line": 20,
+        },
+        "inner_tie": {
+            "id": "inner_tie",
+            "kind": "function",
+            "file_path": "src/api/routes.py",
+            "start_line": 10,
+            "end_line": 20,
+        },
+        "class_narrower": {
+            "id": "class_narrower",
+            "kind": "class",
+            "file_path": "src/api/routes.py",
+            "start_line": 14,
+            "end_line": 16,
+        },
+        "missing_start": {
+            "id": "missing_start",
+            "kind": "function",
+            "file_path": "src/api/routes.py",
+            "start_line": None,
+            "end_line": 20,
+        },
+        "missing_end": {
+            "id": "missing_end",
+            "kind": "function",
+            "file_path": "src/api/routes.py",
+            "start_line": 10,
+            "end_line": None,
+        },
+        "missing_path": {
+            "id": "missing_path",
+            "kind": "function",
+            "file_path": None,
+            "start_line": 10,
+            "end_line": 20,
+        },
+        "other_file": {
+            "id": "other_file",
+            "kind": "endpoint",
+            "file_path": "src/api/other.py",
+            "start_line": 14,
+            "end_line": 16,
+        },
+    }
+    containers_by_file: dict[str, list[tuple[str, int, int]]] = {}
+    for nid, n in nodes.items():
+        if (
+            n["kind"] in _CONTAINER_KINDS
+            and n["file_path"] is not None
+            and n["start_line"] is not None
+            and n["end_line"] is not None
+        ):
+            containers_by_file.setdefault(n["file_path"], []).append(
+                (nid, n["start_line"], n["end_line"])
+            )
+
+    def _finding(file_path: str, line: int) -> SecurityFinding:
+        return SecurityFinding(
+            id="f1",
+            rule_id="py:CWE-78",
+            cwe_id="CWE-78",
+            category=FindingCategory.AST_PATTERN,
+            severity=Severity.HIGH,
+            title="cmd",
+            message="cmd",
+            file_path=file_path,
+            start_line=line,
+            end_line=line,
+            code_hash="h1",
+        )
+
+    # Nested span + equal-span tie-breaking + Windows-style path normalization
+    win_finding = _finding(r"src\api\routes.py", 15)
+    assert TaintEngine._enclosing_node_id(nodes, win_finding) == "inner_first"
+    assert (
+        TaintEngine._enclosing_node_id(nodes, win_finding, containers_by_file=containers_by_file)
+        == "inner_first"
+    )
+
+    # Outer span outside inner bounds
+    outer_finding = _finding("src/api/routes.py", 35)
+    assert TaintEngine._enclosing_node_id(nodes, outer_finding) == "outer"
+    assert (
+        TaintEngine._enclosing_node_id(nodes, outer_finding, containers_by_file=containers_by_file)
+        == "outer"
+    )
+
+    # Missing file returns None without falling back
+    miss_finding = _finding("src/api/missing.py", 15)
+    assert TaintEngine._enclosing_node_id(nodes, miss_finding) is None
+    assert (
+        TaintEngine._enclosing_node_id(nodes, miss_finding, containers_by_file=containers_by_file)
+        is None
+    )
+
+
+def test_taint_analyze_evaluates_is_source_at_most_once_per_node(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verifies TaintEngine.analyze precomputes source_ids instead of calling _is_source in BFS."""
+    from vibetrace.security import taint_engine
+    from vibetrace.security.models import SecurityFinding
+    from vibetrace.security.taint_engine import TaintEngine
+
+    db = IndexerDB(str(tmp_path / "is_source_once.db"))
+    # Build a diamond call graph with multiple sinks sharing callers and entry points
+    db.upsert_node(_node("ep1", "ep1", 1, 5, decorators=['@app.post("/a")']))
+    db.upsert_node(_node("ep2", "ep2", 6, 10, decorators=['@app.get("/b")']))
+    db.upsert_node(_node("mid1", "mid1", 11, 15))
+    db.upsert_node(_node("mid2", "mid2", 16, 20))
+    db.upsert_node(_node("sink1", "sink1", 21, 25))
+    db.upsert_node(_node("sink2", "sink2", 26, 30))
+
+    for src, dst in [
+        ("ep1", "mid1"),
+        ("ep1", "mid2"),
+        ("ep2", "mid1"),
+        ("ep2", "mid2"),
+        ("mid1", "sink1"),
+        ("mid2", "sink1"),
+        ("mid1", "sink2"),
+        ("mid2", "sink2"),
+    ]:
+        db.upsert_edge(Edge(from_node_id=src, to_node_id=dst, relation_type="calls"))
+
+    findings = [
+        SecurityFinding(
+            id=f"f{i}",
+            rule_id="py:CWE-78",
+            cwe_id="CWE-78",
+            category=FindingCategory.AST_PATTERN,
+            severity=Severity.HIGH,
+            title="cmd",
+            message="cmd",
+            file_path="app.py",
+            start_line=22 if i % 2 == 0 else 27,
+            end_line=22 if i % 2 == 0 else 27,
+            code_hash=f"h{i}",
+        )
+        for i in range(10)
+    ]
+
+    calls = 0
+    orig_is_source = taint_engine._is_source
+
+    def counting_is_source(kind: str, decorators_json: str | None) -> bool:
+        nonlocal calls
+        calls += 1
+        return orig_is_source(kind, decorators_json)
+
+    monkeypatch.setattr(taint_engine, "_is_source", counting_is_source)
+
+    results = TaintEngine.analyze(db, findings)
+    assert all(f.category == FindingCategory.TAINT_REACHABILITY for f in results)
+    assert calls <= 6
+
+
+def test_paths_from_sources_parity_with_and_without_source_ids() -> None:
+    """Verifies _paths_from_sources and _path_from_source match with/without source_ids."""
+    from vibetrace.security.taint_engine import SANITIZERS, TaintEngine
+
+    nodes = {
+        "ep": {"id": "ep", "name": "entry", "kind": "endpoint", "decorators": None},
+        "mid": {"id": "mid", "name": "helper", "kind": "function", "decorators": None},
+        "sink": {"id": "sink", "name": "sink", "kind": "function", "decorators": None},
+    }
+    callers = {"sink": ["mid"], "mid": ["ep"]}
+    source_ids = {"ep"}
+
+    assert TaintEngine._paths_from_sources(
+        nodes, callers, "sink", SANITIZERS
+    ) == TaintEngine._paths_from_sources(nodes, callers, "sink", SANITIZERS, source_ids=source_ids)
+    assert TaintEngine._path_from_source(
+        nodes, callers, "sink", SANITIZERS
+    ) == TaintEngine._path_from_source(nodes, callers, "sink", SANITIZERS, source_ids=source_ids)
