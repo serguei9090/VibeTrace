@@ -3,7 +3,14 @@ import axios from "axios";
 import { ArrowRight, Bookmark, GitBranch, GitFork, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { IconButton, LabeledField, ToggleButton, ToggleGroup } from "../../../components/ui";
+import {
+  IconButton,
+  LabeledField,
+  StatusRegion,
+  ToggleButton,
+  ToggleGroup,
+  useAnnouncer,
+} from "../../../components/ui";
 import type {
   RawGraphNode,
   ReachableSymbolsResponse,
@@ -41,6 +48,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
   const [selectedSavedId, setSelectedSavedId] = useState<string>("");
   const [showSavePrompt, setShowSavePrompt] = useState(false);
   const [saveName, setSaveName] = useState("");
+  const { announce } = useAnnouncer();
 
   const symbolOptions = useMemo(
     () =>
@@ -58,22 +66,39 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
       return;
     }
 
+    let cancelled = false;
+    const trimmedFrom = fromSymbol.trim();
+
     const timer = setTimeout(async () => {
       setIsFetchingReachable(true);
       try {
         const res = await axios.get<ReachableSymbolsResponse>(`${apiUrl}/api/reachable`, {
-          params: { from_symbol: fromSymbol.trim(), max_depth: 8 },
+          params: { from_symbol: trimmedFrom, max_depth: 8 },
         });
-        setReachableSymbols(res.data.reachable_symbols || []);
+        if (!cancelled) {
+          const symbols = res.data.reachable_symbols || [];
+          setReachableSymbols(symbols);
+          announce(
+            `${symbols.length} reachable ${symbols.length === 1 ? "symbol" : "symbols"} from ${trimmedFrom}`,
+            { politeness: "polite", debounceMs: 350 }
+          );
+        }
       } catch {
-        setReachableSymbols([]);
+        if (!cancelled) {
+          setReachableSymbols([]);
+        }
       } finally {
-        setIsFetchingReachable(false);
+        if (!cancelled) {
+          setIsFetchingReachable(false);
+        }
       }
     }, 250);
 
-    return () => clearTimeout(timer);
-  }, [fromSymbol, onlyReachable, apiUrl]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [fromSymbol, onlyReachable, apiUrl, announce]);
 
   const toOptions = useMemo(() => {
     if (onlyReachable && reachableSymbols.length > 0) {
@@ -479,7 +504,13 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
         </form>
       )}
 
-      {traceError && <div style={{ fontSize: "11px", color: "#f87171" }}>{traceError}</div>}
+      <StatusRegion
+        politeness="assertive"
+        visuallyHidden={!traceError}
+        style={traceError ? { fontSize: "11px", color: "#f87171" } : undefined}
+      >
+        {traceError || null}
+      </StatusRegion>
 
       {/* Multi-Route Selector Tabs */}
       {activeTrace?.paths && activeTrace.paths.length > 1 && (
@@ -558,27 +589,35 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
         </div>
       )}
 
-      {activeTrace?.found && (
-        <div
-          style={{
-            fontSize: "11px",
-            color: "#6ee7b7",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
-          <strong>{activeTrace.hops.length} hop(s):</strong>
-          {activeTrace.hops.map((hop) => (
-            <span key={`${hop.step_index}-${hop.from_node.id}-${hop.to_node.id}`}>
-              #{hop.step_index} {hop.from_node.qualified_name || hop.from_node.name}
-              {hop.call_line ? `:L${hop.call_line}` : ""} →{" "}
-              {hop.to_node.qualified_name || hop.to_node.name}
-            </span>
-          ))}
-        </div>
-      )}
+      <StatusRegion
+        politeness="polite"
+        visuallyHidden={!activeTrace?.found}
+        style={
+          activeTrace?.found
+            ? {
+                fontSize: "11px",
+                color: "#6ee7b7",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+              }
+            : undefined
+        }
+      >
+        {activeTrace?.found && (
+          <>
+            <strong>{activeTrace.hops.length} hop(s):</strong>
+            {activeTrace.hops.map((hop) => (
+              <span key={`${hop.step_index}-${hop.from_node.id}-${hop.to_node.id}`}>
+                #{hop.step_index} {hop.from_node.qualified_name || hop.from_node.name}
+                {hop.call_line ? `:L${hop.call_line}` : ""} →{" "}
+                {hop.to_node.qualified_name || hop.to_node.name}
+              </span>
+            ))}
+          </>
+        )}
+      </StatusRegion>
     </Panel>
   );
 };

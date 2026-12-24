@@ -962,3 +962,395 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
     await verifyTabFocusAcrossApp("Forced-colors mode");
   });
 });
+
+test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
+  test("mounts persistent empty polite and assertive root announcers on initial load and announces WebGPU keyboard nav", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Persistent root announcer containers exist from initial load and start empty
+    const politeAnnouncer = page.locator('[data-announcer="polite"]');
+    const assertiveAnnouncer = page.locator('[data-announcer="assertive"]');
+    await expect(politeAnnouncer).toHaveCount(1);
+    await expect(assertiveAnnouncer).toHaveCount(1);
+    await expect(politeAnnouncer).toHaveAttribute("role", "status");
+    await expect(politeAnnouncer).toHaveAttribute("aria-live", "polite");
+    await expect(politeAnnouncer).toHaveAttribute("aria-atomic", "true");
+    await expect(politeAnnouncer).toHaveClass(/sr-only/);
+    await expect(politeAnnouncer).toHaveText("");
+
+    await expect(assertiveAnnouncer).toHaveAttribute("role", "alert");
+    await expect(assertiveAnnouncer).toHaveAttribute("aria-live", "assertive");
+    await expect(assertiveAnnouncer).toHaveAttribute("aria-atomic", "true");
+    await expect(assertiveAnnouncer).toHaveClass(/sr-only/);
+    await expect(assertiveAnnouncer).toHaveText("");
+
+    // AgentRadarBadge mounts a pre-mounted polite status region next to Follow AI Agent
+    const followAgentBtn = page.getByRole("button", { name: "Follow AI Agent" });
+    const radarStatus = followAgentBtn.locator("xpath=following-sibling::span[@role='status']");
+    await expect(radarStatus).toHaveCount(1);
+    await expect(radarStatus).toHaveAttribute("aria-live", "polite");
+    await expect(radarStatus).toHaveAttribute("aria-atomic", "true");
+
+    // WebGPUCanvas keyboard navigation announces via root polite announcer (no duplicate local live region)
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await expect(politeAnnouncer).toContainText("App, function, 1 of 3");
+    await page.keyboard.press("ArrowRight");
+    await expect(politeAnnouncer).toContainText("CodeInspectorDrawer, function, 2 of 3");
+  });
+
+  test("announces StatusOverlays loading politely and graph fetch errors assertively without moving focus", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    let releaseGraph!: () => void;
+    const graphGate = new Promise<void>((resolve) => {
+      releaseGraph = resolve;
+    });
+
+    await page.route("**/api/graph**", async (route) => {
+      await graphGate;
+      await route.fulfill({ status: 500, json: { detail: "Graph service unavailable" } });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Polite loading StatusRegion while graph fetch is pending
+    const loadingStatus = page.locator('[role="status"]').filter({
+      hasText: "Syncing VibeTrace...",
+    });
+    await expect(loadingStatus).toBeVisible();
+    await expect(loadingStatus).toHaveAttribute("aria-live", "polite");
+    await expect(loadingStatus).toHaveAttribute("aria-atomic", "true");
+
+    // Resolve with error -> assertive root announcer announces error, Retry button visible
+    releaseGraph();
+    const assertiveAnnouncer = page.locator('[data-announcer="assertive"]');
+    await expect(assertiveAnnouncer).toContainText("Error:");
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry" })).not.toBeFocused();
+  });
+
+  test("debounces TreeSidebar filter counts and exposes polite empty state StatusRegion", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
+    if ((await sidebarToggle.getAttribute("aria-pressed")) !== "true") {
+      await sidebarToggle.click();
+    }
+
+    const politeAnnouncer = page.locator('[data-announcer="polite"]');
+    const treeFilter = page.getByLabel("Filter files or symbols");
+
+    // Track mutations on the polite announcer to confirm rapid typing only announces settled count
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-announcer="polite"]');
+      (window as unknown as { __announcements: string[] }).__announcements = [];
+      if (!el) return;
+      const observer = new MutationObserver(() => {
+        const text = (el.textContent || "").trim();
+        if (text) {
+          (window as unknown as { __announcements: string[] }).__announcements.push(text);
+        }
+      });
+      observer.observe(el, { childList: true, characterData: true, subtree: true });
+    });
+
+    // Rapidly type "A", "Ap", "App" within debounce window
+    await treeFilter.fill("A");
+    await page.waitForTimeout(50);
+    await treeFilter.fill("Ap");
+    await page.waitForTimeout(50);
+    await treeFilter.fill("App");
+
+    await expect(politeAnnouncer).toHaveText("1 symbol shown in Code Hierarchy");
+    const announcements = await page.evaluate(
+      () => (window as unknown as { __announcements: string[] }).__announcements
+    );
+    expect(announcements).toEqual(["1 symbol shown in Code Hierarchy"]);
+
+    // Non-matching filter shows polite empty-state StatusRegion
+    await treeFilter.fill("nonexistent_symbol_xyz");
+    const emptyStatus = page.locator('[role="status"]').filter({
+      hasText: "No symbols match current filter.",
+    });
+    await expect(emptyStatus).toBeVisible();
+    await expect(emptyStatus).toHaveAttribute("aria-live", "polite");
+    await expect(emptyStatus).toHaveAttribute("aria-atomic", "true");
+  });
+
+  test("announces TracePathBar reachable counts, assertive traceError, and polite hop summary", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    let traceShouldFail = true;
+    await page.route("**/api/trace**", async (route) => {
+      if (traceShouldFail) {
+        await route.fulfill({
+          json: {
+            found: false,
+            from_symbol: "src.App",
+            to_symbol: "missing.Symbol",
+            node_ids: [],
+            hops: [],
+          },
+        });
+      } else {
+        await route.fulfill({
+          json: {
+            found: true,
+            from_symbol: "src.App",
+            to_symbol: "src.CodeInspectorDrawer",
+            node_ids: ["node-app", "node-drawer"],
+            hops: [
+              {
+                step_index: 1,
+                from_node: mockNodes[0],
+                to_node: mockNodes[1],
+                call_line: 80,
+              },
+            ],
+            paths: [],
+            split_points: [],
+          },
+        });
+      }
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const politeAnnouncer = page.locator('[data-announcer="polite"]');
+    await page.getByLabel("From symbol").fill("src.App");
+    await expect(politeAnnouncer).toContainText("1 reachable symbol from src.App");
+
+    // Failed trace renders assertive role="alert" StatusRegion
+    await page.getByLabel("To symbol").fill("missing.Symbol");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+    const traceAlert = page.locator('[role="alert"]').filter({
+      hasText: "No execution path found between 'src.App' and 'missing.Symbol'.",
+    });
+    await expect(traceAlert).toBeVisible();
+    await expect(traceAlert).toHaveAttribute("aria-live", "assertive");
+    await expect(traceAlert).toHaveAttribute("aria-atomic", "true");
+
+    // Successful trace renders polite role="status" hop summary
+    traceShouldFail = false;
+    await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+    const hopStatus = page.locator('[role="status"]').filter({ hasText: "1 hop(s):" });
+    await expect(hopStatus).toBeVisible();
+    await expect(hopStatus).toHaveAttribute("aria-live", "polite");
+    await expect(hopStatus).toHaveAttribute("aria-atomic", "true");
+  });
+
+  test("announces VibeBundleButton packing/copied states, CodeInspectorDrawer loading/errors, and CallerGuardBadge loading", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    let releaseSource!: () => void;
+    const sourceGate = new Promise<void>((resolve) => {
+      releaseSource = resolve;
+    });
+    let releaseGuard!: () => void;
+    const guardGate = new Promise<void>((resolve) => {
+      releaseGuard = resolve;
+    });
+    let releaseBundle!: () => void;
+    const bundleGate = new Promise<void>((resolve) => {
+      releaseBundle = resolve;
+    });
+
+    await page.route("**/api/source**", async (route) => {
+      await sourceGate;
+      await route.fulfill({ status: 500, json: { detail: "Source file unreadable" } });
+    });
+
+    await page.route("**/api/vibe/guard**", async (route) => {
+      await guardGate;
+      await route.fulfill({
+        json: {
+          found: true,
+          symbol: "App",
+          total_callers: 0,
+          callers: [],
+          safety_advisory: "Safe",
+        },
+      });
+    });
+
+    await page.route("**/api/vibe/bundle**", async (route) => {
+      await bundleGate;
+      await route.fulfill({
+        json: {
+          intent: "App",
+          target_symbol: "App",
+          token_budget: 1500,
+          estimated_tokens: 420,
+          formatted_prompt: "# Vibe Bundle for App",
+        },
+      });
+    });
+
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async () => undefined,
+        },
+        configurable: true,
+      });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Open CodeInspectorDrawer via WebGPU keyboard navigator
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await page.keyboard.press("Enter");
+
+    // Polite loading StatusRegions in CodeInspectorDrawer and CallerGuardBadge
+    const sourceLoading = page
+      .locator('[role="status"]')
+      .filter({ hasText: "Loading source slice..." });
+    await expect(sourceLoading).toBeVisible();
+    await expect(sourceLoading).toHaveAttribute("aria-live", "polite");
+
+    const guardLoading = page
+      .locator('[role="status"]')
+      .filter({ hasText: "Checking caller guard..." });
+    await expect(guardLoading).toBeVisible();
+    await expect(guardLoading).toHaveAttribute("aria-live", "polite");
+
+    // Release guard & source -> assertive role="alert" for source error
+    releaseGuard();
+    releaseSource();
+    const sourceError = page.locator('[role="alert"]').filter({
+      hasText: "Source file unreadable",
+    });
+    await expect(sourceError).toBeVisible();
+    await expect(sourceError).toHaveAttribute("aria-live", "assertive");
+    await expect(sourceError).toHaveAttribute("aria-atomic", "true");
+
+    // Activate VibeBundleButton -> announces packing then copied confirmation with token count
+    const politeAnnouncer = page.locator('[data-announcer="polite"]');
+    const copyBundleBtn = page.getByRole("button", { name: /Copy Vibe Bundle/i });
+    await copyBundleBtn.click();
+    await expect(politeAnnouncer).toHaveText("Packing Vibe Bundle...");
+
+    releaseBundle();
+    await expect(politeAnnouncer).toHaveText("Copied Vibe Bundle (420 tokens)");
+  });
+
+  test("exposes polite and assertive StatusRegions in Docs and Quality Gate workspaces", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    let releaseCatalogs!: () => void;
+    const catalogsGate = new Promise<void>((resolve) => {
+      releaseCatalogs = resolve;
+    });
+    let releaseReview!: () => void;
+    const reviewGate = new Promise<void>((resolve) => {
+      releaseReview = resolve;
+    });
+
+    await page.route("**/api/docs/catalogs**", async (route) => {
+      await catalogsGate;
+      await route.fulfill({ json: [] });
+    });
+
+    await page.route("**/api/docs/search**", async (route) => {
+      await route.fulfill({ json: [] });
+    });
+
+    await page.route("**/api/review**", async (route) => {
+      await reviewGate;
+      await route.fulfill({
+        json: {
+          passed: false,
+          scope: "changed",
+          changed_files: ["src/web/src/App.tsx"],
+          unapproved_security_count: 0,
+          modified_security_count: 0,
+          total_security_count: 0,
+          new_splits_count: 1,
+          modified_splits_count: 0,
+          total_splits_count: 1,
+          approved_splits_count: 0,
+          modified_symbols_with_callers: 0,
+          all_splits: [
+            {
+              node_id: "node-app",
+              symbol: "App",
+              qualified_name: "src.App",
+              file_path: "src/web/src/App.tsx",
+              start_line: 31,
+              end_line: 120,
+              code_hash: "abcdef12",
+              branches_count: 2,
+              status: "NEW_UNAPPROVED",
+            },
+          ],
+          all_security_findings: [],
+          actions_required: [],
+        },
+      });
+    });
+
+    await page.route("**/api/splits/approve**", async (route) => {
+      await route.fulfill({ status: 500, json: { detail: "Approval backend error" } });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Quality Gate: polite loading panel, then assertive actionError alert
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    const scanStatus = page.locator('[role="status"]').filter({
+      hasText: "Running Unified AI Quality Gate scan...",
+    });
+    await expect(scanStatus).toBeVisible();
+    await expect(scanStatus).toHaveAttribute("aria-live", "polite");
+    await expect(scanStatus).toHaveAttribute("aria-atomic", "true");
+
+    releaseReview();
+    await page.getByRole("tab", { name: /Architectural Splits/i }).click();
+    await page.getByRole("button", { name: "Approve Baseline" }).click();
+    const dashboardAlert = page.locator('[role="alert"]').filter({
+      hasText: "Request failed with status code 500",
+    });
+    await expect(dashboardAlert).toBeVisible();
+    await expect(dashboardAlert).toHaveAttribute("aria-live", "assertive");
+    await expect(dashboardAlert).toHaveAttribute("aria-atomic", "true");
+
+    // Docs workspace: polite catalog loading status and empty search status
+    await page.getByRole("tab", { name: "Docs" }).click();
+    const catalogsLoading = page.locator('[role="status"]').filter({
+      hasText: "Loading catalogs...",
+    });
+    await expect(catalogsLoading).toBeVisible();
+    await expect(catalogsLoading).toHaveAttribute("aria-live", "polite");
+
+    releaseCatalogs();
+    const emptyDocsStatus = page.locator('[role="status"]').filter({
+      hasText: 'No documentation chunks matched "architecture" in ALL scope.',
+    });
+    await expect(emptyDocsStatus).toBeVisible();
+    await expect(emptyDocsStatus).toHaveAttribute("aria-live", "polite");
+    await expect(emptyDocsStatus).toHaveAttribute("aria-atomic", "true");
+  });
+});

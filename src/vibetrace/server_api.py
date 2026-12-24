@@ -534,6 +534,14 @@ def get_security_audit_endpoint(
     image_tag: str | None = Query(default=None),
 ):
     """Audits codebase and dependencies for security flaws against .vibetrace/security.toml."""
+    if image_tag is not None:
+        from vibetrace.security.adapters.trivy import validate_image_tag
+
+        try:
+            image_tag = validate_image_tag(image_tag)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     from vibetrace.security.service import SecurityService
 
     report = SecurityService.audit_project(

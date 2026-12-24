@@ -144,6 +144,11 @@ class SecurityService:
         image_tag: str | None = None,
     ) -> SecurityAuditReport:
         """Runs AST security scanner and lockfile CVE checks, then applies Git baseline."""
+        if image_tag is not None:
+            from vibetrace.security.adapters.trivy import validate_image_tag
+
+            image_tag = validate_image_tag(image_tag)
+
         from vibetrace.indexer.git_utils import resolve_git_audit_scope
 
         scope_mode, scope_note, effective_file_list, empty_fast_exit = resolve_git_audit_scope(

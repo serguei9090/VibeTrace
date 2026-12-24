@@ -252,3 +252,110 @@ def test_cmd_serve_generates_default_token_and_tracks_non_loopback_host(
     assert captured_env["token"] is not None
     assert len(captured_env["token"]) >= 32
     assert captured_env["bind_host"] == "192.168.1.50"
+
+
+@pytest.mark.parametrize(
+    "bad_image_tag",
+    [
+        "--output=/tmp/trivy_canary.sarif",
+        "-c",
+        " --output=/tmp/trivy_canary.sarif",
+        "",
+        "   ",
+        "alpine:3.19 --output=/tmp/trivy_canary.sarif",
+        "alpine:3.19\n--output=/tmp/trivy_canary.sarif",
+        "repo/../secret:latest",
+    ],
+)
+def test_security_audit_endpoint_rejects_invalid_image_tag(
+    monkeypatch, tmp_path: Path, bad_image_tag: str
+):
+    """GET /api/security/audit rejects option-like or malformed image_tag without invoking Trivy."""
+    monkeypatch.setenv("VIBETRACE_API_TOKEN", "inert-test-token-value")
+    monkeypatch.setattr(server_api, "project_root", tmp_path)
+    client = TestClient(app, base_url="http://127.0.0.1")
+
+    with patch("vibetrace.security.adapters.trivy.subprocess.run") as mock_run:
+        resp = client.get(
+            "/api/security/audit",
+            params={
+                "image_tag": bad_image_tag,
+                "skip_deps": "true",
+                "no_taint": "true",
+                "skip_semgrep": "true",
+            },
+            headers=_auth_headers("inert-test-token-value"),
+        )
+
+    assert resp.status_code in (400, 422)
+    mock_run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "valid_image_tag",
+    [
+        "alpine:3.19",
+        "ghcr.io/org/app:v1.2",
+        "localhost:5000/app:latest",
+        "repo/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    ],
+)
+def test_security_audit_endpoint_accepts_valid_image_tag_and_uses_option_separator(
+    monkeypatch, tmp_path: Path, valid_image_tag: str
+):
+    """GET /api/security/audit accepts valid OCI image tags and passes '--' before image_tag."""
+    monkeypatch.setenv("VIBETRACE_API_TOKEN", "inert-test-token-value")
+    monkeypatch.setattr(server_api, "project_root", tmp_path)
+    monkeypatch.setattr("vibetrace.security.adapters.trivy.shutil.which", lambda cmd: "trivy")
+
+    captured_cmds: list[list[str]] = []
+
+    class _MockCompletedProcess:
+        stdout = ""
+        stderr = ""
+        returncode = 0
+
+    def _fake_run(cmd, *args, **kwargs):
+        captured_cmds.append(list(cmd))
+        return _MockCompletedProcess()
+
+    monkeypatch.setattr("vibetrace.security.adapters.trivy.subprocess.run", _fake_run)
+    client = TestClient(app, base_url="http://127.0.0.1")
+
+    resp = client.get(
+        "/api/security/audit",
+        params={
+            "image_tag": valid_image_tag,
+            "skip_deps": "true",
+            "no_taint": "true",
+            "skip_semgrep": "true",
+        },
+        headers=_auth_headers("inert-test-token-value"),
+    )
+
+    assert resp.status_code == 200
+    trivy_cmds = [cmd for cmd in captured_cmds if cmd and cmd[0] == "trivy"]
+    assert len(trivy_cmds) == 1
+    cmd = trivy_cmds[0]
+    assert "--" in cmd
+    sep_idx = cmd.index("--")
+    assert cmd[sep_idx + 1] == valid_image_tag
+
+
+def test_security_audit_endpoint_allows_omitted_image_tag(monkeypatch, tmp_path: Path):
+    """GET /api/security/audit handles omitted image_tag cleanly without validation errors."""
+    monkeypatch.setenv("VIBETRACE_API_TOKEN", "inert-test-token-value")
+    monkeypatch.setattr(server_api, "project_root", tmp_path)
+    client = TestClient(app, base_url="http://127.0.0.1")
+
+    resp = client.get(
+        "/api/security/audit",
+        params={
+            "skip_deps": "true",
+            "no_taint": "true",
+            "skip_semgrep": "true",
+            "skip_trivy": "true",
+        },
+        headers=_auth_headers("inert-test-token-value"),
+    )
+    assert resp.status_code == 200

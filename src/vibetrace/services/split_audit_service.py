@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -66,31 +67,84 @@ class SplitAuditReport(BaseModel):
     oversized_files: list[OversizedFileSplit] = Field(default_factory=list)
 
 
+FileLinesCache = dict[str, list[str] | None]
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+
+@dataclass
+class _CallerSplitAccumulator:
+    """In-memory accumulator for grouping outgoing branches per caller node."""
+
+    symbol: str
+    qualified_name: str
+    file_path: str
+    start_line: int | None
+    end_line: int | None
+    distinct_targets: set[str] = field(default_factory=set)
+    target_files: set[str] = field(default_factory=set)
+    branches: list[BranchDetail] = field(default_factory=list)
+
+
+def _normalize_rel_path(file_path: str) -> str:
+    """Normalizes a relative file path to POSIX separators without leading slashes."""
+    return file_path.replace("\\", "/").lstrip("/")
+
+
+def _get_file_lines(
+    file_path: str,
+    project_root: Path,
+    file_lines_cache: FileLinesCache | None = None,
+    *,
+    resolved_root: Path | None = None,
+) -> list[str] | None:
+    """Reads and caches UTF-8 source lines for a file under project_root.
+
+    Returns None when the path escapes project_root, does not exist as a file,
+    or cannot be read.
+    """
+    clean_path = _normalize_rel_path(file_path)
+    if file_lines_cache is not None and clean_path in file_lines_cache:
+        return file_lines_cache[clean_path]
+
+    root = resolved_root if resolved_root is not None else project_root.resolve()
+    try:
+        abs_file = (root / clean_path).resolve()
+        if not abs_file.is_relative_to(root) or not abs_file.is_file():
+            lines = None
+        else:
+            lines = abs_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = None
+
+    if file_lines_cache is not None:
+        file_lines_cache[clean_path] = lines
+    return lines
+
+
 def compute_symbol_code_hash(
     file_path: str,
     start_line: int,
     end_line: int,
     project_root: Path,
+    file_lines_cache: FileLinesCache | None = None,
 ) -> str:
     """Computes a deterministic SHA-256 hash of a function's normalized source lines."""
-    clean_path = file_path.replace("\\", "/").lstrip("/")
-    abs_file = (project_root / clean_path).resolve()
-    if not abs_file.is_file() or not abs_file.is_relative_to(project_root.resolve()):
-        return hashlib.sha256(b"").hexdigest()
+    lines = _get_file_lines(file_path, project_root, file_lines_cache)
+    if lines is None:
+        return _EMPTY_SHA256
 
     try:
-        lines = abs_file.read_text(encoding="utf-8", errors="replace").splitlines()
         s = max(1, start_line)
         e = min(len(lines), end_line)
         if s > e:
-            return hashlib.sha256(b"").hexdigest()
+            return _EMPTY_SHA256
 
         # Normalize lines: strip whitespace and ignore pure empty lines
         normalized = [ln.strip() for ln in lines[s - 1 : e] if ln.strip()]
         payload = "\n".join(normalized).encode("utf-8")
         return hashlib.sha256(payload).hexdigest()
     except Exception:
-        return hashlib.sha256(b"").hexdigest()
+        return _EMPTY_SHA256
 
 
 def get_splits_toml_path(project_root: Path) -> Path:
@@ -171,10 +225,17 @@ def save_split_baseline(project_root: Path, splits: list[dict[str, Any]]) -> Pat
     return path
 
 
-def scan_architectural_splits(db: IndexerDB, project_root: Path) -> list[ArchitecturalSplit]:
+def scan_architectural_splits(
+    db: IndexerDB,
+    project_root: Path,
+    file_lines_cache: FileLinesCache | None = None,
+) -> list[ArchitecturalSplit]:
     """Scans for functions that branch across multiple modules/packages."""
+    cache: FileLinesCache = file_lines_cache if file_lines_cache is not None else {}
+    resolved_root = project_root.resolve()
+
     with db._get_conn() as conn:
-        # Find functions/methods with >= 2 outgoing distinct calls/routes
+        # Fetch all outgoing call/route branches for candidate symbols in one query
         query = """
         SELECT
             n.id as node_id,
@@ -183,87 +244,98 @@ def scan_architectural_splits(db: IndexerDB, project_root: Path) -> list[Archite
             n.file_path,
             n.start_line,
             n.end_line,
-            n.kind,
-            COUNT(DISTINCT e.to_node_id) as edge_count
+            e.to_node_id,
+            target.name as target_name,
+            target.file_path as target_file,
+            e.relation_type,
+            MIN(e.call_line) as call_line
         FROM nodes n
         JOIN edges e ON n.id = e.from_node_id
+        JOIN nodes target ON e.to_node_id = target.id
         WHERE n.kind IN ('function', 'method', 'endpoint')
           AND e.relation_type IN ('calls', 'routes')
-        GROUP BY n.id
-        HAVING COUNT(DISTINCT e.to_node_id) >= 2
-        ORDER BY edge_count DESC
+        GROUP BY n.id, e.to_node_id, e.relation_type
         """
         rows = conn.execute(query).fetchall()
 
-        splits: list[ArchitecturalSplit] = []
+    grouped: dict[str, _CallerSplitAccumulator] = {}
+    for r in rows:
+        source_file = r["file_path"].replace("\\", "/")
+        # Exclude test files from architectural production split audit
+        if (
+            source_file.startswith("tests/")
+            or "/tests/" in source_file
+            or source_file.endswith(("_test.py", ".test.ts", ".test.tsx"))
+        ):
+            continue
 
-        for r in rows:
-            source_file = r["file_path"].replace("\\", "/")
-            # Exclude test files from architectural production split audit
-            if (
-                source_file.startswith("tests/")
-                or "/tests/" in source_file
-                or source_file.endswith(("_test.py", ".test.ts", ".test.tsx"))
-            ):
-                continue
+        nid = r["node_id"]
+        entry = grouped.get(nid)
+        if entry is None:
+            entry = _CallerSplitAccumulator(
+                symbol=r["symbol"],
+                qualified_name=r["qualified_name"] or r["symbol"],
+                file_path=r["file_path"],
+                start_line=r["start_line"],
+                end_line=r["end_line"],
+            )
+            grouped[nid] = entry
 
-            nid = r["node_id"]
-            # Fetch target branches
-            edge_query = """
-            SELECT
-                target.name as target_name,
-                target.file_path as target_file,
-                e.relation_type,
-                MIN(e.call_line) as call_line
-            FROM edges e
-            JOIN nodes target ON e.to_node_id = target.id
-            WHERE e.from_node_id = ? AND e.relation_type IN ('calls', 'routes')
-            GROUP BY e.to_node_id, e.relation_type
-            """
-            edge_rows = conn.execute(edge_query, (nid,)).fetchall()
+        entry.distinct_targets.add(r["to_node_id"])
+        target_file = r["target_file"]
+        if target_file:
+            entry.target_files.add(target_file)
+        entry.branches.append(
+            BranchDetail(
+                target_name=r["target_name"],
+                target_file=target_file or "unknown",
+                relation_type=r["relation_type"],
+                call_line=r["call_line"],
+            )
+        )
 
-            branches = [
-                BranchDetail(
-                    target_name=er["target_name"],
-                    target_file=er["target_file"] or "unknown",
-                    relation_type=er["relation_type"],
-                    call_line=er["call_line"],
-                )
-                for er in edge_rows
-            ]
+    candidates: list[tuple[int, ArchitecturalSplit]] = []
+    for nid, entry in grouped.items():
+        distinct_target_count = len(entry.distinct_targets)
+        # A bifurcation must have at least 2 distinct targets and 2 branches
+        if distinct_target_count < 2 or len(entry.branches) < 2:
+            continue
 
-            # A bifurcation must have at least 2 branches
-            if len(branches) < 2:
-                continue
+        # Cross-Module filter: Must target at least 2 distinct files
+        if len(entry.target_files) < 2:
+            continue
 
-            # Cross-Module filter: Must target at least 2 distinct files
-            target_files = {er["target_file"] for er in edge_rows if er["target_file"]}
-            if len(target_files) < 2:
-                continue
-
+        if entry.start_line is None or entry.end_line is None:
+            code_hash = _EMPTY_SHA256
+        else:
             code_hash = compute_symbol_code_hash(
-                r["file_path"],
-                r["start_line"],
-                r["end_line"],
-                project_root,
+                entry.file_path,
+                entry.start_line,
+                entry.end_line,
+                resolved_root,
+                file_lines_cache=cache,
             )
 
-            splits.append(
+        candidates.append(
+            (
+                distinct_target_count,
                 ArchitecturalSplit(
                     node_id=nid,
-                    symbol=r["symbol"],
-                    qualified_name=r["qualified_name"] or r["symbol"],
-                    file_path=r["file_path"],
-                    start_line=r["start_line"] or 1,
-                    end_line=r["end_line"] or 1,
+                    symbol=entry.symbol,
+                    qualified_name=entry.qualified_name,
+                    file_path=entry.file_path,
+                    start_line=entry.start_line or 1,
+                    end_line=entry.end_line or 1,
                     code_hash=code_hash,
-                    branches_count=len(branches),
-                    branches=branches,
+                    branches_count=len(entry.branches),
+                    branches=entry.branches,
                     status="NEW_UNAPPROVED",
-                )
+                ),
             )
+        )
 
-        return splits
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return [split for _, split in candidates]
 
 
 def scan_oversized_files(
@@ -273,6 +345,7 @@ def scan_oversized_files(
     margin: int,
     include_tests: bool = False,
     approved_files: set[str] | None = None,
+    file_lines_cache: FileLinesCache | None = None,
 ) -> list[OversizedFileSplit]:
     """Scan indexed files exceeding configured max_lines / (max_lines + margin)."""
     file_symbols: dict[str, list[str]] = {}
@@ -290,6 +363,7 @@ def scan_oversized_files(
             if r["kind"] in ("function", "method", "class") and r["name"]:
                 file_symbols.setdefault(fp, []).append(str(r["name"]))
 
+    cache: FileLinesCache = file_lines_cache if file_lines_cache is not None else {}
     approved_set = {p.replace("\\", "/").lstrip("/") for p in (approved_files or set())}
     ceiling = max_lines + margin
     resolved_root = project_root.resolve()
@@ -303,13 +377,10 @@ def scan_oversized_files(
             or ".spec." in fp
         ):
             continue
-        abs_file = (resolved_root / fp.lstrip("/")).resolve()
-        if not abs_file.is_file() or not abs_file.is_relative_to(resolved_root):
+        lines = _get_file_lines(fp, project_root, cache, resolved_root=resolved_root)
+        if lines is None:
             continue
-        try:
-            line_count = len(abs_file.read_text(encoding="utf-8", errors="replace").splitlines())
-        except OSError:
-            continue
+        line_count = len(lines)
         if line_count > max_lines:
             norm_fp = fp.replace("\\", "/").lstrip("/")
             if norm_fp in approved_set:
@@ -345,8 +416,9 @@ def audit_splits(
     cfg = load_config(project_root)
     eff_max_lines = max_lines if max_lines is not None else cfg.splits.max_lines
     eff_margin = margin if margin is not None else cfg.splits.margin
+    file_lines_cache: FileLinesCache = {}
 
-    splits = scan_architectural_splits(db, project_root)
+    splits = scan_architectural_splits(db, project_root, file_lines_cache=file_lines_cache)
     if symbol:
         splits = [s for s in splits if s.symbol == symbol or s.qualified_name == symbol]
 
@@ -400,6 +472,7 @@ def audit_splits(
             margin=eff_margin,
             include_tests=cfg.quality.include_tests,
             approved_files=approved_file_set,
+            file_lines_cache=file_lines_cache,
         )
     )
 

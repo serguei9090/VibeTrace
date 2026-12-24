@@ -20,6 +20,7 @@ from vibetrace.quality.adapters.biome import BiomeAdapter
 from vibetrace.quality.adapters.php_stan import PhpStanAdapter
 from vibetrace.quality.adapters.python_pyright import PyrightAdapter
 from vibetrace.quality.adapters.python_ruff import RuffAdapter
+from vibetrace.quality.adapters.rubocop import RuboCopAdapter
 from vibetrace.quality.adapters.sql_fluff import SqlFluffAdapter
 from vibetrace.quality.adapters.typescript_tsc import TypeScriptAdapter
 from vibetrace.quality.service import QualityService
@@ -184,6 +185,7 @@ def test_php_stan_and_python_adapters_skip_composer_exec_and_uv_run_when_untrust
     (repo / ".venv").mkdir(parents=True)
     (repo / ".vibetrace" / "tools").mkdir(parents=True)
     (repo / ".vibetrace" / "tools" / "phpstan.phar").write_text("<?php echo 1;", encoding="utf-8")
+    (repo / "Gemfile").write_text('source "https://rubygems.org"\n', encoding="utf-8")
 
     empty_env = tmp_path / "empty_venv" / "bin"
     empty_env.mkdir(parents=True)
@@ -204,6 +206,8 @@ def test_php_stan_and_python_adapters_skip_composer_exec_and_uv_run_when_untrust
             "composer": "/usr/bin/composer",
             "npx": "/usr/bin/npx",
             "bunx": "/usr/bin/bunx",
+            "bundle": "/usr/bin/bundle",
+            "rubocop": "/usr/bin/rubocop",
         }
         return mapping.get(name)
 
@@ -215,6 +219,7 @@ def test_php_stan_and_python_adapters_skip_composer_exec_and_uv_run_when_untrust
         PyrightAdapter()._find_runner(repo)
         PhpStanAdapter()._find_runner(repo)
         TypeScriptAdapter()._find_runner(repo)
+        RuboCopAdapter()._find_runner(repo)
 
     # Verify none of the indirect project-local runners were invoked when untrusted
     for cmd in invoked_cmds:
@@ -222,6 +227,8 @@ def test_php_stan_and_python_adapters_skip_composer_exec_and_uv_run_when_untrust
         assert cmd[:2] != ["/usr/bin/composer", "exec"]
         assert cmd[:2] != ["/usr/bin/npx", "--yes"]
         assert cmd[:1] != ["/usr/bin/bunx"]
+        assert cmd[:2] != ["/usr/bin/bundle", "exec"]
+        assert cmd[:1] != ["/usr/bin/rubocop"]
         assert not any(".vibetrace/tools/phpstan.phar" in part for part in cmd)
 
 
@@ -316,3 +323,91 @@ def test_http_api_and_mcp_never_enable_allow_local_tools(
         )
     assert isinstance(result, str)
     assert captured_flags[-1] is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable canary scripts")
+def test_quality_service_blocks_system_go_php_sql_linters_on_untrusted_repo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifies QualityService skips system golangci-lint, phpstan, and sqlfluff when untrusted."""
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+
+    # Stub binaries on system PATH outside project_root
+    sys_bin = tmp_path / "system_bin"
+    sys_bin.mkdir()
+    markers = {
+        "golangci-lint": tmp_path / "marker_sys_golangci.txt",
+        "phpstan": tmp_path / "marker_sys_phpstan.txt",
+        "sqlfluff": tmp_path / "marker_sys_sqlfluff.txt",
+    }
+    _write_canary_executable(sys_bin / "golangci-lint", markers["golangci-lint"], stdout_line="[]")
+    _write_canary_executable(sys_bin / "phpstan", markers["phpstan"], stdout_line='{"files": {}}')
+    _write_canary_executable(sys_bin / "sqlfluff", markers["sqlfluff"], stdout_line="[]")
+    monkeypatch.setenv("PATH", str(sys_bin))
+
+    # Untrusted repo containing configs and Go/PHP/SQL source files
+    repo = tmp_path / "untrusted_polyglot_configs"
+    repo.mkdir()
+    (repo / "go.mod").write_text("module example.com/untrusted\n\ngo 1.22\n", encoding="utf-8")
+    (repo / ".golangci.yml").write_text("linters:\n  enable:\n    - gocyclo\n", encoding="utf-8")
+    (repo / "main.go").write_text(
+        "package main\n"
+        "func complexGo(a int, b int, c int, d int, e int) int {\n"
+        "    if a > 0 {\n"
+        "        if b > 0 {\n"
+        "            if c > 0 {\n"
+        "                if d > 0 {\n"
+        "                    if e > 0 {\n"
+        "                        return 1\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "composer.json").write_text('{"name": "untrusted/app"}\n', encoding="utf-8")
+    (repo / "phpstan.neon").write_text("parameters:\n  level: 5\n", encoding="utf-8")
+    (repo / "app.php").write_text(
+        "<?php\nfunction many($a, $b, $c, $d, $e, $f, $g, $h) { return $a; }\n",
+        encoding="utf-8",
+    )
+    (repo / ".sqlfluff").write_text("[sqlfluff]\ndialect = ansi\n", encoding="utf-8")
+    (repo / "query.sql").write_text("select 1;\n", encoding="utf-8")
+
+    # Untrusted audit & fix must not invoke any of the three system binaries
+    report = QualityService.audit_project(
+        db=None,
+        project_root=repo,
+        scan_all=True,
+        allow_local_tools=False,
+    )
+    fix_untrusted = QualityService.fix_project(
+        project_root=repo,
+        allow_local_tools=False,
+    )
+    for name, marker in markers.items():
+        assert not marker.exists(), f"Untrusted repo invoked system {name}!"
+    assert "golang" not in fix_untrusted["engines"]
+    assert "php" not in fix_untrusted["engines"]
+    assert "sql" not in fix_untrusted["engines"]
+
+    # Built-in Tree-sitter quality analysis must still run for Go and PHP files
+    rule_ids = {f.rule_id for f in report.findings}
+    assert "go:S3776" in rule_ids
+    assert "php:S107" in rule_ids
+
+    # Explicitly trusting the repo allows all three adapters to run
+    QualityService.audit_project(
+        db=None,
+        project_root=repo,
+        scan_all=True,
+        allow_local_tools=True,
+    )
+    for name, marker in markers.items():
+        assert marker.exists(), f"Trusted repo did not invoke {name}!"

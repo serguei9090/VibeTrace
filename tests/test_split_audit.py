@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -15,11 +18,13 @@ from vibetrace.mcp.schemas import ApproveSplitInput, AuditSplitsInput, ResponseF
 from vibetrace.mcp.server import vibetrace_approve_split, vibetrace_audit_splits
 from vibetrace.server_api import app
 from vibetrace.services.split_audit_service import (
+    FileLinesCache,
     audit_splits,
     compute_symbol_code_hash,
     load_split_baseline,
     record_split_approval,
     save_split_baseline,
+    scan_architectural_splits,
 )
 
 
@@ -316,3 +321,251 @@ def test_split_audit_configurable_max_lines_and_margin(temp_project: Path):
     statuses_ov = {ov.file_path: ov.status for ov in rep_override.oversized_files}
     assert "src/margin_file.py" not in statuses_ov
     assert statuses_ov["src/monolith_file.py"] == "APPROVED"
+
+
+def test_split_audit_uses_constant_sql_select_queries(temp_project: Path):
+    """Ensure scan_architectural_splits uses 1 SELECT and audit_splits uses constant SELECTs."""
+    src_dir = temp_project / "src"
+    for mod_idx in range(5):
+        body_lines = [f"def fn_{mod_idx}_{fn_idx}():\n    return {fn_idx}\n" for fn_idx in range(4)]
+        (src_dir / f"mod_{mod_idx}.py").write_text("\n".join(body_lines), encoding="utf-8")
+
+    db = IndexerDB(str(temp_project / ".vibetrace_queries.db"))
+    with db._get_conn() as conn:
+        for mod_idx in range(5):
+            rel = f"src/mod_{mod_idx}.py"
+            conn.execute(
+                "INSERT INTO indexed_files (file_path, content_hash, updated_at) VALUES (?, ?, ?)",
+                (rel, f"hash_{mod_idx}", 1),
+            )
+            for fn_idx in range(4):
+                start = fn_idx * 3 + 1
+                conn.execute(
+                    """
+                    INSERT INTO nodes (
+                        id, name, qualified_name, kind, file_path, start_line, end_line
+                    )
+                    VALUES (?, ?, ?, 'function', ?, ?, ?)
+                    """,
+                    (
+                        f"n_{mod_idx}_{fn_idx}",
+                        f"fn_{mod_idx}_{fn_idx}",
+                        f"mod_{mod_idx}.fn_{mod_idx}_{fn_idx}",
+                        rel,
+                        start,
+                        start + 1,
+                    ),
+                )
+        # Connect all 20 functions to 2 targets in 2 other modules
+        for mod_idx in range(5):
+            t1 = f"n_{(mod_idx + 1) % 5}_0"
+            t2 = f"n_{(mod_idx + 2) % 5}_0"
+            for fn_idx in range(4):
+                src_id = f"n_{mod_idx}_{fn_idx}"
+                conn.execute(
+                    "INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line) "
+                    "VALUES (?, ?, 'calls', 1), (?, ?, 'calls', 2)",
+                    (src_id, t1, src_id, t2),
+                )
+
+    select_queries: list[str] = []
+    orig_get_conn = db._get_conn
+
+    @contextmanager
+    def traced_get_conn():
+        with orig_get_conn() as conn:
+            conn.set_trace_callback(
+                lambda sql: select_queries.append(sql)
+                if sql.lstrip().upper().startswith("SELECT")
+                else None
+            )
+            try:
+                yield conn
+            finally:
+                conn.set_trace_callback(None)
+
+    db._get_conn = traced_get_conn  # type: ignore[method-assign]
+
+    splits = scan_architectural_splits(db, temp_project)
+    assert len(splits) == 20
+    assert len(select_queries) == 1
+
+    select_queries.clear()
+    report = audit_splits(db, temp_project)
+    assert report.total_splits == 20
+    assert len(select_queries) == 3
+
+
+def test_split_audit_reads_each_file_at_most_once_and_detects_edits(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Ensure audit_splits reads each source file once per call and still detects later edits."""
+    src_dir = temp_project / "src"
+    multi_file = src_dir / "multi.py"
+    multi_lines = []
+    for idx in range(4):
+        multi_lines.extend(
+            [
+                f"def split_fn_{idx}():",
+                f"    step = {idx}",
+                "    target_a()",
+                "    target_b()",
+                "",
+            ]
+        )
+    multi_file.write_text("\n".join(multi_lines), encoding="utf-8")
+    (src_dir / "mod_a.py").write_text("def target_a():\n    return 1\n", encoding="utf-8")
+    (src_dir / "mod_b.py").write_text("def target_b():\n    return 2\n", encoding="utf-8")
+
+    db = IndexerDB(str(temp_project / ".vibetrace_reads.db"))
+    with db._get_conn() as conn:
+        for rel in ("src/multi.py", "src/mod_a.py", "src/mod_b.py"):
+            conn.execute(
+                "INSERT INTO indexed_files (file_path, content_hash, updated_at) VALUES (?, ?, ?)",
+                (rel, "h", 1),
+            )
+        conn.execute(
+            """
+            INSERT INTO nodes (id, name, qualified_name, kind, file_path, start_line, end_line)
+            VALUES
+            ('ta', 'target_a', 'target_a', 'function', 'src/mod_a.py', 1, 2),
+            ('tb', 'target_b', 'target_b', 'function', 'src/mod_b.py', 1, 2);
+            """
+        )
+        for idx in range(4):
+            start = idx * 5 + 1
+            nid = f"s{idx}"
+            conn.execute(
+                """
+                INSERT INTO nodes (id, name, qualified_name, kind, file_path, start_line, end_line)
+                VALUES (?, ?, ?, 'function', 'src/multi.py', ?, ?)
+                """,
+                (nid, f"split_fn_{idx}", f"split_fn_{idx}", start, start + 3),
+            )
+            conn.execute(
+                "INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line) "
+                "VALUES (?, 'ta', 'calls', ?), (?, 'tb', 'calls', ?)",
+                (nid, start + 2, nid, start + 3),
+            )
+
+    read_counts: Counter[Path] = Counter()
+    orig_read_text = Path.read_text
+
+    def counting_read_text(self: Path, *args, **kwargs) -> str:
+        resolved = self.resolve()
+        if resolved.is_relative_to(src_dir.resolve()):
+            read_counts[resolved] += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
+    rep1 = audit_splits(db, temp_project, max_lines=10, margin=5)
+    assert rep1.total_splits == 4
+    assert any(ov.file_path == "src/multi.py" for ov in rep1.oversized_files)
+    assert read_counts[multi_file.resolve()] == 1
+    assert all(count == 1 for count in read_counts.values())
+
+    first_split = next(s for s in rep1.splits if s.symbol == "split_fn_0")
+    record_split_approval(
+        project_root=temp_project,
+        symbol=first_split.symbol,
+        qualified_name=first_split.qualified_name,
+        file_path=first_split.file_path,
+        code_hash=first_split.code_hash,
+        branches=[b.target_name for b in first_split.branches],
+        status="approved",
+    )
+
+    # Mutate disk between consecutive audit calls; fresh per-audit cache must detect change
+    multi_file.write_text(
+        multi_file.read_text(encoding="utf-8").replace("step = 0", "step = 999"),
+        encoding="utf-8",
+    )
+    rep2 = audit_splits(db, temp_project, max_lines=10, margin=5)
+    updated_first = next(s for s in rep2.splits if s.symbol == "split_fn_0")
+    assert updated_first.status == "MODIFIED_CODE"
+    assert updated_first.code_hash != first_split.code_hash
+
+
+def test_split_audit_ordering_hashes_and_cache_edge_cases(temp_project: Path):
+    """Verify ordering by distinct target count, hash parity, and cache/path edge cases."""
+    src_dir = temp_project / "src"
+    (src_dir / "caller.py").write_text(
+        "\n".join(
+            [
+                "def fn_two():",
+                "    t1()",
+                "    t2()",
+                "def fn_three():",
+                "    t1()",
+                "    t2()",
+                "    t3()",
+                "def fn_dup_rel():",
+                "    t1()",
+                "    t2()",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (src_dir / "t1.py").write_text("def t1(): pass\n", encoding="utf-8")
+    (src_dir / "t2.py").write_text("def t2(): pass\n", encoding="utf-8")
+    (src_dir / "t3.py").write_text("def t3(): pass\n", encoding="utf-8")
+
+    db = IndexerDB(str(temp_project / ".vibetrace_order.db"))
+    with db._get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO nodes (id, name, qualified_name, kind, file_path, start_line, end_line)
+            VALUES
+            ('fn_two', 'fn_two', 'fn_two', 'function', 'src/caller.py', 1, 3),
+            ('fn_three', 'fn_three', 'fn_three', 'function', 'src/caller.py', 4, 7),
+            ('fn_dup_rel', 'fn_dup_rel', 'fn_dup_rel', 'function', 'src/caller.py', 8, 10),
+            ('fn_same_file', 'fn_same_file', 'fn_same_file', 'function', 'src/caller.py', 1, 3),
+            ('fn_test', 'fn_test', 'fn_test', 'function', 'tests/test_caller.py', 1, 3),
+            ('t1', 't1', 't1', 'function', 'src/t1.py', 1, 1),
+            ('t1_b', 't1_b', 't1_b', 'function', 'src/t1.py', 1, 1),
+            ('t2', 't2', 't2', 'function', 'src/t2.py', 1, 1),
+            ('t3', 't3', 't3', 'function', 'src/t3.py', 1, 1);
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line)
+            VALUES
+            ('fn_two', 't1', 'calls', 2),
+            ('fn_two', 't2', 'calls', 3),
+            ('fn_three', 't1', 'calls', 5),
+            ('fn_three', 't2', 'calls', 6),
+            ('fn_three', 't3', 'calls', 7),
+            ('fn_dup_rel', 't1', 'calls', 9),
+            ('fn_dup_rel', 't1', 'routes', 9),
+            ('fn_dup_rel', 't2', 'calls', 10),
+            ('fn_same_file', 't1', 'calls', 2),
+            ('fn_same_file', 't1_b', 'calls', 3),
+            ('fn_test', 't1', 'calls', 2),
+            ('fn_test', 't2', 'calls', 3);
+            """
+        )
+
+    splits = scan_architectural_splits(db, temp_project)
+    symbols = [s.symbol for s in splits]
+    assert symbols[0] == "fn_three"
+    assert set(symbols) == {"fn_three", "fn_two", "fn_dup_rel"}
+
+    # Verify SHA-256 hash matches uncached compute_symbol_code_hash
+    for split in splits:
+        expected_hash = compute_symbol_code_hash(
+            split.file_path, split.start_line, split.end_line, temp_project
+        )
+        assert split.code_hash == expected_hash
+
+    # Verify edge cases: path traversal, missing file, and invalid line bounds
+    empty_hash = hashlib.sha256(b"").hexdigest()
+    cache: FileLinesCache = {}
+    assert compute_symbol_code_hash("../outside.py", 1, 2, temp_project, cache) == empty_hash
+    assert cache["../outside.py"] is None
+    assert compute_symbol_code_hash("src/missing.py", 1, 2, temp_project, cache) == empty_hash
+    assert cache["src/missing.py"] is None
+    assert compute_symbol_code_hash("src/caller.py", 10, 2, temp_project, cache) == empty_hash
+    assert compute_symbol_code_hash("src/caller.py", 999, 1000, temp_project, cache) == empty_hash

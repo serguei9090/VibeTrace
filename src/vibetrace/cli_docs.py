@@ -175,7 +175,14 @@ def _cmd_docs_index(args: argparse.Namespace) -> int:
     for c in cats:
         db = get_global_doc_db() if c.scope == "global" else get_local_doc_db(root)
         base_dir = Path.home() if c.scope == "global" else root
-        res = DocIndexService.index_catalog(c.name, c.paths, db, base_dir, force=force)
+        res = DocIndexService.index_catalog(
+            c.name,
+            c.paths,
+            db,
+            base_dir,
+            force=force,
+            confine_to_base=(c.scope != "global"),
+        )
         results[c.name] = res
         for w in res.get("warnings", []):
             print(f"Warning: {w}", file=sys.stderr)
