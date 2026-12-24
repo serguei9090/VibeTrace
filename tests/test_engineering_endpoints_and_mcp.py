@@ -202,6 +202,99 @@ def test_mcp_audit_pr_taint(tmp_path: Path) -> None:
     assert "total_findings" in data
 
 
+@pytest.mark.parametrize(
+    "bad_ref",
+    [
+        "--output=/tmp/pwn",
+        "--ext-diff",
+        "-p",
+        "",
+        "   ",
+        "main --output=/tmp/pwn",
+        "main\x00evil",
+        "main\n",
+    ],
+)
+def test_mcp_audit_pr_taint_rejects_option_like_base_ref(bad_ref: str) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        AuditPRTaintInput(base_ref=bad_ref)
+
+
+def test_rest_pr_taint_rejects_option_injection_and_allows_valid_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    def _git(*args: str) -> str:
+        res = subprocess.run(
+            ["git", "-C", str(tmp_path), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return res.stdout.strip()
+
+    _git("init", "-b", "main")
+    _git("config", "user.email", "test@example.com")
+    _git("config", "user.name", "Test User")
+
+    app_file = tmp_path / "app.py"
+    app_file.write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
+    _git("add", "app.py")
+    _git("commit", "-m", "initial")
+
+    _git("checkout", "-b", "feature/test")
+    app_file.write_text("def ok() -> int:\n    return 2\n", encoding="utf-8")
+    _git("add", "app.py")
+    _git("commit", "-m", "update")
+
+    vt_dir = tmp_path / ".vibetrace"
+    vt_dir.mkdir(exist_ok=True)
+    db = IndexerDB(str(vt_dir / "vibetrace.db"))
+    try:
+        reindex_all(db, str(tmp_path), project_root=tmp_path)
+        monkeypatch.setattr("vibetrace.server_api.db", db)
+        monkeypatch.setenv("VIBETRACE_PROJECT_ROOT", str(tmp_path))
+
+        rest_client = TestClient(app)
+        canary = tmp_path / "pwn_canary"
+
+        # GET /api/security/pr-taint with --output=<canary>
+        resp_get = rest_client.get(
+            "/api/security/pr-taint",
+            params={"base_ref": f"--output={canary}"},
+        )
+        assert resp_get.status_code in (400, 422)
+        assert not canary.exists()
+        assert not Path(f"{canary}...HEAD").exists()
+
+        # GET /api/security/pr-taint with --ext-diff
+        resp_ext = rest_client.get(
+            "/api/security/pr-taint",
+            params={"base_ref": "--ext-diff"},
+        )
+        assert resp_ext.status_code in (400, 422)
+
+        # POST /api/security/pr-taint/apply with --output=<canary>
+        resp_post = rest_client.post(
+            "/api/security/pr-taint/apply",
+            json={"base_ref": f"--output={canary}"},
+        )
+        assert resp_post.status_code in (400, 422)
+        assert not canary.exists()
+        assert not Path(f"{canary}...HEAD").exists()
+
+        # Valid base_ref continues to work
+        resp_ok = rest_client.get("/api/security/pr-taint", params={"base_ref": "main"})
+        assert resp_ok.status_code == 200
+        body = resp_ok.json()
+        assert body["changed_files"] == ["app.py"]
+    finally:
+        db.close()
+
+
 def test_rest_security_audit_writes_security_report_domain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

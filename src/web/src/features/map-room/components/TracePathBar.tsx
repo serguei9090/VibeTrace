@@ -3,7 +3,14 @@ import axios from "axios";
 import { ArrowRight, Bookmark, GitBranch, GitFork, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { IconButton, LabeledField, ToggleButton, ToggleGroup } from "../../../components/ui";
+import {
+  IconButton,
+  LabeledField,
+  StatusRegion,
+  ToggleButton,
+  ToggleGroup,
+  useAnnouncer,
+} from "../../../components/ui";
 import type {
   RawGraphNode,
   ReachableSymbolsResponse,
@@ -41,14 +48,45 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
   const [selectedSavedId, setSelectedSavedId] = useState<string>("");
   const [showSavePrompt, setShowSavePrompt] = useState(false);
   const [saveName, setSaveName] = useState("");
+  const [remoteSymbolOptions, setRemoteSymbolOptions] = useState<string[]>([]);
+  const { announce } = useAnnouncer();
+
+  useEffect(() => {
+    const query = fromSymbol.trim() || toSymbol.trim();
+    if (query.length < 2) {
+      setRemoteSymbolOptions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await axios.get<RawGraphNode[]>(`${apiUrl}/api/search`, {
+          params: { q: query, limit: 25 },
+        });
+        if (!cancelled && Array.isArray(res.data)) {
+          setRemoteSymbolOptions(
+            res.data.map((n) => n.qualified_name || n.name).filter((s): s is string => Boolean(s))
+          );
+        }
+      } catch {
+        // fallback to local slice options
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [fromSymbol, toSymbol, apiUrl]);
 
   const symbolOptions = useMemo(
     () =>
-      Array.from(new Set(nodes.map((n) => n.qualified_name || n.name).filter(Boolean))).slice(
-        0,
-        300
-      ),
-    [nodes]
+      Array.from(
+        new Set([
+          ...remoteSymbolOptions,
+          ...nodes.map((n) => n.qualified_name || n.name).filter(Boolean),
+        ])
+      ).slice(0, 300),
+    [nodes, remoteSymbolOptions]
   );
 
   // Debounced fetch of reachable downstream symbols when fromSymbol changes
@@ -58,22 +96,39 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
       return;
     }
 
+    let cancelled = false;
+    const trimmedFrom = fromSymbol.trim();
+
     const timer = setTimeout(async () => {
       setIsFetchingReachable(true);
       try {
         const res = await axios.get<ReachableSymbolsResponse>(`${apiUrl}/api/reachable`, {
-          params: { from_symbol: fromSymbol.trim(), max_depth: 8 },
+          params: { from_symbol: trimmedFrom, max_depth: 8 },
         });
-        setReachableSymbols(res.data.reachable_symbols || []);
+        if (!cancelled) {
+          const symbols = res.data.reachable_symbols || [];
+          setReachableSymbols(symbols);
+          announce(
+            `${symbols.length} reachable ${symbols.length === 1 ? "symbol" : "symbols"} from ${trimmedFrom}`,
+            { politeness: "polite", debounceMs: 350 }
+          );
+        }
       } catch {
-        setReachableSymbols([]);
+        if (!cancelled) {
+          setReachableSymbols([]);
+        }
       } finally {
-        setIsFetchingReachable(false);
+        if (!cancelled) {
+          setIsFetchingReachable(false);
+        }
       }
     }, 250);
 
-    return () => clearTimeout(timer);
-  }, [fromSymbol, onlyReachable, apiUrl]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [fromSymbol, onlyReachable, apiUrl, announce]);
 
   const toOptions = useMemo(() => {
     if (onlyReachable && reachableSymbols.length > 0) {
@@ -322,13 +377,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
 
         <button
           type="submit"
-          className="vibe-btn vibe-btn-sm"
-          style={{
-            background: "#10b981",
-            borderColor: "#059669",
-            color: "#fff",
-            fontWeight: 600,
-          }}
+          className="vibe-btn vibe-btn-sm vibe-btn-success"
           disabled={busy || !fromSymbol.trim() || !toSymbol.trim()}
         >
           {busy ? "Tracing..." : "Trace"}
@@ -485,7 +534,13 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
         </form>
       )}
 
-      {traceError && <div style={{ fontSize: "11px", color: "#f87171" }}>{traceError}</div>}
+      <StatusRegion
+        politeness="assertive"
+        visuallyHidden={!traceError}
+        style={traceError ? { fontSize: "11px", color: "#f87171" } : undefined}
+      >
+        {traceError || null}
+      </StatusRegion>
 
       {/* Multi-Route Selector Tabs */}
       {activeTrace?.paths && activeTrace.paths.length > 1 && (
@@ -508,21 +563,18 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
           >
             {activeTrace.paths.map((p, idx) => {
               const isSelected = (activeTrace.activeRouteIndex ?? selectedRouteIdx) === idx;
-              const routeColor = idx === 1 ? "#f59e0b" : idx === 2 ? "#ec4899" : "#6366f1";
+              const routeActiveClass =
+                idx === 1
+                  ? "vibe-route-btn-active-2"
+                  : idx === 2
+                    ? "vibe-route-btn-active-3"
+                    : "vibe-route-btn-active-1";
               return (
                 <ToggleButton
                   key={p.map((h) => `${h.from_node.id}->${h.to_node.id}`).join("|")}
                   pressed={isSelected}
                   onClick={() => selectRoute(idx)}
-                  className={`vibe-btn vibe-btn-sm ${isSelected ? "vibe-btn-active" : ""}`}
-                  style={{
-                    fontSize: "11px",
-                    padding: "2px 8px",
-                    background: isSelected ? routeColor : "rgba(255, 255, 255, 0.06)",
-                    borderColor: isSelected ? routeColor : "rgba(255, 255, 255, 0.12)",
-                    color: isSelected ? "#ffffff" : "var(--text-main)",
-                    fontWeight: isSelected ? 700 : 500,
-                  }}
+                  className={`vibe-btn vibe-btn-sm vibe-route-btn ${isSelected ? routeActiveClass : ""}`}
                 >
                   Route {idx + 1} ({p.length} {p.length === 1 ? "hop" : "hops"})
                 </ToggleButton>
@@ -567,27 +619,35 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
         </div>
       )}
 
-      {activeTrace?.found && (
-        <div
-          style={{
-            fontSize: "11px",
-            color: "#6ee7b7",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
-          <strong>{activeTrace.hops.length} hop(s):</strong>
-          {activeTrace.hops.map((hop) => (
-            <span key={`${hop.step_index}-${hop.from_node.id}-${hop.to_node.id}`}>
-              #{hop.step_index} {hop.from_node.qualified_name || hop.from_node.name}
-              {hop.call_line ? `:L${hop.call_line}` : ""} →{" "}
-              {hop.to_node.qualified_name || hop.to_node.name}
-            </span>
-          ))}
-        </div>
-      )}
+      <StatusRegion
+        politeness="polite"
+        visuallyHidden={!activeTrace?.found}
+        style={
+          activeTrace?.found
+            ? {
+                fontSize: "11px",
+                color: "#6ee7b7",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+              }
+            : undefined
+        }
+      >
+        {activeTrace?.found && (
+          <>
+            <strong>{activeTrace.hops.length} hop(s):</strong>
+            {activeTrace.hops.map((hop) => (
+              <span key={`${hop.step_index}-${hop.from_node.id}-${hop.to_node.id}`}>
+                #{hop.step_index} {hop.from_node.qualified_name || hop.from_node.name}
+                {hop.call_line ? `:L${hop.call_line}` : ""} →{" "}
+                {hop.to_node.qualified_name || hop.to_node.name}
+              </span>
+            ))}
+          </>
+        )}
+      </StatusRegion>
     </Panel>
   );
 };

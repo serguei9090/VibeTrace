@@ -8,6 +8,7 @@ import re
 import sqlite3
 from typing import Any, Literal
 
+from vibetrace.indexer.db_batch_queries import DBBatchQueriesMixin
 from vibetrace.indexer.db_retry import with_write_retry
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ def _clean_path(path: str) -> str:
     return p
 
 
-class DBQueriesMixin:
+class DBQueriesMixin(DBBatchQueriesMixin):
     """Mixin providing AST, FTS5 BM25 lexical search, and recursive CTE pathfinding."""
 
     def _get_conn(self) -> Any:

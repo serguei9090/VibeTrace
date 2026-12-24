@@ -15,6 +15,7 @@ import {
   getTabElementId,
   getTabPanelElementId,
   ProgressBar,
+  StatusRegion,
   ToggleButton,
   ToggleGroup,
 } from "../../../components/ui";
@@ -84,7 +85,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [scope, checkDeps, fetchReview]);
 
-  const handleInspectOnMap = (sym: string, filePath?: string) => {
+  const handleInspectOnMap = async (sym: string, filePath?: string) => {
     const match =
       rawNodes.find(
         (n) =>
@@ -92,6 +93,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ) || rawNodes.find((n) => n.name === sym || n.qualified_name === sym);
     if (match) {
       onSwitchToMapAndFocus(match.id);
+      return;
+    }
+    try {
+      const res = await axios.get<RawGraphNode[]>(`${apiUrl}/api/search`, {
+        params: { q: sym, limit: 10 },
+      });
+      if (Array.isArray(res.data) && res.data.length > 0) {
+        const remoteMatch =
+          res.data.find(
+            (n) =>
+              (n.name === sym || n.qualified_name === sym) &&
+              (!filePath || n.file_path === filePath)
+          ) ||
+          res.data.find((n) => n.name === sym || n.qualified_name === sym) ||
+          res.data[0];
+        if (remoteMatch?.id) {
+          onSwitchToMapAndFocus(remoteMatch.id);
+        }
+      }
+    } catch {
+      // ignore if offline
     }
   };
 
@@ -176,21 +198,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           overflow: "hidden",
         }}
       >
-        {actionError && (
-          <div
-            role="alert"
-            style={{
-              padding: "8px 14px",
-              borderRadius: 8,
-              background: "rgba(239, 68, 68, 0.15)",
-              border: "1px solid rgba(239, 68, 68, 0.4)",
-              color: "#fca5a5",
-              fontSize: 12,
-            }}
-          >
-            {actionError}
-          </div>
-        )}
+        <StatusRegion
+          politeness="assertive"
+          visuallyHidden={!actionError}
+          style={
+            actionError
+              ? {
+                  padding: "8px 14px",
+                  borderRadius: 8,
+                  background: "rgba(239, 68, 68, 0.15)",
+                  border: "1px solid rgba(239, 68, 68, 0.4)",
+                  color: "#fca5a5",
+                  fontSize: 12,
+                }
+              : undefined
+          }
+        >
+          {actionError || null}
+        </StatusRegion>
         {/* Top Control & Verdict Bar */}
         <div
           className="glass-panel"
@@ -444,7 +469,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onInspectSymbolOnMap={handleInspectOnMap}
           />
         ) : (
-          <div
+          <StatusRegion
+            politeness="polite"
             className="glass-panel"
             style={{
               flex: 1,
@@ -455,9 +481,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               fontSize: 13,
             }}
           >
-            <CheckCircle2 size={18} style={{ marginRight: 8 }} />
+            <CheckCircle2 size={18} style={{ marginRight: 8 }} aria-hidden="true" />
             Running Unified AI Quality Gate scan...
-          </div>
+          </StatusRegion>
         )}
       </AccessibleTabPanel>
     </main>

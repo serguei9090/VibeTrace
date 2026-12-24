@@ -5,9 +5,71 @@ from __future__ import annotations
 import os
 import shutil
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from pathlib import Path
 
 from vibetrace.quality.models import QualityFinding
+
+
+def sanitize_cli_path_arg(path: Path | str) -> str:
+    """Return a CLI-safe path string that cannot be parsed as an option flag.
+
+    Prefixes relative paths starting with ``-`` with ``./`` so external tools
+    interpret them as filesystem paths rather than CLI options.
+    """
+    path_str = str(path)
+    if path_str.startswith("-"):
+        return f"./{path_str}"
+    return path_str
+
+
+def sanitize_cli_path_args(
+    paths: Iterable[Path | str],
+    *,
+    with_separator: bool = False,
+) -> list[str]:
+    """Sanitize a sequence of file path arguments for subprocess invocation.
+
+    Applies :func:`sanitize_cli_path_arg` to every path and optionally prepends
+    an end-of-options ``--`` delimiter when the list is non-empty.
+    """
+    sanitized = [sanitize_cli_path_arg(p) for p in paths]
+    if with_separator and sanitized:
+        return ["--", *sanitized]
+    return sanitized
+
+
+def normalize_finding_path(raw_path: str | Path, project_root: Path | None = None) -> str:
+    """Normalize a tool-reported file path to a relative POSIX path without leading ``./``."""
+    raw_str = str(raw_path).replace("\\", "/")
+    if not raw_str:
+        return ""
+
+    rel_str = raw_str
+    if project_root is not None:
+        candidate = Path(raw_str)
+        try:
+            rel_str = candidate.relative_to(project_root).as_posix()
+        except ValueError:
+            if candidate.is_absolute():
+                try:
+                    rel_str = candidate.resolve().relative_to(project_root.resolve()).as_posix()
+                except ValueError:
+                    rel_str = raw_str
+            else:
+                try:
+                    rel_str = (
+                        (project_root / candidate)
+                        .resolve()
+                        .relative_to(project_root.resolve())
+                        .as_posix()
+                    )
+                except ValueError:
+                    rel_str = raw_str
+
+    while rel_str.startswith("./"):
+        rel_str = rel_str[2:]
+    return rel_str
 
 
 def is_path_inside_project(candidate: Path | str, project_root: Path | None) -> bool:

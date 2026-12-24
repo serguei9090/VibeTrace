@@ -1,3 +1,4 @@
+import axios from "axios";
 import {
   ChevronDown,
   ChevronLeft,
@@ -12,20 +13,27 @@ import {
   Sparkles,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Disclosure,
+  DrawerPanel,
   IconButton,
   SearchInput,
+  StatusRegion,
   ToggleButton,
   ToggleGroup,
+  useAnnouncer,
 } from "../../../components/ui";
-import type { RawGraphEdge, RawGraphNode } from "../types";
+import type { GraphData, RawGraphEdge, RawGraphNode } from "../types";
 import { buildFileTree } from "../utils/treeHierarchy";
 
 interface TreeSidebarProps {
+  id?: string;
+  apiUrl?: string;
+  lastUpdate?: string;
   isOpen: boolean;
   onClose: () => void;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   rawNodes: RawGraphNode[];
   rawEdges: RawGraphEdge[];
   revealedNodeIds: Set<string>;
@@ -35,6 +43,7 @@ interface TreeSidebarProps {
   onResetToRoots: () => void;
   showAnonymous: boolean;
   onToggleAnonymous: (val: boolean) => void;
+  buildTreeFn?: typeof buildFileTree;
 }
 
 const KIND_COLORS: Record<string, string> = {
@@ -51,8 +60,12 @@ const KIND_COLORS: Record<string, string> = {
 };
 
 export const TreeSidebar: React.FC<TreeSidebarProps> = ({
+  id,
+  apiUrl,
+  lastUpdate,
   isOpen,
   onClose,
+  returnFocusRef,
   rawNodes,
   rawEdges,
   revealedNodeIds,
@@ -62,22 +75,62 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   onResetToRoots,
   showAnonymous,
   onToggleAnonymous,
+  buildTreeFn = buildFileTree,
 }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
   const [collapsedFiles, setCollapsedFiles] = useState<Set<string>>(new Set());
+  const [summaryNodes, setSummaryNodes] = useState<RawGraphNode[] | null>(null);
+  const lastFetchedKeyRef = useRef("");
+  const { announce, clear } = useAnnouncer();
+  const prevFilterKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !apiUrl) return;
+    const fetchKey = `${apiUrl}|${showAnonymous}|${lastUpdate ?? ""}`;
+    if (lastFetchedKeyRef.current === fetchKey) return;
+    let cancelled = false;
+    axios
+      .get<GraphData>(`${apiUrl}/api/graph`, {
+        params: { mode: "summary", show_anonymous: showAnonymous },
+      })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data?.nodes)) {
+          lastFetchedKeyRef.current = fetchKey;
+          setSummaryNodes(res.data.nodes);
+        }
+      })
+      .catch(() => {
+        // Fallback to rawNodes if summary endpoint is unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, apiUrl, showAnonymous, lastUpdate]);
+
+  const effectiveNodes = summaryNodes && summaryNodes.length > 0 ? summaryNodes : rawNodes;
 
   const tree = useMemo(() => {
-    return buildFileTree(
-      rawNodes,
+    if (!isOpen) return [];
+    return buildTreeFn(
+      effectiveNodes,
       rawEdges,
       revealedNodeIds,
       searchTerm,
       kindFilter,
       showAnonymous
     );
-  }, [rawNodes, rawEdges, revealedNodeIds, searchTerm, kindFilter, showAnonymous]);
+  }, [
+    isOpen,
+    buildTreeFn,
+    effectiveNodes,
+    rawEdges,
+    revealedNodeIds,
+    searchTerm,
+    kindFilter,
+    showAnonymous,
+  ]);
 
   const totalVisibleCount = useMemo(() => {
     let count = 0;
@@ -90,18 +143,30 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   }, [tree]);
 
   useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+    const filterKey = `${searchTerm}|${kindFilter}|${showAnonymous}`;
+    if (!isOpen) {
+      prevFilterKeyRef.current = null;
+      return;
+    }
+    if (prevFilterKeyRef.current === null) {
+      prevFilterKeyRef.current = filterKey;
+      return;
+    }
+    if (prevFilterKeyRef.current === filterKey) {
+      return;
+    }
+    prevFilterKeyRef.current = filterKey;
 
-  if (!isOpen) return null;
+    if (totalVisibleCount === 0) {
+      clear("polite");
+      return;
+    }
 
+    announce(
+      `${totalVisibleCount} ${totalVisibleCount === 1 ? "symbol" : "symbols"} shown in Code Hierarchy`,
+      { politeness: "polite", debounceMs: 350 }
+    );
+  }, [isOpen, searchTerm, kindFilter, showAnonymous, totalVisibleCount, announce, clear]);
   const toggleDir = (dirPath: string) => {
     setCollapsedDirs((prev) => {
       const next = new Set(prev);
@@ -121,35 +186,34 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   };
 
   return (
-    <aside className="tree-sidebar glass-panel">
-      {/* Sidebar Header */}
-      <div className="tree-sidebar-header">
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <FolderTree size={16} color="#6366f1" />
-          <span style={{ fontWeight: 600, fontSize: "13px", letterSpacing: "-0.01em" }}>
-            Code Hierarchy
-          </span>
-          <span
-            style={{
-              fontSize: "11px",
-              padding: "1px 6px",
-              borderRadius: "4px",
-              background: "rgba(99, 102, 241, 0.15)",
-              color: "#a5b4fc",
-              fontWeight: 600,
-            }}
-          >
-            {totalVisibleCount}
-          </span>
-        </div>
-        <IconButton
-          label="Close Hierarchy Sidebar"
-          className="vibe-btn vibe-btn-icon-sm"
-          onClick={onClose}
-          icon={<ChevronLeft size={16} />}
-        />
-      </div>
-
+    <DrawerPanel
+      open={isOpen}
+      onClose={onClose}
+      variant="complementary"
+      id={id}
+      title="Code Hierarchy"
+      titleIcon={<FolderTree size={16} color="#6366f1" />}
+      titleBadge={
+        <span
+          style={{
+            fontSize: "11px",
+            padding: "1px 6px",
+            borderRadius: "4px",
+            background: "rgba(99, 102, 241, 0.15)",
+            color: "#a5b4fc",
+            fontWeight: 600,
+          }}
+        >
+          {totalVisibleCount}
+        </span>
+      }
+      closeLabel="Close Hierarchy Sidebar"
+      closeIcon={<ChevronLeft size={16} />}
+      closeButtonClassName="vibe-btn vibe-btn-icon-sm"
+      className="tree-sidebar glass-panel"
+      headerClassName="tree-sidebar-header"
+      returnFocusRef={returnFocusRef}
+    >
       {/* Search Input */}
       <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--border-color)" }}>
         <SearchInput
@@ -189,18 +253,23 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
 
       {/* Tree Content */}
       <div className="tree-sidebar-body">
-        {tree.length === 0 ? (
-          <div
-            style={{
-              padding: 24,
-              textAlign: "center",
-              color: "var(--text-dim)",
-              fontSize: "12px",
-            }}
-          >
-            No symbols match current filter.
-          </div>
-        ) : (
+        <StatusRegion
+          politeness="polite"
+          visuallyHidden={tree.length > 0}
+          style={
+            tree.length === 0
+              ? {
+                  padding: 24,
+                  textAlign: "center",
+                  color: "var(--text-dim)",
+                  fontSize: "12px",
+                }
+              : undefined
+          }
+        >
+          {tree.length === 0 ? "No symbols match current filter." : null}
+        </StatusRegion>
+        {tree.length > 0 &&
           tree.map((dir) => {
             const isDirCollapsed = collapsedDirs.has(dir.dirPath);
             return (
@@ -344,8 +413,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
                 )}
               </Disclosure>
             );
-          })
-        )}
+          })}
       </div>
 
       {/* Sidebar Footer Controls */}
@@ -377,6 +445,6 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
           Reset to Roots
         </button>
       </div>
-    </aside>
+    </DrawerPanel>
   );
 };

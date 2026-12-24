@@ -12,13 +12,13 @@ import ast
 import re
 import shlex
 import subprocess
-import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.security.baseline import SecurityBaselineManager
+from vibetrace.security.lockfile_parser import is_valid_package_name, is_valid_version
 from vibetrace.security.models import FindingCategory, SecurityFinding
 
 
@@ -39,6 +39,7 @@ class DependencyPatchAction:
     proposed_command: str | None
     mitigation_guidance: str
     status: str = "PENDING"  # PENDING | APPLIED | SUPPRESSED | FAILED
+    proposed_args: list[str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -223,14 +224,26 @@ class DependencyAutoPatcher:
             callers, ref_files = check_package_reachability(project_root, pkg_name, db=db)
 
             # Determine action type and native commands
+            proposed_args: list[str] | None = None
+            status = "PENDING"
             if fixed_version:
                 action_type = "UPGRADE"
-                report.upgradable_count += 1
-                cmd = cls._build_upgrade_command(eco, pkg_name, fixed_version)
-                guidance = (
-                    f"Upgrade `{pkg_name}` to safe release `{fixed_version}` "
-                    f"via native package manager."
-                )
+                try:
+                    proposed_args = cls._build_upgrade_args(eco, pkg_name, fixed_version)
+                    cmd = cls._build_upgrade_command(eco, pkg_name, fixed_version)
+                    report.upgradable_count += 1
+                    guidance = (
+                        f"Upgrade `{pkg_name}` to safe release `{fixed_version}` "
+                        f"via native package manager."
+                    )
+                except ValueError as exc:
+                    proposed_args = None
+                    cmd = None
+                    status = "FAILED"
+                    guidance = (
+                        f"Rejected unsafe upgrade target for `{pkg_name}` ({exc}); "
+                        f"manual remediation required."
+                    )
             else:
                 cmd = None
                 if callers == 0:
@@ -262,7 +275,8 @@ class DependencyAutoPatcher:
                 referring_files=ref_files,
                 proposed_command=cmd,
                 mitigation_guidance=guidance,
-                status="PENDING",
+                status=status,
+                proposed_args=proposed_args,
             )
             report.actions.append(action)
 
@@ -272,18 +286,56 @@ class DependencyAutoPatcher:
         return report
 
     @classmethod
-    def _build_upgrade_command(cls, ecosystem: str, package_name: str, fixed_version: str) -> str:
-        """Constructs the native package manager command for the target ecosystem."""
+    def _validate_upgrade_inputs(
+        cls,
+        ecosystem: str,
+        package_name: str,
+        fixed_version: str,
+    ) -> None:
+        """Validates package_name and fixed_version against strict ecosystem allowlists."""
+        if not is_valid_package_name(ecosystem, package_name):
+            raise ValueError(f"Invalid {ecosystem} package name: {package_name!r}")
+        if not is_valid_version(fixed_version):
+            raise ValueError(f"Invalid fixed version: {fixed_version!r}")
+
+    @classmethod
+    def _build_upgrade_args(
+        cls,
+        ecosystem: str,
+        package_name: str,
+        fixed_version: str,
+    ) -> list[str]:
+        """Constructs validated structured argv for the target ecosystem's package manager."""
+        cls._validate_upgrade_inputs(ecosystem, package_name, fixed_version)
         eco = ecosystem.lower()
         if eco in ("pypi", "python"):
-            return f"uv lock --upgrade-package {package_name}"
+            return ["uv", "lock", "--upgrade-package", package_name]
         if eco in ("npm", "javascript", "typescript"):
-            return f"bun update {package_name}"
+            return ["bun", "update", "--", package_name]
         if eco in ("cargo", "rust", "crates.io"):
-            return f"cargo update -p {package_name}"
+            return ["cargo", "update", "-p", package_name]
         if eco in ("go", "golang"):
-            return f"go get {package_name}@v{fixed_version}"
-        return f"uv lock --upgrade-package {package_name}"
+            ver_spec = fixed_version if fixed_version.startswith("v") else f"v{fixed_version}"
+            return ["go", "get", "--", f"{package_name}@{ver_spec}"]
+        return ["uv", "lock", "--upgrade-package", package_name]
+
+    @classmethod
+    def _build_upgrade_command(cls, ecosystem: str, package_name: str, fixed_version: str) -> str:
+        """Constructs the display-only native package manager command for the target ecosystem."""
+        cls._validate_upgrade_inputs(ecosystem, package_name, fixed_version)
+        eco = ecosystem.lower()
+        if eco in ("pypi", "python"):
+            display_args = ["uv", "lock", "--upgrade-package", package_name]
+        elif eco in ("npm", "javascript", "typescript"):
+            display_args = ["bun", "update", package_name]
+        elif eco in ("cargo", "rust", "crates.io"):
+            display_args = ["cargo", "update", "-p", package_name]
+        elif eco in ("go", "golang"):
+            ver_spec = fixed_version if fixed_version.startswith("v") else f"v{fixed_version}"
+            display_args = ["go", "get", f"{package_name}@{ver_spec}"]
+        else:
+            display_args = ["uv", "lock", "--upgrade-package", package_name]
+        return shlex.join(display_args)
 
     @classmethod
     def apply_patch_plan(
@@ -294,12 +346,26 @@ class DependencyAutoPatcher:
     ) -> AutoPatchReport:
         """Executes native package manager commands and records baseline suppressions."""
         for action in report.actions:
-            if action.action_type == "UPGRADE" and action.proposed_command:
+            if (
+                action.action_type == "UPGRADE"
+                and action.status != "FAILED"
+                and (action.proposed_args is not None or action.proposed_command is not None)
+            ):
                 try:
-                    cmd_args = shlex.split(
-                        action.proposed_command,
-                        posix=(sys.platform != "win32"),
+                    cmd_args = cls._build_upgrade_args(
+                        action.ecosystem,
+                        action.package_name,
+                        action.fixed_version or "",
                     )
+                except ValueError as exc:
+                    action.status = "FAILED"
+                    action.proposed_args = None
+                    action.proposed_command = None
+                    action.mitigation_guidance += f" (Validation failed: {exc})"
+                    continue
+
+                action.proposed_args = cmd_args
+                try:
                     res = subprocess.run(
                         cmd_args,
                         shell=False,

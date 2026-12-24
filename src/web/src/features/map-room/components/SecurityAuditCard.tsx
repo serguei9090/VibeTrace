@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
+import { Disclosure } from "../../../components/ui";
 import type { SecurityAuditReportUI, SecurityFindingUI } from "../types";
 
 interface SecurityAuditCardProps {
@@ -126,123 +127,127 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
         const approved = f.status === "APPROVED";
         const color = SEVERITY_COLOR[f.severity] ?? "#94a3b8";
         return (
-          <div key={f.id} style={{ fontSize: 11, color: "#e2e8f0" }}>
-            <button
-              type="button"
-              onClick={() => setOpenId(open ? null : f.id)}
-              aria-expanded={open}
-              style={{
-                all: "unset",
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                width: "100%",
-              }}
-            >
-              {approved ? (
-                <ShieldCheck size={13} color="#34d399" />
-              ) : (
-                <ShieldAlert size={13} color={color} />
-              )}
-              <span style={{ color, fontWeight: 700 }}>{f.severity}</span>
-              <span
-                style={{
-                  fontSize: 9,
-                  padding: "1px 5px",
-                  borderRadius: 4,
-                  background: "rgba(99, 102, 241, 0.2)",
-                  color: "#c7d2fe",
-                  textTransform: "uppercase",
-                }}
-              >
-                {f.category.replace("_", " ")}
-              </span>
-              <span style={{ flex: 1 }}>
-                {f.cwe_id} · {f.title} (L{f.start_line})
-              </span>
-              {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
-            {open && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
-                <div>{f.message}</div>
-                {f.metadata?.taint_path && (
-                  <div style={{ color: "#fdba74" }}>
-                    Reachable from untrusted input: {f.metadata.taint_path.join(" → ")}
-                    {onShowPath && (
-                      <button
-                        type="button"
-                        style={{ marginLeft: 8 }}
-                        onClick={() =>
-                          onShowPath(
-                            f.metadata?.taint_path?.[0] ?? "",
-                            f.metadata?.taint_path?.at(-1) ?? ""
-                          )
-                        }
-                      >
-                        Show path
-                      </button>
+          <Disclosure
+            key={f.id}
+            open={open}
+            onOpenChange={(next) => setOpenId(next ? f.id : null)}
+            closeOnEscape
+          >
+            {({ triggerProps, panelProps, containerProps }) => (
+              <div {...containerProps} style={{ fontSize: 11, color: "#e2e8f0" }}>
+                <button {...triggerProps} className="vibe-disclosure-trigger">
+                  {approved ? (
+                    <ShieldCheck size={13} color="#34d399" />
+                  ) : (
+                    <ShieldAlert size={13} color={color} />
+                  )}
+                  <span style={{ color, fontWeight: 700 }}>{f.severity}</span>
+                  <span
+                    style={{
+                      fontSize: 9,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      background: "rgba(99, 102, 241, 0.2)",
+                      color: "#c7d2fe",
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    {f.category.replace("_", " ")}
+                  </span>
+                  <span style={{ flex: 1 }}>
+                    {f.cwe_id} · {f.title} (L{f.start_line})
+                  </span>
+                  {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {open && (
+                  <div
+                    {...panelProps}
+                    style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}
+                  >
+                    <div>{f.message}</div>
+                    {f.metadata?.taint_path && (
+                      <div style={{ color: "#fdba74" }}>
+                        Reachable from untrusted input: {f.metadata.taint_path.join(" → ")}
+                        {onShowPath && (
+                          <button
+                            type="button"
+                            style={{ marginLeft: 8 }}
+                            onClick={() =>
+                              onShowPath(
+                                f.metadata?.taint_path?.[0] ?? "",
+                                f.metadata?.taint_path?.at(-1) ?? ""
+                              )
+                            }
+                          >
+                            Show path
+                          </button>
+                        )}
+                      </div>
                     )}
-                  </div>
-                )}
-                {f.metadata?.tainted_variables &&
-                  Object.keys(f.metadata.tainted_variables).length > 0 && (
-                    <div style={{ fontSize: 10.5, color: "#cbd5e1" }}>
-                      Tainted Def-Use variables:{" "}
-                      {Object.entries(f.metadata.tainted_variables)
-                        .map(([fn, vars]) => `${fn}(${vars.join(", ")})`)
-                        .join(" → ")}
-                    </div>
-                  )}
-                {f.remediation_guidance && <div>{f.remediation_guidance}</div>}
-                {f.non_compliant_snippet && (
-                  <pre style={{ margin: 0, color: "#fca5a5", whiteSpace: "pre-wrap" }}>
-                    {f.non_compliant_snippet}
-                  </pre>
-                )}
-                {f.compliant_snippet && (
-                  <pre style={{ margin: 0, color: "#6ee7b7", whiteSpace: "pre-wrap" }}>
-                    {f.compliant_snippet}
-                  </pre>
-                )}
-                {approved && (f.rationale || f.tag) && (
-                  <div style={{ color: "#34d399" }}>
-                    Approved{f.tag ? ` [${f.tag}]` : ""}: {f.rationale}
-                  </div>
-                )}
-                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <button type="button" onClick={() => copyPrompt(f)}>
-                    {copiedId === f.id ? <Check size={11} /> : <ClipboardCopy size={11} />} Copy AI
-                    fix prompt
-                  </button>
-                  {!approved && (
-                    <>
-                      <select
-                        aria-label="Disposition tag"
-                        value={tag}
-                        onChange={(e) => setTag(e.target.value)}
-                        style={{ fontSize: 11 }}
-                      >
-                        <option value="risk-accepted">risk-accepted</option>
-                        <option value="no-alternative">no-alternative</option>
-                        <option value="false-positive">false-positive</option>
-                        <option value="compensating-control">compensating-control</option>
-                      </select>
-                      <input
-                        aria-label="Approval rationale"
-                        value={rationale}
-                        onChange={(e) => setRationale(e.target.value)}
-                        style={{ flex: 1, fontSize: 11 }}
-                      />
-                      <button type="button" disabled={busyId === f.id} onClick={() => approve(f)}>
-                        Approve exception
+                    {f.metadata?.tainted_variables &&
+                      Object.keys(f.metadata.tainted_variables).length > 0 && (
+                        <div style={{ fontSize: 10.5, color: "#cbd5e1" }}>
+                          Tainted Def-Use variables:{" "}
+                          {Object.entries(f.metadata.tainted_variables)
+                            .map(([fn, vars]) => `${fn}(${vars.join(", ")})`)
+                            .join(" → ")}
+                        </div>
+                      )}
+                    {f.remediation_guidance && <div>{f.remediation_guidance}</div>}
+                    {f.non_compliant_snippet && (
+                      <pre style={{ margin: 0, color: "#fca5a5", whiteSpace: "pre-wrap" }}>
+                        {f.non_compliant_snippet}
+                      </pre>
+                    )}
+                    {f.compliant_snippet && (
+                      <pre style={{ margin: 0, color: "#6ee7b7", whiteSpace: "pre-wrap" }}>
+                        {f.compliant_snippet}
+                      </pre>
+                    )}
+                    {approved && (f.rationale || f.tag) && (
+                      <div style={{ color: "#34d399" }}>
+                        Approved{f.tag ? ` [${f.tag}]` : ""}: {f.rationale}
+                      </div>
+                    )}
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <button type="button" onClick={() => copyPrompt(f)}>
+                        {copiedId === f.id ? <Check size={11} /> : <ClipboardCopy size={11} />} Copy
+                        AI fix prompt
                       </button>
-                    </>
-                  )}
-                </div>
+                      {!approved && (
+                        <>
+                          <select
+                            aria-label="Disposition tag"
+                            value={tag}
+                            onChange={(e) => setTag(e.target.value)}
+                            style={{ fontSize: 11 }}
+                          >
+                            <option value="risk-accepted">risk-accepted</option>
+                            <option value="no-alternative">no-alternative</option>
+                            <option value="false-positive">false-positive</option>
+                            <option value="compensating-control">compensating-control</option>
+                          </select>
+                          <input
+                            aria-label="Approval rationale"
+                            value={rationale}
+                            onChange={(e) => setRationale(e.target.value)}
+                            style={{ flex: 1, fontSize: 11 }}
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === f.id}
+                            onClick={() => approve(f)}
+                          >
+                            Approve exception
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
-          </div>
+          </Disclosure>
         );
       })}
     </div>

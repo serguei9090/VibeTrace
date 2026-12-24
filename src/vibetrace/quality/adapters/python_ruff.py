@@ -18,7 +18,10 @@ from typing import Any
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     is_local_tools_allowed,
+    normalize_finding_path,
     resolve_binary,
+    sanitize_cli_path_arg,
+    sanitize_cli_path_args,
 )
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import QUALITY_RULES_CATALOG, get_rule_spec, resolve_canonical_rule_id
@@ -127,7 +130,8 @@ class RuffAdapter(LinterSubEngine):
             return []
 
         config_path = self._resolve_config_path(project_root)
-        cmd = [*runner, "check", "--config", str(config_path), "--output-format=json", *args]
+        safe_args = sanitize_cli_path_args(args, with_separator=True)
+        cmd = [*runner, "check", "--config", str(config_path), "--output-format=json", *safe_args]
 
         try:
             res = subprocess.run(
@@ -153,11 +157,8 @@ class RuffAdapter(LinterSubEngine):
     ) -> QualityFinding | None:
         """Translates a raw Ruff JSON diagnostic item into a Sonar-mapped QualityFinding."""
         code = str(item.get("code") or "").strip()
-        file_path_str = str(item.get("filename") or "").replace("\\", "/")
-        try:
-            rel_path = Path(file_path_str).relative_to(project_root).as_posix()
-        except ValueError:
-            rel_path = file_path_str
+        file_path_str = str(item.get("filename") or "")
+        rel_path = normalize_finding_path(file_path_str, project_root)
 
         loc = item.get("location") or {}
         end_loc = item.get("end_location") or loc
@@ -223,7 +224,7 @@ class RuffAdapter(LinterSubEngine):
         """Audits a single target Python file."""
         if file_path.suffix.lower() != ".py":
             return []
-        items = self._run_ruff([str(file_path)], project_root)
+        items = self._run_ruff([sanitize_cli_path_arg(file_path)], project_root)
         findings: list[QualityFinding] = []
         for item in items:
             f = self._map_item_to_finding(item, project_root)
@@ -239,7 +240,7 @@ class RuffAdapter(LinterSubEngine):
         """Audits target files or entire project root in batch mode."""
         args: list[str] = []
         if file_list is not None:
-            py_files = [str(p) for p in file_list if p.suffix.lower() == ".py"]
+            py_files = [sanitize_cli_path_arg(p) for p in file_list if p.suffix.lower() == ".py"]
             if not py_files:
                 return []
             args = py_files
@@ -266,14 +267,15 @@ class RuffAdapter(LinterSubEngine):
 
         config_path = self._resolve_config_path(project_root)
         if file_list is not None:
-            targets = [str(p) for p in file_list if p.suffix.lower() == ".py"]
+            targets = [sanitize_cli_path_arg(p) for p in file_list if p.suffix.lower() == ".py"]
             if not targets:
                 return {"engine": "ruff", "available": True, "success": True, "files_count": 0}
         else:
             targets = ["."]
 
-        cmd_fix = [*runner, "check", "--fix", "--config", str(config_path), *targets]
-        cmd_fmt = [*runner, "format", "--config", str(config_path), *targets]
+        safe_targets = sanitize_cli_path_args(targets, with_separator=True)
+        cmd_fix = [*runner, "check", "--fix", "--config", str(config_path), *safe_targets]
+        cmd_fmt = [*runner, "format", "--config", str(config_path), *safe_targets]
 
         try:
             res_fix = subprocess.run(

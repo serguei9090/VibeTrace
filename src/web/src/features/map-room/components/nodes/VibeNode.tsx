@@ -1,11 +1,12 @@
 import { Handle, Position } from "@xyflow/react";
-import { ArrowDownRight, ArrowUpRight, Globe, Lock } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Code2, Globe, Lock } from "lucide-react";
 import type React from "react";
 import { memo } from "react";
 import type { VibeNodeData } from "../../types";
 
 export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData }) => {
   const nodeId = id || (data.id as string);
+  const symbolName = String(data.qualified_name || data.label);
   const isHighlighted = data.isHighlighted;
   const isDimmed = data.isDimmed;
   const isPrivate = data.visibility === "private";
@@ -75,28 +76,14 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
       <div className="node-header">
         <div className="node-type" style={{ color: accentColor }}>
           {isPrivate ? (
-            <Lock size={11} style={{ marginRight: 4 }} />
+            <Lock size={11} aria-hidden="true" style={{ marginRight: 4 }} />
           ) : (
-            <Globe size={11} style={{ marginRight: 4 }} />
+            <Globe size={11} aria-hidden="true" style={{ marginRight: 4 }} />
           )}
           {data.kind}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-          {data.stepBadge && (
-            <span
-              style={{
-                background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
-                color: "#ffffff",
-                fontWeight: 700,
-                fontSize: "10px",
-                padding: "2px 7px",
-                borderRadius: "999px",
-                boxShadow: "0 2px 6px rgba(16, 185, 129, 0.4)",
-              }}
-            >
-              {data.stepBadge}
-            </span>
-          )}
+          {data.stepBadge && <span className="vibe-badge vibe-badge-step">{data.stepBadge}</span>}
           {data.splitBadge && (
             <span
               style={{
@@ -122,23 +109,13 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
           )}
           {data.securityBadge && (
             <span
-              style={{
-                background:
-                  data.securityBadge === "CRITICAL"
-                    ? "linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)"
-                    : data.securityBadge === "HIGH"
-                      ? "linear-gradient(135deg, #f97316 0%, #c2410c 100%)"
-                      : "linear-gradient(135deg, #eab308 0%, #a16207 100%)",
-                color: "#fff",
-                fontWeight: 700,
-                fontSize: "10px",
-                padding: "2px 6px",
-                borderRadius: "999px",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 2,
-                boxShadow: "0 0 8px rgba(239, 68, 68, 0.4)",
-              }}
+              className={`vibe-badge vibe-badge-security ${
+                data.securityBadge === "CRITICAL"
+                  ? "vibe-badge-critical"
+                  : data.securityBadge === "HIGH"
+                    ? "vibe-badge-high"
+                    : "vibe-badge-medium"
+              }`}
               title={`Security Finding: ${data.securityBadge}`}
             >
               🛡️ {data.securityBadge}
@@ -146,17 +123,9 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
           )}
           {data.impactBadge && (
             <span
-              style={{
-                background:
-                  data.impactBadge === "TARGET"
-                    ? "linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)"
-                    : "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
-                color: "#fff",
-                fontWeight: 700,
-                fontSize: "10px",
-                padding: "2px 7px",
-                borderRadius: "999px",
-              }}
+              className={`vibe-badge ${
+                data.impactBadge === "TARGET" ? "vibe-badge-target" : "vibe-badge-impacted"
+              }`}
             >
               {data.impactBadge}
             </span>
@@ -199,45 +168,57 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
         </div>
       )}
 
-      {((data.unrevealedCallees !== undefined && data.unrevealedCallees > 0) ||
-        (data.unrevealedCallers !== undefined && data.unrevealedCallers > 0)) && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "5px",
-            marginTop: "8px",
-            flexWrap: "wrap",
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "5px",
+          marginTop: "8px",
+          flexWrap: "wrap",
+        }}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (nodeId && data.onSelectNode) {
+              data.onSelectNode(nodeId);
+            }
           }}
+          className="nodrag nopan node-inspect-btn"
+          aria-label={`Inspect ${symbolName} (${data.kind})`}
         >
-          {data.unrevealedCallers !== undefined && data.unrevealedCallers > 0 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (nodeId && data.onExpandCallers) data.onExpandCallers(nodeId);
-              }}
-              className="node-expand-pill"
-              title={`Reveal ${data.unrevealedCallers} upstream callers`}
-            >
-              <ArrowUpRight size={10} /> +{data.unrevealedCallers} callers
-            </button>
-          )}
-          {data.unrevealedCallees !== undefined && data.unrevealedCallees > 0 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (nodeId && data.onExpandCallees) data.onExpandCallees(nodeId);
-              }}
-              className="node-expand-pill node-expand-callees"
-              title={`Reveal ${data.unrevealedCallees} downstream callees`}
-            >
-              <ArrowDownRight size={10} /> +{data.unrevealedCallees} callees
-            </button>
-          )}
-        </div>
-      )}
+          <Code2 size={10} aria-hidden="true" /> Inspect
+        </button>
+        {data.unrevealedCallers !== undefined && data.unrevealedCallers > 0 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (nodeId && data.onExpandCallers) data.onExpandCallers(nodeId);
+            }}
+            className="nodrag nopan node-expand-pill"
+            aria-label={`Reveal ${data.unrevealedCallers} upstream ${data.unrevealedCallers === 1 ? "caller" : "callers"} for ${symbolName}`}
+            title={`Reveal ${data.unrevealedCallers} upstream callers`}
+          >
+            <ArrowUpRight size={10} aria-hidden="true" /> +{data.unrevealedCallers} callers
+          </button>
+        )}
+        {data.unrevealedCallees !== undefined && data.unrevealedCallees > 0 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (nodeId && data.onExpandCallees) data.onExpandCallees(nodeId);
+            }}
+            className="nodrag nopan node-expand-pill node-expand-callees"
+            aria-label={`Reveal ${data.unrevealedCallees} downstream ${data.unrevealedCallees === 1 ? "callee" : "callees"} for ${symbolName}`}
+            title={`Reveal ${data.unrevealedCallees} downstream callees`}
+          >
+            <ArrowDownRight size={10} aria-hidden="true" /> +{data.unrevealedCallees} callees
+          </button>
+        )}
+      </div>
 
       <Handle
         type="source"

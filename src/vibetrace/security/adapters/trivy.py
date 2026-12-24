@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,6 +26,27 @@ _CONTAINER_FILES = (
     "compose.yaml",
 )
 _K8S_DIRS = ("k8s", "kubernetes", "helm", "deploy")
+_IMAGE_TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}")
+
+
+def validate_image_tag(image_tag: str) -> str:
+    """Validate that a container image reference is safe and cannot be parsed as a CLI option."""
+    if not isinstance(image_tag, str) or not image_tag:
+        raise ValueError("Invalid image_tag: must be a non-empty string.")
+    if "\x00" in image_tag or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in image_tag
+    ):
+        raise ValueError("Invalid image_tag: must not contain whitespace or control characters.")
+    if image_tag.startswith("-"):
+        raise ValueError("Invalid image_tag: must not start with '-'.")
+    if ".." in image_tag:
+        raise ValueError("Invalid image_tag: must not contain '..'.")
+    if not _IMAGE_TAG_RE.fullmatch(image_tag):
+        raise ValueError(
+            "Invalid image_tag: must be a valid OCI image reference "
+            "(alphanumeric start, allowed characters [A-Za-z0-9._/:@-], max length 256)."
+        )
+    return image_tag
 
 
 class TrivyAdapter:
@@ -85,9 +107,12 @@ class TrivyAdapter:
         timeout_seconds: int = 120,
     ) -> list[SecurityFinding]:
         """Scans a built local or remote container image tag for OS-level library CVEs."""
+        validated_tag = validate_image_tag(image_tag)
+
         if not cls.is_available():
             logger.warning(
-                "Trivy is not available on PATH. Cannot scan container image '%s'.", image_tag
+                "Trivy is not available on PATH. Cannot scan container image '%s'.",
+                validated_tag,
             )
             return []
 
@@ -97,15 +122,16 @@ class TrivyAdapter:
             "--format",
             "sarif",
             "-q",
-            image_tag,
+            "--",
+            validated_tag,
         ]
         findings = cls._run_and_parse(
             cmd, project_root, db=db, timeout=timeout_seconds, scope="image"
         )
         for f in findings:
-            f.metadata["image_tag"] = image_tag
+            f.metadata["image_tag"] = validated_tag
             if not f.file_path or f.file_path == ".":
-                f.file_path = f"image:{image_tag}"
+                f.file_path = f"image:{validated_tag}"
         return findings
 
     @classmethod

@@ -339,11 +339,12 @@ class DocIndexService:
 
     @classmethod
     def _collect_catalog_files(
-        cls, paths: list[str], base_dir: Path
+        cls, paths: list[str], base_dir: Path, confine_to_base: bool = True
     ) -> tuple[list[Path], list[str]]:
         seen_resolved: set[str] = set()
         matched: list[Path] = []
         warnings: list[str] = []
+        base_resolved = base_dir.resolve() if confine_to_base else None
 
         for p_str in paths:
             target_p = Path(p_str)
@@ -351,16 +352,72 @@ class DocIndexService:
                 target_p = base_dir / target_p
 
             if is_pattern(p_str) and not target_p.exists():
+                if base_resolved is not None:
+                    split = split_pattern(p_str, base_dir)
+                    if split is not None:
+                        try:
+                            pattern_base_resolved = split[0].resolve()
+                        except OSError:
+                            warnings.append(
+                                f"catalog entry '{p_str}' could not be resolved "
+                                f"under '{base_dir}'; skipped"
+                            )
+                            continue
+                        if not pattern_base_resolved.is_relative_to(base_resolved):
+                            warnings.append(
+                                f"catalog entry '{p_str}' resolves outside '{base_dir}'; skipped"
+                            )
+                            continue
                 files, entry_warnings = expand_pattern(p_str, base_dir)
                 warnings.extend(entry_warnings)
             elif target_p.exists():
+                if base_resolved is not None:
+                    try:
+                        target_resolved = target_p.resolve()
+                    except OSError:
+                        warnings.append(
+                            f"catalog entry '{p_str}' could not be resolved "
+                            f"under '{base_dir}'; skipped"
+                        )
+                        continue
+                    if not target_resolved.is_relative_to(base_resolved):
+                        warnings.append(
+                            f"catalog entry '{p_str}' resolves outside '{base_dir}'; skipped"
+                        )
+                        continue
                 files = cls._gather_path_candidates(target_p)
             else:
+                if base_resolved is not None:
+                    try:
+                        target_resolved = target_p.resolve()
+                    except OSError:
+                        target_resolved = None
+                    if target_resolved is not None and not target_resolved.is_relative_to(
+                        base_resolved
+                    ):
+                        warnings.append(
+                            f"catalog entry '{p_str}' resolves outside '{base_dir}'; skipped"
+                        )
+                        continue
                 msg = f"catalog entry '{p_str}' does not exist under '{base_dir}'; skipped"
                 warnings.append(msg)
                 continue
 
             for fpath in files:
+                if base_resolved is not None:
+                    try:
+                        fpath_resolved = fpath.resolve()
+                    except OSError:
+                        warnings.append(
+                            f"catalog file '{fpath}' could not be resolved "
+                            f"under '{base_dir}'; skipped"
+                        )
+                        continue
+                    if not fpath_resolved.is_relative_to(base_resolved):
+                        warnings.append(
+                            f"catalog file '{fpath}' resolves outside '{base_dir}'; skipped"
+                        )
+                        continue
                 if cls._is_valid_doc_file(fpath, seen_resolved):
                     matched.append(fpath)
 
@@ -374,6 +431,7 @@ class DocIndexService:
         db: DocDB,
         base_dir: Path,
         force: bool = False,
+        confine_to_base: bool = True,
     ) -> dict[str, Any]:
         """Index all documentation files within the given paths for a catalog."""
         indexed_files = 0
@@ -381,7 +439,9 @@ class DocIndexService:
         engine = EmbeddingEngine(project_root=base_dir)
         eff_engine = engine if engine.is_available() else None
 
-        files_to_index, warnings = cls._collect_catalog_files(paths, base_dir)
+        files_to_index, warnings = cls._collect_catalog_files(
+            paths, base_dir, confine_to_base=confine_to_base
+        )
         file_states = db.get_catalog_file_states(catalog_name)
         seen_rel_files: set[str] = set()
 

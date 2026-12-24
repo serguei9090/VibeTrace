@@ -11,12 +11,16 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibetrace.quality.adapters.base import LinterSubEngine, extract_json_payload
+from vibetrace.quality.adapters.base import (
+    LinterSubEngine,
+    extract_json_payload,
+    is_local_tools_allowed,
+    resolve_binary,
+)
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec, resolve_canonical_rule_id
 
@@ -101,9 +105,10 @@ class RuboCopAdapter(LinterSubEngine):
     name = "rubocop"
     SUPPORTED_EXTENSIONS = SUPPORTED_EXTENSIONS
 
-    def __init__(self, timeout_sec: float = 60.0) -> None:
+    def __init__(self, timeout_sec: float = 60.0, *, allow_local_tools: bool = False) -> None:
         self.timeout_sec = timeout_sec
-        self._cached_runner: list[str] | None = None
+        self.allow_local_tools = allow_local_tools
+        self._cached_runners: dict[Path, list[str]] = {}
 
     def _find_gemfile(self, project_root: Path) -> Path | None:
         """Locates Gemfile at project root."""
@@ -111,31 +116,55 @@ class RuboCopAdapter(LinterSubEngine):
         return gf if gf.is_file() else None
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
-        """Finds rubocop or bundle exec rubocop executable."""
-        if self._cached_runner is not None:
-            return self._cached_runner
+        """Finds rubocop or bundle exec rubocop executable for trusted repositories."""
+        # RuboCop evaluates Gemfile (via Bundler) and arbitrary Ruby plugins/requires
+        # configured in .rubocop.yml inside project_root, so require explicit repo trust.
+        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+            return None
+
+        resolved_root = project_root.resolve(strict=False)
+        cached = self._cached_runners.get(resolved_root)
+        if cached is not None:
+            return cached
 
         candidates: list[list[str]] = []
         is_win = os.name == "nt"
 
         # 1. Check bundler
-        bundle_bin = shutil.which("bundle.bat" if is_win else "bundle")
+        bundle_bin = resolve_binary(
+            "bundle.bat" if is_win else "bundle",
+            project_root,
+            allow_local_tools=self.allow_local_tools,
+        )
         if bundle_bin and self._find_gemfile(project_root):
             candidates.append([bundle_bin, "exec", "rubocop"])
 
         # 2. Check global rubocop
-        rubo_bin = shutil.which("rubocop.bat" if is_win else "rubocop")
+        rubo_bin = resolve_binary(
+            "rubocop.bat" if is_win else "rubocop",
+            project_root,
+            allow_local_tools=self.allow_local_tools,
+        )
         if rubo_bin:
             candidates.append([rubo_bin])
 
         # 3. Check ~/.vibetrace/bin or C:/tools/ruby*/bin
-        local_rubo = Path.home() / ".vibetrace" / "bin" / ("rubocop.bat" if is_win else "rubocop")
-        if local_rubo.is_file():
-            candidates.append([str(local_rubo)])
+        local_rubo = resolve_binary(
+            Path.home() / ".vibetrace" / "bin" / ("rubocop.bat" if is_win else "rubocop"),
+            project_root,
+            allow_local_tools=self.allow_local_tools,
+        )
+        if local_rubo:
+            candidates.append([local_rubo])
         if is_win:
             for ruby_dir in Path("C:/tools").glob("ruby*/bin/rubocop.bat"):
-                if ruby_dir.is_file():
-                    candidates.append([str(ruby_dir)])
+                resolved_win = resolve_binary(
+                    ruby_dir,
+                    project_root,
+                    allow_local_tools=self.allow_local_tools,
+                )
+                if resolved_win:
+                    candidates.append([resolved_win])
 
         for cmd in candidates:
             try:
@@ -148,7 +177,7 @@ class RuboCopAdapter(LinterSubEngine):
                     check=False,
                 )
                 if res.returncode == 0:
-                    self._cached_runner = cmd
+                    self._cached_runners[resolved_root] = cmd
                     return cmd
             except Exception:
                 continue
@@ -181,6 +210,7 @@ class RuboCopAdapter(LinterSubEngine):
                     rel_files.append(str(p))
             if not rel_files:
                 return []
+            cmd.append("--")
             cmd.extend(rel_files)
 
         try:
@@ -291,8 +321,17 @@ class RuboCopAdapter(LinterSubEngine):
             return {"status": "unavailable", "fixed_files": 0}
 
         cmd = [*runner, "-a", "--format", "json"]
-        if file_list:
-            cmd.extend([str(p.relative_to(project_root)) for p in file_list])
+        if file_list is not None:
+            rel_files = []
+            for p in file_list:
+                try:
+                    rel_files.append(str(p.relative_to(project_root)))
+                except ValueError:
+                    rel_files.append(str(p))
+            if not rel_files:
+                return {"status": "success", "returncode": 0}
+            cmd.append("--")
+            cmd.extend(rel_files)
 
         try:
             res = subprocess.run(

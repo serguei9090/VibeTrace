@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from vibetrace.config import resolve_project_root
 from vibetrace.indexer.db import IndexerDB
@@ -16,7 +16,7 @@ from vibetrace.security.dep_graph import (
     DependencyGraphBuilder,
     normalize_package_name,
 )
-from vibetrace.security.pr_bot import PRTaintBot
+from vibetrace.security.pr_bot import PRTaintBot, validate_git_ref
 from vibetrace.security.service import SecurityService
 from vibetrace.services.diagnose_service import DiagnoseService
 
@@ -35,6 +35,11 @@ class PRTaintApplyRequest(BaseModel):
     base_ref: str = "main"
     staged: bool = False
     pr_number: int | None = None
+
+    @field_validator("base_ref")
+    @classmethod
+    def _validate_base_ref(cls, value: str) -> str:
+        return validate_git_ref(value)
 
 
 def get_engineering_router(get_db: Callable[[], IndexerDB]) -> APIRouter:
@@ -112,15 +117,22 @@ def get_engineering_router(get_db: Callable[[], IndexerDB]) -> APIRouter:
         pr_number: int | None = Query(default=None),
     ) -> dict[str, Any]:
         """Generate read-only PR-scoped taint review report with inline suggestions."""
+        try:
+            validate_git_ref(base_ref)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         root = _get_project_root()
         db = get_db()
-        report = PRTaintBot.analyze_pr_diff(
-            project_root=root,
-            db=db,
-            base_ref=base_ref,
-            staged=staged,
-            pr_number=pr_number,
-        )
+        try:
+            report = PRTaintBot.analyze_pr_diff(
+                project_root=root,
+                db=db,
+                base_ref=base_ref,
+                staged=staged,
+                pr_number=pr_number,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return report.model_dump()
 
     @router.post("/api/security/pr-taint/apply")
@@ -128,13 +140,16 @@ def get_engineering_router(get_db: Callable[[], IndexerDB]) -> APIRouter:
         """Analyze PR diff for taint findings and apply automated remediations."""
         root = _get_project_root()
         db = get_db()
-        report = PRTaintBot.analyze_pr_diff(
-            project_root=root,
-            db=db,
-            base_ref=body.base_ref,
-            staged=body.staged,
-            pr_number=body.pr_number,
-        )
+        try:
+            report = PRTaintBot.analyze_pr_diff(
+                project_root=root,
+                db=db,
+                base_ref=body.base_ref,
+                staged=body.staged,
+                pr_number=body.pr_number,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if report.comments:
             PRTaintBot.apply_remediations(root, report)
         return report.model_dump()

@@ -9,6 +9,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from vibetrace.indexer.db_graph_queries import (
+    _GRAPH_NODE_COLUMNS_NO_DOCSTRING,
+    DBGraphQueriesMixin,
+)
 from vibetrace.indexer.db_queries import DBQueriesMixin, _clean_path
 from vibetrace.indexer.db_retry import with_write_retry
 from vibetrace.indexer.models import Edge, Node
@@ -97,7 +101,7 @@ def _is_external_content_fts(sql: str | None) -> bool:
     return "content='nodes'" in normalized
 
 
-class IndexerDB(DBQueriesMixin):
+class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
     def __init__(self, db_path: str | Path | None = None, vector_store: Any | None = None):
         if db_path is None:
             pkg_root = Path(__file__).resolve().parent.parent.parent.parent
@@ -117,6 +121,7 @@ class IndexerDB(DBQueriesMixin):
         )
         self._mem_conn: sqlite3.Connection | None = None
         self._lock = threading.RLock()
+        self._local = threading.local()
         if self._is_memory:
             self._mem_conn = sqlite3.connect(
                 self.db_path,
@@ -148,11 +153,49 @@ class IndexerDB(DBQueriesMixin):
             self.vector_store = None
 
     @contextmanager
+    def connection_scope(self) -> Generator[sqlite3.Connection, None, None]:
+        """Bind one SQLite connection to the current thread for the scope duration (reentrant)."""
+        if getattr(self, "_is_memory", False) and self._mem_conn is not None:
+            with self._lock:
+                yield self._mem_conn
+            return
+
+        local = getattr(self, "_local", None)
+        if local is None:
+            local = threading.local()
+            self._local = local
+
+        existing: sqlite3.Connection | None = getattr(local, "scoped_conn", None)
+        if existing is not None:
+            yield existing
+            return
+
+        conn = sqlite3.connect(self.db_path, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            local.scoped_conn = conn
+            yield conn
+        finally:
+            local.scoped_conn = None
+            conn.close()
+
+    @contextmanager
     def _get_conn(self) -> Generator[sqlite3.Connection, None, None]:
         if getattr(self, "_is_memory", False) and self._mem_conn is not None:
             with self._lock:
                 with self._mem_conn:
                     yield self._mem_conn
+            return
+
+        local = getattr(self, "_local", None)
+        scoped_conn: sqlite3.Connection | None = (
+            getattr(local, "scoped_conn", None) if local is not None else None
+        )
+        if scoped_conn is not None:
+            with scoped_conn:
+                yield scoped_conn
             return
 
         conn = sqlite3.connect(self.db_path, timeout=30.0)
@@ -812,9 +855,12 @@ class IndexerDB(DBQueriesMixin):
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def get_graph_data(self, file_path: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    def get_graph_data(
+        self, file_path: str | None = None, *, include_docstring: bool = True
+    ) -> dict[str, list[dict[str, Any]]]:
         """Return nodes and connected edges for visualization, optionally filtered by file."""
         clean_fp = _clean_path(file_path) if file_path else None
+        cols = "*" if include_docstring else _GRAPH_NODE_COLUMNS_NO_DOCSTRING
         with self._get_conn() as conn:
             if clean_fp:
                 escaped = (
@@ -825,12 +871,12 @@ class IndexerDB(DBQueriesMixin):
                 )
                 pattern = f"{escaped}/%"
                 nodes_cursor = conn.execute(
-                    "SELECT * FROM nodes WHERE file_path = ? OR file_path LIKE ? ESCAPE '\\'",
+                    f"SELECT {cols} FROM nodes WHERE file_path = ? OR file_path LIKE ? ESCAPE '\\'",
                     (clean_fp, pattern),
                 )
             else:
                 pattern = ""
-                nodes_cursor = conn.execute("SELECT * FROM nodes")
+                nodes_cursor = conn.execute(f"SELECT {cols} FROM nodes")
 
             nodes = [dict(row) for row in nodes_cursor.fetchall()]
             if not nodes:

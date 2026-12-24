@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ResponseFormat(str, Enum):
@@ -749,6 +749,15 @@ class AuditSecurityInput(BaseModel):
         description="Output format: 'markdown' or 'json'",
     )
 
+    @field_validator("image_tag", mode="before")
+    @classmethod
+    def _validate_image_tag(cls, value: object) -> object:
+        if isinstance(value, str):
+            from vibetrace.security.adapters.trivy import validate_image_tag
+
+            return validate_image_tag(value)
+        return value
+
 
 class ApproveSecurityExceptionInput(BaseModel):
     """Input model for recording a security finding exception into .vibetrace/security.toml."""
@@ -1040,3 +1049,12 @@ class AuditPRTaintInput(BaseModel):
         default=ResponseFormat.MARKDOWN,
         description="Output format: 'markdown' or 'json'",
     )
+
+    @field_validator("base_ref", mode="before")
+    @classmethod
+    def _validate_base_ref(cls, value: object) -> object:
+        if isinstance(value, str):
+            from vibetrace.security.pr_bot import validate_git_ref
+
+            return validate_git_ref(value)
+        return value

@@ -367,15 +367,39 @@ def post_hooks_endpoint(payload: HooksActionPayload):
 
 
 @app.get("/api/graph")
-def get_graph(file_path: str | None = None):
+def get_graph(
+    file_path: str | None = None,
+    mode: Literal["full", "roots", "slice", "summary", "packages"] | None = Query(default=None),
+    node_ids: str | None = Query(default=None),
+    show_anonymous: bool = Query(default=False),
+    include_docstring: bool = Query(default=True),
+    q: str | None = Query(default=None),
+    kind: str | None = Query(default=None),
+):
     """
     Return nodes and edges.
-    If file_path is provided, filter nodes by that file (plus connected edges).
+    - Default (no mode): backward-compatible full or file_path-filtered graph.
+    - mode="roots": bounded initial Explorer root slice + total counts (omits docstring).
+    - mode="slice": refresh specific revealed node_ids + induced edges + counts (omits docstring).
+    - mode="summary": lightweight symbol listing for TreeSidebar (omits docstring/edges).
+    - mode="packages": backend-aggregated directory package graph for Full Map view.
+    - mode="full": full or file_path-filtered graph without docstring.
     """
+    if mode == "roots":
+        return db.get_root_slice_graph_data(show_anonymous=show_anonymous)
+    if mode == "slice":
+        ids = [nid.strip() for nid in (node_ids or "").split(",") if nid.strip()]
+        return db.get_slice_graph_data(ids, show_anonymous=show_anonymous)
+    if mode == "summary":
+        return db.get_graph_summary_data(show_anonymous=show_anonymous, q=q, kind=kind)
+    if mode == "packages":
+        return db.get_package_graph_data()
     if file_path:
         norm_file = normalize_path(file_path, Path(project_root))
-        return db.get_graph_data(norm_file)
-    return db.get_graph_data(None)
+        return db.get_graph_data(
+            norm_file, include_docstring=(include_docstring and mode != "full")
+        )
+    return db.get_graph_data(None, include_docstring=(include_docstring and mode != "full"))
 
 
 @app.get("/api/node/{node_id}/neighbors")
@@ -456,8 +480,21 @@ def get_node_neighbors(
             }
         )
 
+    all_ids = [node_id, *(n["id"] for n in neighbor_nodes)]
+    counts = db.get_node_neighbor_counts(all_ids)
+    center_counts = counts.get(node_id, {})
+    center_node = {
+        **node,
+        "total_callers": center_counts.get("total_callers", len(callers)),
+        "total_callees": center_counts.get("total_callees", len(callees)),
+    }
+    for n in neighbor_nodes:
+        nc = counts.get(n["id"], {})
+        n["total_callers"] = nc.get("total_callers", 0)
+        n["total_callees"] = nc.get("total_callees", 0)
+
     return {
-        "center_node": node,
+        "center_node": center_node,
         "nodes": neighbor_nodes,
         "edges": edges,
         "caller_count": len(callers),
@@ -534,6 +571,14 @@ def get_security_audit_endpoint(
     image_tag: str | None = Query(default=None),
 ):
     """Audits codebase and dependencies for security flaws against .vibetrace/security.toml."""
+    if image_tag is not None:
+        from vibetrace.security.adapters.trivy import validate_image_tag
+
+        try:
+            image_tag = validate_image_tag(image_tag)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     from vibetrace.security.service import SecurityService
 
     report = SecurityService.audit_project(
