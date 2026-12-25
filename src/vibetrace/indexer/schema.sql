@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS edge_targets (
 CREATE INDEX IF NOT EXISTS idx_nodes_file_path ON nodes(file_path);
 CREATE INDEX IF NOT EXISTS idx_nodes_name ON nodes(name);
 CREATE INDEX IF NOT EXISTS idx_nodes_qualified_name ON nodes(qualified_name);
+CREATE INDEX IF NOT EXISTS idx_nodes_lower_name_centrality ON nodes(LOWER(name), centrality DESC);
+CREATE INDEX IF NOT EXISTS idx_nodes_lower_qname_centrality ON nodes(LOWER(qualified_name), centrality DESC);
 CREATE INDEX IF NOT EXISTS idx_edges_from ON edges(from_node_id);
 CREATE INDEX IF NOT EXISTS idx_edges_to ON edges(to_node_id);
 CREATE INDEX IF NOT EXISTS idx_edges_from_to ON edges(from_node_id, to_node_id);
@@ -90,6 +92,33 @@ CREATE TRIGGER IF NOT EXISTS nodes_au AFTER UPDATE OF name, qualified_name, sign
     VALUES ('delete', old.rowid, old.name, old.qualified_name, old.signature, old.docstring, old.file_path);
     INSERT INTO nodes_fts(rowid, name, qualified_name, signature, docstring, file_path)
     VALUES (new.rowid, new.name, new.qualified_name, new.signature, new.docstring, new.file_path);
+END;
+
+-- Trigram FTS5 Virtual Table for fast AST substring search (external content backed by nodes)
+CREATE VIRTUAL TABLE IF NOT EXISTS nodes_ast_trigram USING fts5(
+    name,
+    qualified_name,
+    signature,
+    content='nodes',
+    content_rowid='rowid',
+    tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS nodes_trigram_ai AFTER INSERT ON nodes BEGIN
+    INSERT INTO nodes_ast_trigram(rowid, name, qualified_name, signature)
+    VALUES (new.rowid, new.name, new.qualified_name, new.signature);
+END;
+
+CREATE TRIGGER IF NOT EXISTS nodes_trigram_ad AFTER DELETE ON nodes BEGIN
+    INSERT INTO nodes_ast_trigram(nodes_ast_trigram, rowid, name, qualified_name, signature)
+    VALUES ('delete', old.rowid, old.name, old.qualified_name, old.signature);
+END;
+
+CREATE TRIGGER IF NOT EXISTS nodes_trigram_au AFTER UPDATE OF name, qualified_name, signature ON nodes BEGIN
+    INSERT INTO nodes_ast_trigram(nodes_ast_trigram, rowid, name, qualified_name, signature)
+    VALUES ('delete', old.rowid, old.name, old.qualified_name, old.signature);
+    INSERT INTO nodes_ast_trigram(rowid, name, qualified_name, signature)
+    VALUES (new.rowid, new.name, new.qualified_name, new.signature);
 END;
 
 -- Vector Embeddings Table (EmbeddingGemma 2 256d Matryoshka float32 blobs)
