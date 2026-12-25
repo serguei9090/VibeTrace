@@ -107,16 +107,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
   }, [allSecurityFindings, secFilter, secCategoryFilter, searchQuery]);
 
   return (
-    <div
-      className="glass-panel"
-      style={{
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        border: "1px solid var(--border-color)",
-      }}
-    >
+    <div className="glass-panel vibe-triage-panel">
       {/* Sub-navigation bar */}
       <div
         style={{
@@ -135,7 +126,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
           idPrefix={tabPrefix}
           activeId={activeTab}
           onChange={setActiveTab}
-          style={{ display: "flex", gap: 6 }}
+          style={{ display: "flex", gap: 6, flexWrap: "wrap", maxWidth: "100%" }}
           tabClassName="vibe-btn vibe-btn-sm"
           activeTabClassName="vibe-btn-active"
           tabs={[
@@ -179,9 +170,20 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
         />
 
         {/* Search & Quick Filter */}
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+            maxWidth: "100%",
+          }}
+        >
           {activeTab === "splits" && (
-            <ToggleGroup label="Filter architectural splits" style={{ height: 28 }}>
+            <ToggleGroup
+              label="Filter architectural splits"
+              style={{ minHeight: 28, height: "auto" }}
+            >
               <ToggleButton
                 pressed={splitFilter === "all"}
                 className={`vibe-segment-btn ${splitFilter === "all" ? "active" : ""}`}
@@ -200,7 +202,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
           )}
 
           {activeTab === "security" && (
-            <ToggleGroup label="Filter security findings" style={{ height: 28 }}>
+            <ToggleGroup label="Filter security findings" style={{ minHeight: 28, height: "auto" }}>
               <ToggleButton
                 pressed={secFilter === "all"}
                 className={`vibe-segment-btn ${secFilter === "all" ? "active" : ""}`}
@@ -235,7 +237,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
             value={searchQuery}
             onChange={setSearchQuery}
             iconSize={13}
-            containerStyle={{ width: 240 }}
+            containerStyle={{ width: "min(240px, 100%)", maxWidth: "100%" }}
             inputStyle={{ height: 28, fontSize: 12, paddingLeft: 30 }}
           />
         </div>
@@ -261,13 +263,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                 ✅ All target symbols in this scope are covered by tests!
               </div>
             ) : (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))",
-                  gap: 8,
-                }}
-              >
+              <div className="vibe-triage-coverage-grid">
                 {filteredUntested.slice(0, 120).map((u) => (
                   <div
                     key={`${u.file_path}:${u.symbol}:${u.start_line}`}
@@ -275,33 +271,31 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      flexWrap: "wrap",
                       padding: "8px 12px",
                       borderRadius: 8,
                       background: "rgba(255, 255, 255, 0.03)",
                       border: "1px solid rgba(255, 255, 255, 0.07)",
                       gap: 10,
+                      minWidth: 0,
                     }}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ minWidth: 0, flex: "1 1 140px" }}>
                       <div
+                        className="vibe-wrap-anywhere"
                         style={{
                           fontSize: 12.5,
                           fontWeight: 600,
                           color: "#f8fafc",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
                         }}
                       >
                         {u.symbol}
                       </div>
                       <div
+                        className="vibe-wrap-anywhere"
                         style={{
                           fontSize: 11,
                           color: "var(--text-dim)",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
                         }}
                       >
                         {u.file_path}:L{u.start_line}
@@ -335,6 +329,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    flexWrap: "wrap",
                     padding: "10px 14px",
                     borderRadius: 8,
                     background: isApproved
@@ -346,9 +341,14 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                     gap: 12,
                   }}
                 >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <strong style={{ fontSize: 13, color: "#f8fafc" }}>
+                  <div style={{ minWidth: 0, flex: "1 1 180px" }}>
+                    <div
+                      style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}
+                    >
+                      <strong
+                        className="vibe-wrap-anywhere"
+                        style={{ fontSize: 13, color: "#f8fafc" }}
+                      >
                         {sp.qualified_name}
                       </strong>
                       <span
@@ -367,7 +367,10 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       </span>
                       <code style={{ fontSize: 10.5, opacity: 0.6 }}>{sp.code_hash}</code>
                     </div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 2 }}>
+                    <div
+                      className="vibe-wrap-anywhere"
+                      style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 2 }}
+                    >
                       <FileCode2 size={11} style={{ marginRight: 4, verticalAlign: "middle" }} />
                       {sp.file_path}:L{sp.start_line}-{sp.end_line}
                       {sp.rationale && (
@@ -434,6 +437,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      flexWrap: "wrap",
                       padding: "10px 14px",
                       borderRadius: 8,
                       background: isApproved
@@ -445,8 +449,10 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       gap: 12,
                     }}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div style={{ minWidth: 0, flex: "1 1 180px" }}>
+                      <div
+                        style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}
+                      >
                         <span
                           style={{
                             fontSize: 10,
@@ -470,9 +476,14 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                         >
                           {f.category.replace("_", " ")}
                         </span>
-                        <strong style={{ fontSize: 13 }}>{f.title}</strong>
+                        <strong className="vibe-wrap-anywhere" style={{ fontSize: 13 }}>
+                          {f.title}
+                        </strong>
                       </div>
-                      <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 3 }}>
+                      <div
+                        className="vibe-wrap-anywhere"
+                        style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 3 }}
+                      >
                         {f.file_path}:L{f.start_line} — {f.message}
                       </div>
                     </div>

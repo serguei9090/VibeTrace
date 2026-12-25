@@ -1628,3 +1628,138 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(emptyDocsStatus).toHaveAttribute("aria-atomic", "true");
   });
 });
+
+async function expectFitsHorizontally(locator: Locator, maxWidth = 320) {
+  await expect(locator).toBeVisible();
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(-1);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(maxWidth + 1);
+  return box!;
+}
+
+async function expectNoHorizontalOverflow(page: Page, maxWidth = 320) {
+  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(scrollWidth).toBeLessThanOrEqual(maxWidth);
+}
+
+test.describe("WCAG 2.2 SC 1.4.10 Reflow at 320 CSS px", () => {
+  for (const viewport of [
+    { width: 320, height: 568, label: "320x568" },
+    { width: 320, height: 256, label: "320x256" },
+  ]) {
+    test(`verifies zero horizontal overflow and operable controls across Dashboard, Docs, and Map Room at ${viewport.label}`, async ({
+      page,
+    }) => {
+      await mockVibeTraceApis(page);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.goto("/");
+
+      // 1. Map Room chrome: un-fixed wrapping header and zero horizontal overflow
+      const header = page.locator("header.vibe-header");
+      await expectFitsHorizontally(header, viewport.width);
+      const headerStyles = await header.evaluate((el) => {
+        const s = window.getComputedStyle(el);
+        return { position: s.position, flexWrap: s.flexWrap, overflowX: s.overflowX };
+      });
+      expect(headerStyles.position).toBe("relative");
+      expect(headerStyles.flexWrap).toBe("wrap");
+      expect(headerStyles.overflowX).toBe("visible");
+      await expectNoHorizontalOverflow(page, viewport.width);
+
+      // Map Room: TracePathBar and FilterPanel legend fit horizontally even when TreeSidebar is open
+      const traceBar = page.locator(".vibe-trace-path-panel");
+      await expectFitsHorizontally(traceBar, viewport.width);
+
+      const filterLegend = page.locator(".vibe-filter-legend-panel");
+      await expectFitsHorizontally(filterLegend, viewport.width);
+
+      const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
+      await sidebarToggle.click();
+      const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+      await expectFitsHorizontally(sidebar, viewport.width);
+      await expectFitsHorizontally(traceBar, viewport.width);
+      await expectFitsHorizontally(filterLegend, viewport.width);
+      await expectNoHorizontalOverflow(page, viewport.width);
+
+      // Open CodeInspectorDrawer from TreeSidebar -> clamped within [0, 320]
+      const appSymbolBtn = sidebar.getByRole("button", { name: /App\s+L31/i });
+      await appSymbolBtn.click();
+      const inspectorDialog = page.getByRole("dialog", { name: "src.App" });
+      await expectFitsHorizontally(inspectorDialog, viewport.width);
+      await expectNoHorizontalOverflow(page, viewport.width);
+
+      // Close inspector and sidebar, then open FilterPanel controls
+      await inspectorDialog.getByRole("button", { name: "Close code inspector" }).click();
+      await expect(inspectorDialog).toHaveCount(0);
+      await page.getByRole("button", { name: "Close Hierarchy Sidebar" }).click();
+      await expect(sidebar).toHaveCount(0);
+
+      const filterToggle = page.getByRole("button", { name: /Layout & Filters/i });
+      await filterToggle.click();
+      const filterControls = page.locator(".vibe-filter-controls-panel");
+      await expectFitsHorizontally(filterControls, viewport.width);
+      await page.getByRole("button", { name: "Hide" }).click();
+      await expectNoHorizontalOverflow(page, viewport.width);
+
+      // 2. Dashboard workspace: 1-column KPI stack, wrapping controls, zero overflow
+      await page.getByRole("tab", { name: "Quality Gate" }).click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Unified AI Quality Gate" })
+      ).toBeVisible();
+      await expectNoHorizontalOverflow(page, viewport.width);
+
+      const kpiCards = page.locator(".vibe-dashboard-kpi-grid > .glass-panel");
+      await expect(kpiCards).toHaveCount(4);
+      let prevBottom = -1;
+      for (let i = 0; i < 4; i++) {
+        const cardBox = await expectFitsHorizontally(kpiCards.nth(i), viewport.width);
+        expect(cardBox.y).toBeGreaterThanOrEqual(prevBottom - 1);
+        prevBottom = cardBox.y + cardBox.height;
+      }
+
+      const triageFilter = page.getByLabel("Filter symbols or files");
+      await expectFitsHorizontally(triageFilter, viewport.width);
+      await triageFilter.fill("App");
+      await expect(triageFilter).toHaveValue("App");
+
+      const coverageCard = page.locator(".vibe-triage-coverage-grid > div").first();
+      await expectFitsHorizontally(coverageCard, viewport.width);
+      await expectNoHorizontalOverflow(page, viewport.width);
+
+      // 3. Docs workspace: single-column stack, wrapping search form, visible results, zero overflow
+      await page.getByRole("tab", { name: "Docs" }).click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Documentation RAG" })
+      ).toBeVisible();
+      await expectNoHorizontalOverflow(page, viewport.width);
+
+      const catalogsAside = page.locator("main aside.vibe-docs-pane");
+      const searchSection = page.locator("main section.vibe-docs-pane");
+      const catalogsBox = await expectFitsHorizontally(catalogsAside, viewport.width);
+      const searchBox = await expectFitsHorizontally(searchSection, viewport.width);
+      expect(searchBox.y).toBeGreaterThanOrEqual(catalogsBox.y + catalogsBox.height - 1);
+
+      const docsSearch = page.getByLabel("Search documentation");
+      await expectFitsHorizontally(docsSearch, viewport.width);
+      await expectFitsHorizontally(
+        page.getByRole("button", { name: "ALL", exact: true }),
+        viewport.width
+      );
+      await expectFitsHorizontally(
+        page.getByRole("button", { name: "LOCAL", exact: true }),
+        viewport.width
+      );
+      await expectFitsHorizontally(
+        page.getByRole("button", { name: "GLOBAL", exact: true }),
+        viewport.width
+      );
+      const searchSubmit = page.getByRole("button", { name: /^Search$/i });
+      await expectFitsHorizontally(searchSubmit, viewport.width);
+
+      const firstChunkCard = page.locator(".vibe-docs-results-grid > div").first();
+      await expectFitsHorizontally(firstChunkCard, viewport.width);
+      await expectNoHorizontalOverflow(page, viewport.width);
+    });
+  }
+});

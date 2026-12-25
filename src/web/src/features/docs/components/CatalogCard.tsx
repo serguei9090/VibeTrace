@@ -21,11 +21,31 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
         display: "flex",
         flexDirection: "column",
         gap: "10px",
+        minWidth: 0,
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <span style={{ fontSize: "14px", fontWeight: 700, color: "var(--text-main)" }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: "8px",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            flexWrap: "wrap",
+            minWidth: 0,
+          }}
+        >
+          <span
+            className="vibe-wrap-anywhere"
+            style={{ fontSize: "14px", fontWeight: 700, color: "var(--text-main)" }}
+          >
             {catalog.name}
           </span>
           <span
@@ -88,8 +108,9 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
               color: "var(--text-muted)",
             }}
           >
-            <Folder size={12} color="#6366f1" />
+            <Folder size={12} color="#6366f1" style={{ flexShrink: 0 }} />
             <code
+              className="vibe-wrap-anywhere"
               style={{ background: "rgba(0,0,0,0.3)", padding: "1px 4px", borderRadius: "3px" }}
             >
               {p}

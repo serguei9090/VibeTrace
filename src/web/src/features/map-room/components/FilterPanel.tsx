@@ -77,14 +77,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
 
   return (
     <>
-      <Panel
-        position="top-right"
-        style={{
-          marginTop: "88px",
-          marginRight: "16px",
-          zIndex: 10,
-        }}
-      >
+      <Panel position="top-right" className="vibe-filter-controls-panel">
         <Disclosure
           open={!isCollapsed}
           onOpenChange={(open) => setIsCollapsed(!open)}
@@ -129,8 +122,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                     display: "flex",
                     flexDirection: "column",
                     gap: 10,
-                    minWidth: "200px",
-                    maxWidth: "220px",
+                    minWidth: "min(200px, calc(100vw - 16px))",
+                    maxWidth: "min(220px, calc(100vw - 16px))",
                     maxHeight: "calc(100vh - 130px)",
                     overflowY: "auto",
                     boxShadow: "0 8px 32px rgba(0, 0, 0, 0.5)",
@@ -492,13 +485,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       {/* Bottom Left Legend */}
       <Panel
         position="bottom-left"
-        className="glass-panel"
+        className={`glass-panel vibe-filter-legend-panel${isSidebarOpen ? " is-sidebar-open" : ""}`}
         style={{
           padding: "8px 12px",
-          marginBottom: 20,
-          marginLeft: isSidebarOpen ? 370 : 68,
-          transition: "margin-left 0.25s ease",
-          zIndex: 5,
         }}
       >
         <div
