@@ -8,6 +8,7 @@ import re
 import sqlite3
 from typing import Any, Literal
 
+from vibetrace.indexer.db_ast_search import search_ast_exact_or_prefix_staged
 from vibetrace.indexer.db_batch_queries import DBBatchQueriesMixin
 from vibetrace.indexer.db_retry import with_write_retry
 
@@ -262,32 +263,8 @@ class DBQueriesMixin(DBBatchQueriesMixin):
 
     def search_ast_exact_or_prefix(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         """Search AST symbols ordered by exact match, prefix match, and substring match."""
-        q = query.strip().removesuffix("()").strip()
-        if not q:
-            return []
         with self._get_conn() as conn:
-            sql = """
-                SELECT id, name, qualified_name, kind, file_path,
-                       start_line, end_line, signature, docstring, centrality,
-                       CASE
-                           WHEN LOWER(qualified_name) = LOWER(?)
-                             OR LOWER(name) = LOWER(?) THEN 0
-                           WHEN LOWER(name) LIKE LOWER(?) ESCAPE '\\'
-                             OR LOWER(qualified_name) LIKE LOWER(?) ESCAPE '\\' THEN 1
-                           ELSE 2
-                       END AS match_tier
-                FROM nodes
-                WHERE LOWER(name) LIKE LOWER(?) ESCAPE '\\'
-                   OR LOWER(qualified_name) LIKE LOWER(?) ESCAPE '\\'
-                   OR LOWER(signature) LIKE LOWER(?) ESCAPE '\\'
-                ORDER BY match_tier ASC, centrality DESC, LENGTH(qualified_name) ASC
-                LIMIT ?
-            """
-            escaped_q = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            prefix = f"{escaped_q}%"
-            sub = f"%{escaped_q}%"
-            cursor = conn.execute(sql, (q, q, prefix, prefix, sub, sub, sub, limit))
-            return [dict(r) for r in cursor.fetchall()]
+            return search_ast_exact_or_prefix_staged(conn, query, limit=limit)
 
     def find_path_recursive_cte(
         self,
