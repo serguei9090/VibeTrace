@@ -77,7 +77,7 @@ Tools registered on `mcp` in `server.py`:
 - `vibetrace_patch_dependency` with `apply=True` or `suppress_unpatched=True` mutates lockfiles or the security baseline via `DependencyAutoPatcher.apply_patch_plan` [src/vibetrace/mcp/tools_engineering.py:vibetrace_patch_dependency].
 - `vibetrace_audit_security` runs `SecurityService.audit_project`, which may resolve CVEs and scan the project tree [src/vibetrace/mcp/server.py:vibetrace_audit_security].
 - Read-only tools call `notify_ui_focus`, which publishes focus events for the web UI [src/vibetrace/mcp/server.py:vibetrace_get_structural_summary].
-- `vibetrace_reindex_project` redirects stdout to stderr with `redirect_stdout(sys.stderr)` while indexing [src/vibetrace/mcp/server.py:vibetrace_reindex_project].
+- `vibetrace_reindex_project` routes indexer diagnostic output to `sys.stderr` via `reindex_all(..., output_stream=sys.stderr)` without mutating process-global `sys.stdout` [src/vibetrace/mcp/server.py:vibetrace_reindex_project].
 - `main()` reconfigures stdout and stderr to UTF-8 on Windows before calling `mcp.run()` [src/vibetrace/mcp/server.py:main].
 
 ## Verification

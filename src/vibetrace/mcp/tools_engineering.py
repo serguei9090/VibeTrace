@@ -19,6 +19,7 @@ from vibetrace.mcp.schemas import (
     PatchDependencyInput,
     ResponseFormat,
 )
+from vibetrace.mcp.tool_wrapper import register_threaded_tool
 from vibetrace.security.auto_patcher import DependencyAutoPatcher
 from vibetrace.security.dep_graph import (
     DependencyGraphBuilder,
@@ -334,9 +335,9 @@ _MUTATION = ToolAnnotations(
 
 def register_engineering_tools(mcp: FastMCP) -> None:
     """Register engineering, dependency, PR taint, and dead-code tools onto FastMCP."""
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_explain_dependency)
-    mcp.tool(annotations=_MUTATION)(vibetrace_patch_dependency)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_check_docs_drift)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_diagnose_symbol)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_dead_code)
-    mcp.tool(annotations=_MUTATION)(vibetrace_audit_pr_taint)
+    register_threaded_tool(mcp, vibetrace_explain_dependency, annotations=_READ_ONLY)
+    register_threaded_tool(mcp, vibetrace_patch_dependency, annotations=_MUTATION)
+    register_threaded_tool(mcp, vibetrace_check_docs_drift, annotations=_READ_ONLY)
+    register_threaded_tool(mcp, vibetrace_diagnose_symbol, annotations=_READ_ONLY)
+    register_threaded_tool(mcp, vibetrace_dead_code, annotations=_READ_ONLY)
+    register_threaded_tool(mcp, vibetrace_audit_pr_taint, annotations=_MUTATION)

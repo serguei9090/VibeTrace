@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from vibetrace.indexer.db import Edge, IndexerDB, Node
 from vibetrace.indexer.parsers import ParserFactory
@@ -89,6 +90,7 @@ def reindex_workspace_hybrid(
     force: bool = False,
     verbose: bool = True,
     failed: list[str] | None = None,
+    output_stream: TextIO | None = None,
 ) -> list[str]:
     """Execute full workspace scan, incremental SHA-256 diff, and single-tx SQLite commit.
 
@@ -97,6 +99,7 @@ def reindex_workspace_hybrid(
     for dirty files and commits the entire workspace delta in a SINGLE SQLite WAL transaction.
     Returns list of processed relative file paths.
     """
+    stream = output_stream if output_stream is not None else sys.stdout
     scan_res = scan_workspace_native(
         target_path=target_path,
         project_root=project_root,
@@ -115,7 +118,7 @@ def reindex_workspace_hybrid(
 
     if verbose and deleted_files:
         for del_f in deleted_files:
-            print(f"Purging deleted/stale file from index: {del_f}")
+            print(f"Purging deleted/stale file from index: {del_f}", file=stream)
             if resolver:
                 resolver.remove_file(del_f)
 
@@ -143,7 +146,7 @@ def reindex_workspace_hybrid(
                 continue
             pct = (idx / total_dirty) * 100.0
             if verbose:
-                print(f"[{idx}/{total_dirty} {pct:5.1f}%] Indexing {rel_path}...")
+                print(f"[{idx}/{total_dirty} {pct:5.1f}%] Indexing {rel_path}...", file=stream)
             parser.last_imported_symbols = {}
             parser.last_target_symbols = {}
             nodes, edges = parser.extract(rel_path, source_code)
@@ -155,12 +158,12 @@ def reindex_workspace_hybrid(
             if resolver:
                 resolver.add_file(rel_path)
             if verbose:
-                print(f"  -> Extracted {len(nodes)} nodes, {len(edges)} edges.")
+                print(f"  -> Extracted {len(nodes)} nodes, {len(edges)} edges.", file=stream)
         except Exception as e:
             if failed is not None:
                 failed.append(rel_path)
             if verbose:
-                print(f"Error indexing {rel_path}: {e}")
+                print(f"Error indexing {rel_path}: {e}", file=stream)
 
     if file_records or deleted_files:
         db.batch_save_workspace_index(file_records, deleted_files=deleted_files)

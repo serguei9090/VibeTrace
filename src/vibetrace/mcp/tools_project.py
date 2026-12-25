@@ -17,6 +17,7 @@ from vibetrace.mcp.schemas import (
     ProjectStatusInput,
     ResponseFormat,
 )
+from vibetrace.mcp.tool_wrapper import register_threaded_tool
 from vibetrace.services.graph_service import handle_error
 
 if TYPE_CHECKING:
@@ -159,7 +160,7 @@ _READ_ONLY = ToolAnnotations(
 
 def register_project_tools(mcp: FastMCP) -> None:
     """Register federated project workspace tools onto the FastMCP server."""
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_status)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_search)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_guard)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_links)
+    register_threaded_tool(mcp, vibetrace_project_status, annotations=_READ_ONLY)
+    register_threaded_tool(mcp, vibetrace_project_search, annotations=_READ_ONLY)
+    register_threaded_tool(mcp, vibetrace_project_guard, annotations=_READ_ONLY)
+    register_threaded_tool(mcp, vibetrace_project_links, annotations=_READ_ONLY)

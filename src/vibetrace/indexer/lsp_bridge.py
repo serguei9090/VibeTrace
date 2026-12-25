@@ -13,7 +13,7 @@ import threading
 from collections.abc import Sequence
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TextIO
 from urllib.parse import unquote, urlparse
 
 from vibetrace.indexer.db import IndexerDB
@@ -750,6 +750,7 @@ def resolve_unresolved_edges(
     lsp_client: LSPClient,
     verbose: bool = True,
     modified_files: set[str] | list[str] | None = None,
+    output_stream: TextIO | None = None,
 ) -> int:
     """Query LSP for unresolved call targets and rewire them to indexed definitions.
 
@@ -915,7 +916,11 @@ def resolve_unresolved_edges(
     )
 
     if verbose and resolved_count > 0:
-        print(f"LSP Hybrid Bridge: Rewired {resolved_count} polymorphic/re-exported call edges.")
+        stream = output_stream if output_stream is not None else sys.stdout
+        print(
+            f"LSP Hybrid Bridge: Rewired {resolved_count} polymorphic/re-exported call edges.",
+            file=stream,
+        )
     return resolved_count
 
 
@@ -926,6 +931,7 @@ def resolve_unresolved_edges_polyglot(
     modified_files: set[str] | list[str] | None = None,
     *,
     trust_repo: bool = False,
+    output_stream: TextIO | None = None,
 ) -> int:
     """Group unresolved edges by language and resolve via concurrent LSP workers."""
     with db._get_conn() as conn:
@@ -987,6 +993,7 @@ def resolve_unresolved_edges_polyglot(
                 lsp_client=client,
                 verbose=verbose,
                 modified_files=lang_files,
+                output_stream=output_stream,
             )
             total_rewired += rewired
         except Exception as e:
