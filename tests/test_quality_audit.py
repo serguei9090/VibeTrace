@@ -662,3 +662,223 @@ def test_quality_audit_git_changed_default_vs_all_and_non_git(tmp_path: Path) ->
     assert rep_non_code.total_findings == 0
     assert rep_non_code.scope_note is not None
     assert "--all" in rep_non_code.scope_note
+
+
+def test_quality_audit_batches_node_queries_and_caches_file_reads(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """QualityService.audit_project batches node lookups and reads each file at most once."""
+    import sqlite3
+    from collections import Counter
+    from typing import Any
+
+    import pytest
+
+    from vibetrace.indexer.db import IndexerDB, Node
+    from vibetrace.quality import service as quality_service_mod
+    from vibetrace.quality.models import QualityFinding
+
+    mp: pytest.MonkeyPatch = monkeypatch  # type: ignore[assignment]
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True)
+
+    # Create 3 source files, each with 2 functions and 1 inline-suppressed line
+    file_contents = {
+        "src/alpha.py": (
+            "def alpha_one():\n"
+            "    x = 1\n"
+            "    return x\n"
+            "\n"
+            "def alpha_two():\n"
+            "    # vibetrace:ignore[S1066]: intentional\n"
+            "    y = 2\n"
+            "    return y\n"
+        ),
+        "src/beta.py": (
+            "def beta_one():\n    x = 1\n    return x\n\ndef beta_two():\n    y = 2\n    return y\n"
+        ),
+        "src/gamma.py": (
+            "def gamma_one():\n"
+            "    x = 1\n"
+            "    return x\n"
+            "\n"
+            "def gamma_two():\n"
+            "    y = 2\n"
+            "    return y\n"
+        ),
+    }
+    for rel_path, content in file_contents.items():
+        (tmp_path / rel_path).write_text(content, encoding="utf-8")
+
+    # Populate a disk-backed IndexerDB with function nodes for all 3 files
+    db = IndexerDB(str(tmp_path / "index.db"))
+    nodes = [
+        Node(
+            id="alpha_one",
+            name="alpha_one",
+            qualified_name="alpha.alpha_one",
+            kind="function",
+            file_path="src/alpha.py",
+            start_line=1,
+            end_line=3,
+        ),
+        Node(
+            id="alpha_two",
+            name="alpha_two",
+            qualified_name="alpha.alpha_two",
+            kind="function",
+            file_path="src/alpha.py",
+            start_line=5,
+            end_line=8,
+        ),
+        Node(
+            id="beta_one",
+            name="beta_one",
+            qualified_name="beta.beta_one",
+            kind="function",
+            file_path="src/beta.py",
+            start_line=1,
+            end_line=3,
+        ),
+        Node(
+            id="beta_two",
+            name="beta_two",
+            qualified_name="beta.beta_two",
+            kind="function",
+            file_path="src/beta.py",
+            start_line=5,
+            end_line=7,
+        ),
+        Node(
+            id="gamma_one",
+            name="gamma_one",
+            qualified_name="gamma.gamma_one",
+            kind="function",
+            file_path="src/gamma.py",
+            start_line=1,
+            end_line=3,
+        ),
+        Node(
+            id="gamma_two",
+            name="gamma_two",
+            qualified_name="gamma.gamma_two",
+            kind="function",
+            file_path="src/gamma.py",
+            start_line=5,
+            end_line=7,
+        ),
+    ]
+    db.batch_save_workspace_index([("src/bulk.py", "h1", nodes, [], None, None)])
+
+    def _mk_finding(
+        fid: str, file_path: str, line: int, status: str = "UNAPPROVED"
+    ) -> QualityFinding:
+        return QualityFinding(
+            id=fid,
+            rule_id="python:S1066",
+            rspec_id="RSPEC-1066",
+            category=QualityCategory.CODE_SMELL,
+            severity=QualitySeverity.MEDIUM,
+            title="Synthetic finding",
+            message="Synthetic test finding",
+            file_path=file_path,
+            start_line=line,
+            end_line=line,
+            symbol_name=None,
+            status=status,
+            code_hash=f"hash_{fid}",
+        )
+
+    # Multiple findings per file (no symbol_name) + missing-file + pre-approved finding
+    findings_by_file: dict[str, list[QualityFinding]] = {
+        "src/alpha.py": [
+            _mk_finding("F-A1", "src/alpha.py", 2),
+            _mk_finding("F-A2", "src/alpha.py", 3),
+            _mk_finding("F-A3", "src/alpha.py", 7),  # inline-suppressed
+            _mk_finding("F-A4", "./src/alpha.py", 8),  # unnormalized duplicate path
+        ],
+        "src/beta.py": [
+            _mk_finding("F-B1", "src/beta.py", 2),
+            _mk_finding("F-B2", "src/beta.py", 6),
+            _mk_finding("F-B3", "src/beta.py", 7),
+            # Multiple findings pointing to a non-existent file to verify None caching
+            _mk_finding("F-M1", "src/missing.py", 1),
+            _mk_finding("F-M2", "src/missing.py", 2),
+            _mk_finding("F-M3", "src/missing.py", 3),
+        ],
+        "src/gamma.py": [
+            _mk_finding("F-G1", "src/gamma.py", 2),
+            _mk_finding("F-G2", "src/gamma.py", 6),
+            _mk_finding("F-G3", "src/gamma.py", 7, status="APPROVED"),
+        ],
+    }
+
+    def fake_audit_single_file(
+        file_path: Path,
+        project_root: Path,
+        complexity_threshold: int,
+        decl_rules: Any = None,
+    ) -> tuple[list[Any], list[QualityFinding]]:
+        rel = file_path.relative_to(project_root).as_posix()
+        return [], findings_by_file.get(rel, [])
+
+    mp.setattr(quality_service_mod, "_audit_single_file", fake_audit_single_file)
+    mp.setattr(quality_service_mod.RuffAdapter, "is_available", lambda *a, **kw: False)
+    mp.setattr(quality_service_mod.PyrightAdapter, "is_available", lambda *a, **kw: False)
+    mp.setattr(quality_service_mod.DeclarativeQualityRuleManager, "get_rules", lambda **kw: [])
+    mp.setattr(db, "get_uncalled_private_functions", lambda **kw: [])
+
+    real_connect = sqlite3.connect
+    real_read_text = Path.read_text
+    real_is_file = Path.is_file
+
+    connect_calls = 0
+    read_counts: Counter[Path] = Counter()
+    missing_is_file_calls = 0
+
+    def spy_connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        nonlocal connect_calls
+        connect_calls += 1
+        return real_connect(*args, **kwargs)
+
+    def spy_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        read_counts[self.resolve()] += 1
+        return real_read_text(self, *args, **kwargs)
+
+    def spy_is_file(self: Path) -> bool:
+        nonlocal missing_is_file_calls
+        if self.name == "missing.py":
+            missing_is_file_calls += 1
+        return real_is_file(self)
+
+    mp.setattr(sqlite3, "connect", spy_connect)
+    mp.setattr(Path, "read_text", spy_read_text)
+    mp.setattr(Path, "is_file", spy_is_file)
+
+    report = QualityService.audit_project(db=db, project_root=tmp_path, scan_all=True)
+
+    # At most 1 SQLite connection opened for symbol lookup across all 13 findings
+    assert connect_calls == 1
+
+    # Each existing source file read at most once during inline suppression checks
+    for rel_path in file_contents:
+        resolved = (tmp_path / rel_path).resolve()
+        assert read_counts[resolved] == 1, f"{rel_path} was read {read_counts[resolved]} times"
+
+    # Missing file checked only once (cached as None) across all 3 missing-file findings
+    assert missing_is_file_calls == 1
+
+    # Verify symbol resolution and inline suppression accuracy
+    by_id = {f.id: f for f in report.findings}
+    assert by_id["F-A1"].symbol_name == "alpha_one"
+    assert by_id["F-A2"].symbol_name == "alpha_one"
+    assert by_id["F-A3"].symbol_name == "alpha_two"
+    assert by_id["F-A3"].status == "APPROVED"
+    assert by_id["F-A3"].tag == "inline-comment"
+    assert by_id["F-A4"].symbol_name == "alpha_two"
+    assert by_id["F-A4"].status == "APPROVED"
+    assert by_id["F-B1"].symbol_name == "beta_one"
+    assert by_id["F-B2"].symbol_name == "beta_two"
+    assert by_id["F-G1"].symbol_name == "gamma_one"
+    assert by_id["F-G2"].symbol_name == "gamma_two"
+    assert by_id["F-M1"].symbol_name is None
