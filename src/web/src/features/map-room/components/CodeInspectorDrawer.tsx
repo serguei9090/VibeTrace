@@ -241,10 +241,11 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
               display: "flex",
               alignItems: "center",
               gap: 4,
+              minWidth: 0,
             }}
           >
-            <FileCode size={12} aria-hidden="true" />
-            <span>
+            <FileCode size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span className="vibe-wrap-anywhere">
               {targetNode.file_path}:L{targetNode.start_line}-{targetNode.end_line}
             </span>
           </div>
@@ -259,10 +260,10 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
         cursor: "pointer",
         padding: 4,
       }}
-      className="glass-panel"
+      className="glass-panel vibe-inspector-drawer"
+      width="430px"
+      titleClassName="vibe-wrap-anywhere"
       style={{
-        width: "430px",
-        maxHeight: "calc(100vh - 120px)",
         padding: "14px",
         display: "flex",
         flexDirection: "column",
@@ -271,14 +272,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
       }}
       fallbackFocusRef={fallbackFocusRef}
       renderWrapper={(content) => (
-        <Panel
-          position="top-right"
-          style={{
-            marginTop: "130px",
-            marginRight: "16px",
-            zIndex: 12,
-          }}
-        >
+        <Panel position="top-right" className="vibe-map-panel-inspector">
           {content}
         </Panel>
       )}

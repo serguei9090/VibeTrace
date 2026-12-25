@@ -26,6 +26,7 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
             display: "flex",
             flexDirection: "column",
             gap: "8px",
+            minWidth: 0,
             transition: "border-color 0.2s ease",
           }}
         >
@@ -92,13 +93,17 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
             style={{
               display: "flex",
               alignItems: "center",
+              flexWrap: "wrap",
               gap: "6px",
               fontSize: "12px",
               color: "#93c5fd",
+              minWidth: 0,
             }}
           >
-            <FileText size={14} color="#60a5fa" aria-hidden="true" />
-            <span style={{ fontWeight: 600 }}>{chunk?.file_path || "Unknown document"}</span>
+            <FileText size={14} color="#60a5fa" aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span className="vibe-wrap-anywhere" style={{ fontWeight: 600 }}>
+              {chunk?.file_path || "Unknown document"}
+            </span>
             <span style={{ color: "var(--text-muted)" }}>
               (L{chunk?.start_line ?? 0}-L{chunk?.end_line ?? 0})
             </span>
@@ -112,15 +117,19 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
                 gap: "6px",
                 fontSize: "11px",
                 color: "#a5b4fc",
+                minWidth: 0,
               }}
             >
-              <Layers size={13} color="#818cf8" aria-hidden="true" />
-              <span style={{ fontStyle: "italic" }}>{chunk.heading_path}</span>
+              <Layers size={13} color="#818cf8" aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="vibe-wrap-anywhere" style={{ fontStyle: "italic" }}>
+                {chunk.heading_path}
+              </span>
             </div>
           )}
 
           <div
             {...panelProps}
+            className="vibe-wrap-anywhere"
             style={{
               fontSize: "12px",
               color: "var(--text-dim)",

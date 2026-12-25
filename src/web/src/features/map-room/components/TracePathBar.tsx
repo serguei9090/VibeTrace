@@ -253,16 +253,12 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
   return (
     <Panel
       position="top-left"
-      className="glass-panel"
+      className={`glass-panel vibe-trace-path-panel${isSidebarOpen ? " is-sidebar-open" : ""}`}
       style={{
-        marginTop: "88px",
-        marginLeft: isSidebarOpen ? "344px" : "16px",
         padding: "10px 14px",
         display: "flex",
         flexDirection: "column",
         gap: 8,
-        zIndex: 9,
-        transition: "margin-left 0.25s ease",
       }}
     >
       <form
@@ -332,7 +328,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
               list="vibetrace-from-symbols"
               className="vibe-input"
               style={{
-                width: 155,
+                width: "min(155px, 100%)",
                 padding: "0 8px",
                 height: "var(--control-height-sm)",
                 fontSize: "12px",
@@ -351,7 +347,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
               list="vibetrace-to-symbols"
               className="vibe-input"
               style={{
-                width: 155,
+                width: "min(155px, 100%)",
                 padding: "0 8px",
                 height: "var(--control-height-sm)",
                 fontSize: "12px",
@@ -415,6 +411,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
         style={{
           display: "flex",
           alignItems: "center",
+          flexWrap: "wrap",
           gap: 14,
           fontSize: "11px",
           color: "var(--text-dim)",

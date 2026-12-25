@@ -97,6 +97,8 @@ export interface DrawerPanelProps {
   closeButtonStyle?: React.CSSProperties;
   /** Optional className for the drawer container. */
   className?: string;
+  /** Preferred desktop drawer width (clamped to viewport via --drawer-width). */
+  width?: string | number;
   /** Optional inline styles for the drawer container. */
   style?: React.CSSProperties;
   /** Optional className for the drawer header wrapper. */
@@ -135,6 +137,7 @@ export function DrawerPanel({
   closeButtonClassName,
   closeButtonStyle,
   className,
+  width,
   style,
   headerClassName,
   headerStyle,
@@ -182,6 +185,13 @@ export function DrawerPanel({
   }
 
   const containerClasses = className ? `vibe-drawer-panel ${className}` : "vibe-drawer-panel";
+  const drawerStyle: React.CSSProperties | undefined =
+    width !== undefined
+      ? ({
+          "--drawer-width": typeof width === "number" ? `${width}px` : width,
+          ...style,
+        } as React.CSSProperties)
+      : style;
 
   const headerContent = (
     <div
@@ -238,7 +248,7 @@ export function DrawerPanel({
         aria-labelledby={headingId}
         tabIndex={-1}
         className={containerClasses}
-        style={style}
+        style={drawerStyle}
       >
         {headerContent}
         {children}
@@ -254,7 +264,7 @@ export function DrawerPanel({
         aria-labelledby={headingId}
         tabIndex={-1}
         className={containerClasses}
-        style={style}
+        style={drawerStyle}
       >
         {headerContent}
         {children}

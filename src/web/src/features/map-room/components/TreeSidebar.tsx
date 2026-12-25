@@ -211,6 +211,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
       closeIcon={<ChevronLeft size={16} />}
       closeButtonClassName="vibe-btn vibe-btn-icon-sm"
       className="tree-sidebar glass-panel"
+      width="315px"
       headerClassName="tree-sidebar-header"
       returnFocusRef={returnFocusRef}
     >
@@ -230,7 +231,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
         <ToggleGroup
           label="Symbol kind filter"
           className=""
-          style={{ display: "flex", gap: 5, marginTop: 8, overflowX: "auto" }}
+          style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}
         >
           {[
             { id: "all", label: "All" },

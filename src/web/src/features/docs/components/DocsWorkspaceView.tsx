@@ -3,7 +3,6 @@ import { BookOpen, Layers, RefreshCw, Search } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import {
-  AccessibleTabPanel,
   getTabElementId,
   getTabPanelElementId,
   SearchInput,
@@ -11,6 +10,7 @@ import {
   ToggleButton,
   ToggleGroup,
   useAnnouncer,
+  WorkspaceShell,
 } from "../../../components/ui";
 import type { DocCatalog, DocChunk } from "../types";
 import { CatalogCard } from "./CatalogCard";
@@ -134,196 +134,145 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
   };
 
   return (
-    <main
-      aria-label="Documentation RAG Workspace"
-      style={{
-        position: "absolute",
-        top: 86,
-        left: 16,
-        right: 16,
-        bottom: 16,
-        display: "flex",
-        overflow: "hidden",
-      }}
+    <WorkspaceShell
+      label="Documentation RAG Workspace"
+      panelId={getTabPanelElementId("workspace", "docs")}
+      labelledBy={getTabElementId("workspace", "docs")}
+      layout="document"
+      panelClassName="vibe-docs-layout"
     >
-      <AccessibleTabPanel
-        id={getTabPanelElementId("workspace", "docs")}
-        labelledBy={getTabElementId("workspace", "docs")}
-        style={{
-          flex: 1,
-          display: "grid",
-          gridTemplateColumns: "360px 1fr",
-          gap: 16,
-          overflow: "hidden",
-        }}
-      >
-        {/* Left Pane: Catalogs & Sync Manager */}
-        <aside
-          className="glass-panel"
+      {/* Left Pane: Catalogs & Sync Manager */}
+      <aside className="glass-panel vibe-docs-pane">
+        <div
           style={{
+            padding: "16px 18px",
+            borderBottom: "1px solid var(--border-color)",
             display: "flex",
-            flexDirection: "column",
-            overflow: "hidden",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 8,
           }}
         >
-          <div
-            style={{
-              padding: "16px 18px",
-              borderBottom: "1px solid var(--border-color)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Layers size={17} color="#a855f7" />
-              <strong style={{ fontSize: 13.5 }}>RAG Catalogs ({catalogs.length})</strong>
-            </div>
-            <button
-              type="button"
-              className="vibe-btn vibe-btn-sm vibe-btn-primary"
-              onClick={() => handleIndexCatalog()}
-              disabled={indexingCatalog !== null}
-            >
-              <RefreshCw size={12} className={indexingCatalog === "ALL" ? "spin" : ""} />
-              Sync All
-            </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Layers size={17} color="#a855f7" />
+            <strong style={{ fontSize: 13.5 }}>RAG Catalogs ({catalogs.length})</strong>
           </div>
-
-          <div
-            style={{
-              flex: 1,
-              overflowY: "auto",
-              padding: 14,
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-            }}
+          <button
+            type="button"
+            className="vibe-btn vibe-btn-sm vibe-btn-primary"
+            onClick={() => handleIndexCatalog()}
+            disabled={indexingCatalog !== null}
           >
-            <StatusRegion
-              politeness="polite"
-              visuallyHidden={!loadingCatalogs}
-              style={
-                loadingCatalogs
-                  ? { fontSize: 12, color: "var(--text-dim)", textAlign: "center" }
-                  : undefined
-              }
-            >
-              {loadingCatalogs ? "Loading catalogs..." : null}
-            </StatusRegion>
-            {catalogs.map((cat) => (
-              <CatalogCard
-                key={`${cat.scope}-${cat.name}`}
-                catalog={cat}
-                indexing={indexingCatalog === cat.name || indexingCatalog === "ALL"}
-                onIndex={(name, isGlobal) => handleIndexCatalog(name, isGlobal)}
-              />
-            ))}
-          </div>
-        </aside>
+            <RefreshCw size={12} className={indexingCatalog === "ALL" ? "spin" : ""} />
+            Sync All
+          </button>
+        </div>
 
-        {/* Right Pane: Semantic Search & Full-Width Chunk Reader */}
-        <section
-          className="glass-panel"
+        <div
           style={{
+            flex: 1,
+            overflowY: "auto",
+            padding: 14,
             display: "flex",
             flexDirection: "column",
-            overflow: "hidden",
+            gap: 10,
           }}
         >
-          <form
-            onSubmit={handleSearch}
-            style={{
-              padding: "14px 18px",
-              borderBottom: "1px solid var(--border-color)",
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              background: "rgba(0, 0, 0, 0.2)",
-            }}
+          <StatusRegion
+            politeness="polite"
+            visuallyHidden={!loadingCatalogs}
+            style={
+              loadingCatalogs
+                ? { fontSize: 12, color: "var(--text-dim)", textAlign: "center" }
+                : undefined
+            }
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <BookOpen size={18} color="#6366f1" aria-hidden="true" />
-              <h1 style={{ margin: 0, fontSize: 14, fontWeight: 700, whiteSpace: "nowrap" }}>
-                Documentation RAG
-              </h1>
-            </div>
-
-            <SearchInput
-              label="Search documentation"
-              placeholder="Search architecture docs, ADRs, security guides, or API contracts..."
-              clearLabel="Clear documentation search"
-              value={searchQuery}
-              onChange={setSearchQuery}
-              iconSize={15}
-              iconStyle={{ left: 12 }}
-              containerStyle={{ flex: 1 }}
-              inputStyle={{ maxWidth: "none" }}
+            {loadingCatalogs ? "Loading catalogs..." : null}
+          </StatusRegion>
+          {catalogs.map((cat) => (
+            <CatalogCard
+              key={`${cat.scope}-${cat.name}`}
+              catalog={cat}
+              indexing={indexingCatalog === cat.name || indexingCatalog === "ALL"}
+              onIndex={(name, isGlobal) => handleIndexCatalog(name, isGlobal)}
             />
+          ))}
+        </div>
+      </aside>
 
-            <ToggleGroup label="Documentation Search Scope">
-              {(["all", "local", "global"] as ScopeType[]).map((sc) => (
-                <ToggleButton
-                  key={sc}
-                  pressed={searchScope === sc}
-                  className={`vibe-segment-btn ${searchScope === sc ? "active" : ""}`}
-                  onClick={() => {
-                    setSearchScope(sc);
-                    executeSearch(searchQuery, sc);
-                  }}
-                >
-                  {sc.toUpperCase()}
-                </ToggleButton>
-              ))}
-            </ToggleGroup>
-
-            <button
-              type="submit"
-              className="vibe-btn vibe-btn-primary"
-              disabled={searching || !searchQuery.trim()}
-            >
-              <Search size={14} />
-              {searching ? "Searching..." : "Search"}
-            </button>
-          </form>
-
-          <div
-            style={{
-              flex: 1,
-              overflowY: "auto",
-              padding: 18,
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(420px, 1fr))",
-              gap: 14,
-              alignContent: "start",
-            }}
-          >
-            {searchResults.map((chunk) => (
-              <DocChunkCard key={chunk.id} chunk={chunk} />
-            ))}
-
-            <StatusRegion
-              politeness="polite"
-              visuallyHidden={!(hasSearched && searchResults.length === 0 && !searching)}
-              style={
-                hasSearched && searchResults.length === 0 && !searching
-                  ? {
-                      gridColumn: "1 / -1",
-                      textAlign: "center",
-                      color: "var(--text-muted)",
-                      fontSize: 13,
-                      padding: "48px 0",
-                    }
-                  : undefined
-              }
-            >
-              {hasSearched && searchResults.length === 0 && !searching
-                ? `No documentation chunks matched "${searchQuery}" in ${searchScope.toUpperCase()} scope.`
-                : null}
-            </StatusRegion>
+      {/* Right Pane: Semantic Search & Full-Width Chunk Reader */}
+      <section className="glass-panel vibe-docs-pane">
+        <form onSubmit={handleSearch} className="vibe-docs-search-form">
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <BookOpen size={18} color="#6366f1" aria-hidden="true" />
+            <h1 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Documentation RAG</h1>
           </div>
-        </section>
-      </AccessibleTabPanel>
-    </main>
+
+          <SearchInput
+            label="Search documentation"
+            placeholder="Search architecture docs, ADRs, security guides, or API contracts..."
+            clearLabel="Clear documentation search"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            iconSize={15}
+            iconStyle={{ left: 12 }}
+            containerStyle={{ flex: "1 1 180px", minWidth: 0 }}
+            inputStyle={{ maxWidth: "none" }}
+          />
+
+          <ToggleGroup label="Documentation Search Scope">
+            {(["all", "local", "global"] as ScopeType[]).map((sc) => (
+              <ToggleButton
+                key={sc}
+                pressed={searchScope === sc}
+                className={`vibe-segment-btn ${searchScope === sc ? "active" : ""}`}
+                onClick={() => {
+                  setSearchScope(sc);
+                  executeSearch(searchQuery, sc);
+                }}
+              >
+                {sc.toUpperCase()}
+              </ToggleButton>
+            ))}
+          </ToggleGroup>
+
+          <button
+            type="submit"
+            className="vibe-btn vibe-btn-primary"
+            disabled={searching || !searchQuery.trim()}
+          >
+            <Search size={14} />
+            {searching ? "Searching..." : "Search"}
+          </button>
+        </form>
+
+        <div className="vibe-docs-results-grid">
+          {searchResults.map((chunk) => (
+            <DocChunkCard key={chunk.id} chunk={chunk} />
+          ))}
+
+          <StatusRegion
+            politeness="polite"
+            visuallyHidden={!(hasSearched && searchResults.length === 0 && !searching)}
+            style={
+              hasSearched && searchResults.length === 0 && !searching
+                ? {
+                    gridColumn: "1 / -1",
+                    textAlign: "center",
+                    color: "var(--text-muted)",
+                    fontSize: 13,
+                    padding: "48px 0",
+                  }
+                : undefined
+            }
+          >
+            {hasSearched && searchResults.length === 0 && !searching
+              ? `No documentation chunks matched "${searchQuery}" in ${searchScope.toUpperCase()} scope.`
+              : null}
+          </StatusRegion>
+        </div>
+      </section>
+    </WorkspaceShell>
   );
 };

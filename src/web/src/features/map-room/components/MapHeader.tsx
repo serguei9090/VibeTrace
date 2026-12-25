@@ -165,7 +165,16 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
   return (
     <header className="vibe-header glass-panel">
       {/* Brand & Hierarchy Sidebar Toggle */}
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 10,
+          flexShrink: 0,
+          maxWidth: "100%",
+        }}
+      >
         {workspaceMode === "map" && (
           <IconButton
             ref={sidebarTriggerRef}
@@ -179,7 +188,16 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
           />
         )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 8,
+            position: "relative",
+            maxWidth: "100%",
+          }}
+        >
           <Activity size={20} color="#6366f1" aria-hidden="true" />
           {workspaceMode === "map" ? (
             <h1
@@ -293,7 +311,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                         border: "1px solid rgba(255, 255, 255, 0.12)",
                         borderRadius: 8,
                         padding: "8px",
-                        width: 280,
+                        width: "min(280px, calc(100vw - 32px))",
                         zIndex: 1000,
                         boxShadow: "0 10px 25px rgba(0, 0, 0, 0.5)",
                       }}
@@ -560,7 +578,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
           onChange={onFilterChange}
           iconSize={15}
           iconStyle={{ left: 11 }}
-          containerStyle={{ flexShrink: 1, minWidth: 160, maxWidth: 240 }}
+          containerStyle={{ flexShrink: 1, minWidth: 0, width: "min(200px, 100%)", maxWidth: 240 }}
         />
       )}
 

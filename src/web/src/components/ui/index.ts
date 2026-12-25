@@ -40,3 +40,8 @@ export {
   type ToggleGroupProps,
 } from "./ToggleButton";
 export { type UseDrawerFocusOptions, useDrawerFocus } from "./useDrawerFocus";
+export {
+  WorkspaceShell,
+  type WorkspaceShellLayout,
+  type WorkspaceShellProps,
+} from "./WorkspaceShell";
