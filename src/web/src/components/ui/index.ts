@@ -15,9 +15,11 @@ export {
   type DisclosureTriggerProps,
 } from "./Disclosure";
 export {
+  claimOverlaySlot,
   DrawerPanel,
   type DrawerPanelProps,
   type DrawerPanelVariant,
+  releaseOverlaySlot,
 } from "./DrawerPanel";
 export { IconButton, type IconButtonProps } from "./IconButton";
 export { LabeledField, type LabeledFieldProps } from "./LabeledField";

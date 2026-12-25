@@ -349,7 +349,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
             bottom: 24,
             left: "50%",
             transform: "translateX(-50%)",
-            zIndex: 20,
+            zIndex: "var(--z-header)",
             padding: "6px 12px",
             fontSize: 12,
           }}
@@ -383,7 +383,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
             fontFamily: "Inter, sans-serif",
             pointerEvents: "auto",
             boxShadow: "0 4px 12px rgba(0, 0, 0, 0.5)",
-            zIndex: 10,
+            zIndex: "var(--z-tooltip)",
           }}
         >
           <div style={{ fontWeight: 600 }}>{displayedNode.label}</div>

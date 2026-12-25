@@ -35,6 +35,17 @@
   --z-dropdown: 50;
   --z-modal: 100;
   --z-tooltip: 200;
+
+  /* Header height (60px) + top offset (14px) + clearance (14px) for WCAG 2.2 C43 */
+  --header-scroll-offset: 88px;
+}
+
+html {
+  scroll-padding-top: var(--header-scroll-offset);
+}
+
+.map-scroll-container {
+  scroll-padding-top: var(--header-scroll-offset);
 }
 
 * {
@@ -553,7 +564,7 @@ body {
   top: 86px;
   left: 16px;
   bottom: 20px;
-  width: 315px;
+  width: min(315px, calc(100vw - 32px));
   z-index: var(--z-sidebar);
   display: flex;
   flex-direction: column;
@@ -573,6 +584,7 @@ body {
   flex: 1;
   overflow-y: auto;
   padding: 6px 4px;
+  scroll-padding-top: var(--header-scroll-offset);
 }
 
 .tree-dir-group {

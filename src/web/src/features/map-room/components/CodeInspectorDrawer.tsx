@@ -259,16 +259,17 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
         cursor: "pointer",
         padding: 4,
       }}
-      className="glass-panel"
+      className="glass-panel map-scroll-container"
       style={{
-        width: "430px",
-        maxHeight: "calc(100vh - 120px)",
+        width: "min(430px, calc(100vw - 32px))",
+        maxHeight: "calc(100vh - 146px)",
         padding: "14px",
         display: "flex",
         flexDirection: "column",
         gap: 10,
-        overflow: "hidden",
+        overflowY: "auto",
       }}
+      slot="right-rail"
       fallbackFocusRef={fallbackFocusRef}
       renderWrapper={(content) => (
         <Panel
@@ -276,7 +277,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
           style={{
             marginTop: "130px",
             marginRight: "16px",
-            zIndex: 12,
+            zIndex: "var(--z-sidebar)",
           }}
         >
           {content}
@@ -726,12 +727,14 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
           </div>
 
           <div
+            className="map-scroll-container"
             style={{
               background: "#090a0f",
               border: "1px solid rgba(255,255,255,0.08)",
               borderRadius: 8,
               padding: "10px",
               overflowY: "auto",
+              minHeight: 80,
               fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
               fontSize: "11.5px",
               lineHeight: 1.5,

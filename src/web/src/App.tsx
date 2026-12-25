@@ -103,6 +103,75 @@ export default function App() {
   const [webGpuTurbo, setWebGpuTurbo] = useState(false);
   const [gpuBackend, setGpuBackend] = useState<RendererBackend>("canvas2d");
   const [gpuFps, setGpuFps] = useState(60);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1440
+  );
+
+  // Viewport width at or below which TreeSidebar + TracePathBar + a right-rail panel collide
+  const isCompactViewport = viewportWidth <= 1280;
+  const isInspectorOpen = Boolean(selectedElement);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setViewportWidth(window.innerWidth);
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  // Coordinate exclusive right-rail slot: opening CodeInspectorDrawer collapses FilterPanel
+  // and collapses TreeSidebar on compact viewports / 200% zoom.
+  useEffect(() => {
+    if (isInspectorOpen) {
+      setIsFilterOpen(false);
+      if (isCompactViewport) {
+        setIsSidebarOpen(false);
+      }
+    }
+  }, [isInspectorOpen, isCompactViewport, setIsSidebarOpen]);
+
+  // If viewport narrows/zooms while both TreeSidebar and a right-side panel are open,
+  // collapse TreeSidebar to avoid overlapping TracePathBar.
+  useEffect(() => {
+    if (isCompactViewport && isSidebarOpen && (isInspectorOpen || isFilterOpen)) {
+      setIsSidebarOpen(false);
+    }
+  }, [isCompactViewport, isSidebarOpen, isInspectorOpen, isFilterOpen, setIsSidebarOpen]);
+
+  const handleFilterOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setIsFilterOpen(nextOpen);
+      if (nextOpen) {
+        setSelectedElement(null);
+        if (isCompactViewport) {
+          setIsSidebarOpen(false);
+        }
+      }
+    },
+    [isCompactViewport, setSelectedElement, setIsSidebarOpen]
+  );
+
+  const handleToggleSidebar = useCallback(() => {
+    setIsSidebarOpen((prev) => {
+      const nextOpen = !prev;
+      if (nextOpen && isCompactViewport) {
+        setSelectedElement(null);
+        setIsFilterOpen(false);
+      }
+      return nextOpen;
+    });
+  }, [isCompactViewport, setIsSidebarOpen, setSelectedElement]);
+
+  const rightOverlayWidth = useMemo(() => {
+    if (isInspectorOpen) {
+      return Math.min(430, Math.max(240, viewportWidth - 32)) + 28;
+    }
+    if (isFilterOpen) {
+      return 220 + 28;
+    }
+    return 176 + 28;
+  }, [isInspectorOpen, isFilterOpen, viewportWidth]);
 
   const nodePositions = useMemo(() => {
     const map = new Map<string, { x: number; y: number }>();
@@ -156,7 +225,7 @@ export default function App() {
           onViewModeChange={handleViewModeChange}
           onResetToRoots={onResetToRoots}
           isSidebarOpen={isSidebarOpen}
-          onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
+          onToggleSidebar={handleToggleSidebar}
           sidebarId={sidebarId}
           sidebarTriggerRef={sidebarTriggerRef}
           activeTrace={activeTrace}
@@ -276,6 +345,7 @@ export default function App() {
                   activeTrace={activeTrace}
                   onTraceResult={handleTraceResult}
                   isSidebarOpen={isSidebarOpen}
+                  rightOverlayWidth={rightOverlayWidth}
                 />
 
                 <CodeInspectorDrawer
@@ -306,6 +376,8 @@ export default function App() {
                   layoutMode={layoutMode}
                   onLayoutModeChange={handleLayoutModeChange}
                   isSidebarOpen={isSidebarOpen}
+                  isOpen={isFilterOpen}
+                  onOpenChange={handleFilterOpenChange}
                 />
               </ReactFlow>
             </AccessibleTabPanel>

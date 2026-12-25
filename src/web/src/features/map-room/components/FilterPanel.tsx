@@ -11,8 +11,14 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
-import { Disclosure, ToggleButton, ToggleGroup } from "../../../components/ui";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  claimOverlaySlot,
+  Disclosure,
+  releaseOverlaySlot,
+  ToggleButton,
+  ToggleGroup,
+} from "../../../components/ui";
 import type { LayoutMode } from "../types";
 
 const ALL_SYMBOLS = [
@@ -48,6 +54,12 @@ interface FilterPanelProps {
   layoutMode?: LayoutMode;
   onLayoutModeChange?: (mode: LayoutMode) => void;
   isSidebarOpen?: boolean;
+  /** Controlled expanded state for right-rail overlay slot coordination. */
+  isOpen?: boolean;
+  /** Callback when the filter panel expands or collapses. */
+  onOpenChange?: (open: boolean) => void;
+  /** Optional exclusive overlay slot name (default "right-rail"). */
+  slot?: string;
 }
 
 export const FilterPanel: React.FC<FilterPanelProps> = ({
@@ -62,8 +74,45 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   layoutMode = "map",
   onLayoutModeChange,
   isSidebarOpen = false,
+  isOpen: controlledOpen,
+  onOpenChange,
+  slot = "right-rail",
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState(true);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const isExpanded = isControlled ? controlledOpen : uncontrolledOpen;
+  const slotId = useId();
+  const prevExpandedRef = useRef(isExpanded);
+  const hideButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!isControlled) {
+      setUncontrolledOpen(nextOpen);
+    }
+    onOpenChange?.(nextOpen);
+  };
+
+  const handleCloseRef = useRef(() => handleOpenChange(false));
+  handleCloseRef.current = () => handleOpenChange(false);
+
+  useEffect(() => {
+    if (!isExpanded || !slot) {
+      return;
+    }
+    claimOverlaySlot(slot, slotId, () => handleCloseRef.current());
+    return () => {
+      releaseOverlaySlot(slot, slotId);
+    };
+  }, [isExpanded, slot, slotId]);
+
+  useEffect(() => {
+    const wasExpanded = prevExpandedRef.current;
+    prevExpandedRef.current = isExpanded;
+    if (!wasExpanded && isExpanded) {
+      hideButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [isExpanded]);
+
   const [openSections, setOpenSections] = useState({
     layout: true,
     symbols: true,
@@ -82,14 +131,10 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         style={{
           marginTop: "88px",
           marginRight: "16px",
-          zIndex: 10,
+          zIndex: "var(--z-sidebar)",
         }}
       >
-        <Disclosure
-          open={!isCollapsed}
-          onOpenChange={(open) => setIsCollapsed(!open)}
-          closeOnEscape
-        >
+        <Disclosure open={isExpanded} onOpenChange={handleOpenChange} closeOnEscape>
           {({ open: panelOpen, triggerProps: panelTriggerProps, panelProps, containerProps }) => (
             <div {...containerProps}>
               {!panelOpen ? (
@@ -123,14 +168,14 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
               ) : (
                 <div
                   {...panelProps}
-                  className="glass-panel"
+                  className="glass-panel map-scroll-container"
                   style={{
                     padding: "12px",
                     display: "flex",
                     flexDirection: "column",
                     gap: 10,
                     minWidth: "200px",
-                    maxWidth: "220px",
+                    maxWidth: "min(220px, calc(100vw - 32px))",
                     maxHeight: "calc(100vh - 130px)",
                     overflowY: "auto",
                     boxShadow: "0 8px 32px rgba(0, 0, 0, 0.5)",
@@ -165,6 +210,10 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                     </div>
                     <button
                       {...panelTriggerProps}
+                      ref={(node) => {
+                        panelTriggerProps.ref.current = node;
+                        hideButtonRef.current = node;
+                      }}
                       className="vibe-btn vibe-btn-sm"
                       style={{
                         padding: "2px 6px",
@@ -498,7 +547,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
           marginBottom: 20,
           marginLeft: isSidebarOpen ? 370 : 68,
           transition: "margin-left 0.25s ease",
-          zIndex: 5,
+          zIndex: "var(--z-sidebar)",
         }}
       >
         <div

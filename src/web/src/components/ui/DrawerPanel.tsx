@@ -8,11 +8,40 @@ export type DrawerPanelVariant = "dialog" | "complementary";
 
 interface RegisteredDrawer {
   id: string;
+  slot?: string;
   getElement: () => HTMLElement | null;
   onClose: () => void;
 }
 
 const openDrawerStack: RegisteredDrawer[] = [];
+
+interface SlotOccupant {
+  id: string;
+  onClose: () => void;
+}
+
+const activeSlotOccupants = new Map<string, SlotOccupant>();
+
+/**
+ * Claims an exclusive overlay slot (e.g. "right-rail"), closing any previous occupant
+ * registered in the same slot so overlays never stack over each other.
+ */
+export function claimOverlaySlot(slot: string, id: string, onClose: () => void) {
+  const existing = activeSlotOccupants.get(slot);
+  if (existing && existing.id !== id) {
+    activeSlotOccupants.delete(slot);
+    existing.onClose();
+  }
+  activeSlotOccupants.set(slot, { id, onClose });
+}
+
+/** Releases an exclusive overlay slot if still held by the given occupant id. */
+export function releaseOverlaySlot(slot: string, id: string) {
+  const existing = activeSlotOccupants.get(slot);
+  if (existing?.id === id) {
+    activeSlotOccupants.delete(slot);
+  }
+}
 
 function handleGlobalDrawerEscape(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.defaultPrevented || openDrawerStack.length === 0) {
@@ -117,6 +146,10 @@ export interface DrawerPanelProps {
   fallbackFocusRef?: React.RefObject<HTMLElement | null>;
   /** Optional wrapper renderer (e.g., @xyflow/react Panel) rendered only while open. */
   renderWrapper?: (content: React.ReactNode) => React.ReactNode;
+  /** Optional exclusive overlay slot name (e.g. "right-rail") preventing overlapping drawers in the same slot. */
+  slot?: string;
+  /** Optional coordinated open-state callback invoked when the drawer transitions open/closed. */
+  onOpenChange?: (open: boolean) => void;
   /** Drawer body content. */
   children: React.ReactNode;
 }
@@ -145,6 +178,8 @@ export function DrawerPanel({
   returnFocusRef,
   fallbackFocusRef,
   renderWrapper,
+  slot,
+  onOpenChange,
   children,
 }: DrawerPanelProps) {
   const headingId = useId();
@@ -152,6 +187,9 @@ export function DrawerPanel({
   const containerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const prevOpenRef = useRef(open);
 
   useDrawerFocus({
     open,
@@ -162,12 +200,32 @@ export function DrawerPanel({
   });
 
   useEffect(() => {
+    if (prevOpenRef.current !== open) {
+      prevOpenRef.current = open;
+      onOpenChangeRef.current?.(open);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !slot) {
+      return;
+    }
+
+    claimOverlaySlot(slot, stackId, () => onCloseRef.current());
+
+    return () => {
+      releaseOverlaySlot(slot, stackId);
+    };
+  }, [open, slot, stackId]);
+
+  useEffect(() => {
     if (!open || !closeOnEscape) {
       return;
     }
 
     registerOpenDrawer({
       id: stackId,
+      slot,
       getElement: () => containerRef.current,
       onClose: () => onCloseRef.current(),
     });
@@ -175,7 +233,7 @@ export function DrawerPanel({
     return () => {
       unregisterOpenDrawer(stackId);
     };
-  }, [open, closeOnEscape, stackId]);
+  }, [open, closeOnEscape, stackId, slot]);
 
   if (!open) {
     return null;

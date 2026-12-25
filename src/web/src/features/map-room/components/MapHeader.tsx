@@ -239,8 +239,9 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
               onOpenChange={setShowProjectDropdown}
               haspopup="true"
               closeOnEscape
+              portal
             >
-              {({ open, triggerProps, panelProps, containerProps }) => (
+              {({ open, triggerProps, panelProps, containerProps, renderPanel }) => (
                 <div {...containerProps} style={{ position: "relative" }}>
                   <button
                     {...triggerProps}
@@ -281,124 +282,121 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                     <ChevronDown size={10} style={{ opacity: 0.6 }} aria-hidden="true" />
                   </button>
 
-                  {open && (
-                    <div
-                      {...panelProps}
-                      style={{
-                        position: "absolute",
-                        top: "100%",
-                        left: 0,
-                        marginTop: 6,
-                        background: "#0f172a",
-                        border: "1px solid rgba(255, 255, 255, 0.12)",
-                        borderRadius: 8,
-                        padding: "8px",
-                        width: 280,
-                        zIndex: 1000,
-                        boxShadow: "0 10px 25px rgba(0, 0, 0, 0.5)",
-                      }}
-                    >
+                  {open &&
+                    renderPanel(
                       <div
+                        {...panelProps}
+                        tabIndex={-1}
                         style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          marginBottom: 6,
-                          paddingBottom: 4,
-                          borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                          background: "#0f172a",
+                          border: "1px solid rgba(255, 255, 255, 0.12)",
+                          borderRadius: 8,
+                          padding: "8px",
+                          width: "min(280px, calc(100vw - 24px))",
+                          boxShadow: "0 10px 25px rgba(0, 0, 0, 0.5)",
                         }}
                       >
-                        <span style={{ fontSize: "11px", fontWeight: 700, color: "#e2e8f0" }}>
-                          {projectStatus.is_federated
-                            ? "Federated Member Repos"
-                            : "Project Workspace"}
-                        </span>
-                        <span
+                        <div
                           style={{
-                            fontSize: "10px",
-                            color: projectStatus.is_federated ? "#c084fc" : "#94a3b8",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            marginBottom: 6,
+                            paddingBottom: 4,
+                            borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
                           }}
                         >
-                          {projectStatus.storage}
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 4,
-                          maxHeight: 200,
-                          overflowY: "auto",
-                        }}
-                      >
-                        {projectStatus.members.map((m) => (
-                          <div
-                            key={m.name}
+                          <span style={{ fontSize: "11px", fontWeight: 700, color: "#e2e8f0" }}>
+                            {projectStatus.is_federated
+                              ? "Federated Member Repos"
+                              : "Project Workspace"}
+                          </span>
+                          <span
                             style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              padding: "4px 6px",
-                              borderRadius: 4,
-                              background: "rgba(255, 255, 255, 0.03)",
-                              fontSize: "11px",
+                              fontSize: "10px",
+                              color: projectStatus.is_federated ? "#c084fc" : "#94a3b8",
                             }}
                           >
+                            {projectStatus.storage}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 4,
+                            maxHeight: 200,
+                            overflowY: "auto",
+                          }}
+                        >
+                          {projectStatus.members.map((m) => (
                             <div
+                              key={m.name}
                               style={{
                                 display: "flex",
                                 alignItems: "center",
-                                gap: 6,
-                                overflow: "hidden",
+                                justifyContent: "space-between",
+                                padding: "4px 6px",
+                                borderRadius: 4,
+                                background: "rgba(255, 255, 255, 0.03)",
+                                fontSize: "11px",
                               }}
                             >
-                              <span
+                              <div
                                 style={{
-                                  width: 6,
-                                  height: 6,
-                                  borderRadius: "50%",
-                                  background: m.exists ? "#34d399" : "#f87171",
-                                  flexShrink: 0,
-                                }}
-                              />
-                              <span
-                                style={{
-                                  fontWeight: 600,
-                                  color: "#f1f5f9",
-                                  textOverflow: "ellipsis",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 6,
                                   overflow: "hidden",
-                                  whiteSpace: "nowrap",
                                 }}
                               >
-                                {m.name}
+                                <span
+                                  style={{
+                                    width: 6,
+                                    height: 6,
+                                    borderRadius: "50%",
+                                    background: m.exists ? "#34d399" : "#f87171",
+                                    flexShrink: 0,
+                                  }}
+                                />
+                                <span
+                                  style={{
+                                    fontWeight: 600,
+                                    color: "#f1f5f9",
+                                    textOverflow: "ellipsis",
+                                    overflow: "hidden",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {m.name}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>
+                                {m.node_count ?? 0} symbols
                               </span>
                             </div>
-                            <span style={{ fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>
-                              {m.node_count ?? 0} symbols
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                      {projectStatus.is_federated && (
-                        <div
-                          style={{
-                            marginTop: 6,
-                            paddingTop: 4,
-                            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-                            fontSize: "10px",
-                            color: "#94a3b8",
-                            display: "flex",
-                            justifyContent: "space-between",
-                          }}
-                        >
-                          <span>Cross-repo contracts:</span>
-                          <strong style={{ color: "#38bdf8" }}>
-                            {projectStatus.cross_repo_link_count} links
-                          </strong>
+                          ))}
                         </div>
-                      )}
-                    </div>
-                  )}
+                        {projectStatus.is_federated && (
+                          <div
+                            style={{
+                              marginTop: 6,
+                              paddingTop: 4,
+                              borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+                              fontSize: "10px",
+                              color: "#94a3b8",
+                              display: "flex",
+                              justifyContent: "space-between",
+                            }}
+                          >
+                            <span>Cross-repo contracts:</span>
+                            <strong style={{ color: "#38bdf8" }}>
+                              {projectStatus.cross_repo_link_count} links
+                            </strong>
+                          </div>
+                        )}
+                      </div>
+                    )}
                 </div>
               )}
             </Disclosure>
