@@ -836,6 +836,41 @@ examples:
     )
     p_bundle.set_defaults(func=_lazy_cmd("vibetrace.cli_vibe", "cmd_bundle"))
 
+    # report (architectural community report)
+    p_report = sub.add_parser(
+        "report",
+        help="Generate a compact architectural briefing (communities, god nodes, bridges)",
+        description=(
+            "Cluster the indexed call graph into emergent communities and report "
+            "god nodes, cross-community bridges, and edge confidence distribution."
+        ),
+    )
+    p_report.add_argument(
+        "--top",
+        type=int,
+        default=10,
+        help="Number of top communities, god nodes, and bridges to include (default: 10)",
+    )
+    p_report.add_argument(
+        "--write",
+        default=None,
+        help="Optional output file path to write the report (e.g. GRAPH_REPORT.md)",
+    )
+    p_report.add_argument(
+        "--json",
+        action="store_true",
+        help="Output structured JSON instead of Markdown",
+    )
+    p_report.add_argument(
+        "--no-sync",
+        action="store_true",
+        help="Skip automatic incremental indexing before generating the report",
+    )
+    p_report.add_argument(
+        "--path", default=".", help="Project root directory path (default: current directory)"
+    )
+    p_report.set_defaults(func=_lazy_cmd("vibetrace.cli_vibe", "cmd_report"))
+
     # test (predictive test selection)
     p_test = sub.add_parser(
         "test",

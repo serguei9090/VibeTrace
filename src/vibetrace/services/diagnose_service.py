@@ -16,6 +16,10 @@ from vibetrace.docs.symbol_linker import estimate_tokens
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.services.caller_guard import CallerGuardService
 from vibetrace.services.coverage_service import _is_test_symbol_or_file
+from vibetrace.services.token_telemetry import (
+    compute_token_savings,
+    format_token_savings_line,
+)
 from vibetrace.services.trace_service import get_code_slice
 
 
@@ -35,6 +39,7 @@ class SymbolDiagnosisReport(BaseModel):
     exercising_tests: list[str] = Field(default_factory=list)
     safety_advisory: str = ""
     token_count: int = 0
+    token_savings: dict[str, Any] = Field(default_factory=dict)
 
 
 class DiagnoseService:
@@ -193,6 +198,11 @@ class DiagnoseService:
         doc_tokens = sum(int(getattr(d, "token_count", 0)) for d in slice_res.linked_docs)
         token_count = estimate_tokens(code_text) + doc_tokens + len(callers_list) * 15
 
+        raw_files = [slice_res.file_path or ""]
+        raw_files.extend(str(c.get("file_path") or "") for c in callers_list)
+        raw_files.extend(str(c.get("file_path") or "") for c in callees_list)
+        savings = compute_token_savings(raw_files, code_text, root=project_root)
+
         return SymbolDiagnosisReport(
             found=True,
             symbol=clean_name,
@@ -207,6 +217,7 @@ class DiagnoseService:
             exercising_tests=sorted(exercising_tests),
             safety_advisory=guard.safety_advisory,
             token_count=token_count,
+            token_savings=savings,
         )
 
 
@@ -281,5 +292,9 @@ def format_diagnosis_md(report: SymbolDiagnosisReport) -> str:
     if report.code_slice:
         lines.append(f"### ✂️ Source Code Slice ({report.start_line}..{report.end_line})")
         lines.append(f"```python\n{report.code_slice}\n```")
+
+    savings_line = format_token_savings_line(report.token_savings)
+    if savings_line:
+        lines.append(f"\n> {savings_line}")
 
     return "\n".join(lines)

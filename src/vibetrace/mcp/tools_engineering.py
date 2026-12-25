@@ -11,6 +11,7 @@ from mcp.types import ToolAnnotations
 from vibetrace.docs.symbol_linker import SymbolDocLinker
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.mcp.schemas import (
+    ArchitectureReportInput,
     AuditPRTaintInput,
     CheckDocsDriftInput,
     DeadCodeInput,
@@ -332,6 +333,31 @@ _MUTATION = ToolAnnotations(
 )
 
 
+def vibetrace_architecture_report(params: ArchitectureReportInput) -> str:
+    """Generate a compact architectural briefing with communities, god nodes, and bridges."""
+    from vibetrace.services.architecture_report_service import (
+        format_architecture_report_md,
+        generate_architecture_report,
+    )
+
+    try:
+        root = _resolve_project_root(params.scope_path)
+        db_path = root / VIBETRACE_DIR / INDEX_DB_NAME
+        if not db_path.is_file():
+            return INDEX_NOT_FOUND_MSG
+        db = IndexerDB(db_path)
+        try:
+            report = generate_architecture_report(db, root=root, top_n=params.top_n)
+        finally:
+            db.close()
+
+        if params.response_format == ResponseFormat.JSON:
+            return report.model_dump_json(indent=2)
+        return format_architecture_report_md(report)
+    except Exception as e:
+        return handle_error(e, "generating architecture report")
+
+
 def register_engineering_tools(mcp: FastMCP) -> None:
     """Register engineering, dependency, PR taint, and dead-code tools onto FastMCP."""
     mcp.tool(annotations=_READ_ONLY)(vibetrace_explain_dependency)
@@ -340,3 +366,4 @@ def register_engineering_tools(mcp: FastMCP) -> None:
     mcp.tool(annotations=_READ_ONLY)(vibetrace_diagnose_symbol)
     mcp.tool(annotations=_READ_ONLY)(vibetrace_dead_code)
     mcp.tool(annotations=_MUTATION)(vibetrace_audit_pr_taint)
+    mcp.tool(annotations=_READ_ONLY)(vibetrace_architecture_report)

@@ -199,4 +199,16 @@ def get_engineering_router(get_db: Callable[[], IndexerDB]) -> APIRouter:
         )
         return {"total": len(results), "symbols": results}
 
+    @router.get("/api/report")
+    def get_architecture_report(
+        top: int = Query(default=10, ge=1, le=50),
+    ) -> dict[str, Any]:
+        """Return community clustering, god nodes, and cross-community bridges."""
+        from vibetrace.services.architecture_report_service import generate_architecture_report
+
+        root = _get_project_root()
+        db = get_db()
+        report = generate_architecture_report(db=db, root=root, top_n=top)
+        return report.model_dump()
+
     return router

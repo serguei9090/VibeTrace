@@ -5,8 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from vibetrace.cli_commands import get_context_for_path, notify_ui_focus, safe_str
+from vibetrace.services.architecture_report_service import (
+    format_architecture_report_md,
+    generate_architecture_report,
+)
 from vibetrace.services.caller_guard import (
     CallerGuardService,
     format_caller_guard_md,
@@ -123,4 +128,30 @@ def cmd_bundle(args: argparse.Namespace) -> int:
     else:
         print(safe_str(bundle.formatted_prompt))
 
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    """Generate a compact architectural briefing with communities, god nodes, and bridges."""
+    auto_sync = not getattr(args, "no_sync", False)
+    root_override = getattr(args, "root", None)
+    path_hint = getattr(args, "path", ".")
+    top_n = max(1, int(getattr(args, "top", 10) or 10))
+    db, root = get_context_for_path(path_hint, auto_sync=auto_sync, root_override=root_override)
+
+    report = generate_architecture_report(db, root=root, top_n=top_n)
+    write_path = getattr(args, "write", None)
+    if getattr(args, "json", False):
+        payload = report.model_dump_json(indent=2)
+    else:
+        payload = format_architecture_report_md(report)
+
+    if write_path:
+        out_path = Path(write_path)
+        if not out_path.is_absolute():
+            out_path = root / out_path
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(payload + "\n", encoding="utf-8")
+
+    print(safe_str(payload))
     return 0

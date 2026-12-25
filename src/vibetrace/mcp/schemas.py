@@ -1058,3 +1058,21 @@ class AuditPRTaintInput(BaseModel):
 
             return validate_git_ref(value)
         return value
+
+
+class ArchitectureReportInput(BaseModel):
+    """Input model for generating a compact architectural community report."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True)
+
+    top_n: int = Field(
+        default=10,
+        ge=1,
+        le=50,
+        description="Maximum number of communities, god nodes, and bridges to return",
+    )
+    scope_path: str = Field(default=".", description="Project root path")
+    response_format: ResponseFormat = Field(
+        default=ResponseFormat.MARKDOWN,
+        description="Output format: 'markdown' or 'json'",
+    )
