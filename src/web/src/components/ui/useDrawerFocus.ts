@@ -59,6 +59,16 @@ export function useDrawerFocus({
       previousFocusRef.current = null;
 
       queueMicrotask(() => {
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          active !== document.documentElement &&
+          active.isConnected &&
+          !containerRef.current?.contains(active)
+        ) {
+          return;
+        }
         const candidates = [returnFocusRef?.current, captured, fallbackFocusRef?.current];
         for (const el of candidates) {
           if (el?.isConnected) {

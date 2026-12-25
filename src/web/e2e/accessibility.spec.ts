@@ -1628,3 +1628,241 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(emptyDocsStatus).toHaveAttribute("aria-atomic", "true");
   });
 });
+
+test.describe("Map Room overlay slots and portaled header disclosures (WCAG 2.2 SC 2.4.11 / 2.4.3)", () => {
+  test("verifies portaled MapHeader Project Workspace disclosure is unclipped across 1280px, 768px, and 200% zoom with Escape focus return", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    for (const vp of [
+      { width: 1280, height: 800, label: "1280px" },
+      { width: 768, height: 800, label: "768px" },
+      { width: 640, height: 400, label: "200%-zoom" },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto("/");
+
+      const header = page.locator(".vibe-header");
+      await expect(header).toBeVisible();
+
+      const projectBtn = page.getByRole("button", { name: /VibeTrace/i });
+      await expect(projectBtn).toBeVisible();
+      await projectBtn.focus();
+      await page.keyboard.press("Enter");
+
+      await expect(projectBtn).toHaveAttribute("aria-expanded", "true");
+      const panelId = await projectBtn.getAttribute("aria-controls");
+      expect(panelId).toBeTruthy();
+
+      const panel = page.locator(`[id="${panelId!}"]`);
+      await expect(panel).toBeVisible();
+
+      // Verify panel is portaled outside .vibe-header and rendered at --z-dropdown (50)
+      const portalInfo = await panel.evaluate((el) => {
+        const insideHeader = Boolean(el.closest(".vibe-header"));
+        const portalWrapper = el.parentElement;
+        const zIndex = portalWrapper ? window.getComputedStyle(portalWrapper).zIndex : "";
+        const rect = el.getBoundingClientRect();
+        const headerRect = document.querySelector(".vibe-header")!.getBoundingClientRect();
+        return {
+          insideHeader,
+          zIndex,
+          rect: {
+            top: rect.top,
+            bottom: rect.bottom,
+            left: rect.left,
+            right: rect.right,
+            width: rect.width,
+            height: rect.height,
+          },
+          headerBottom: headerRect.bottom,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+        };
+      });
+
+      expect(
+        portalInfo.insideHeader,
+        `${vp.label}: panel should be portaled outside .vibe-header`
+      ).toBe(false);
+      expect(portalInfo.zIndex, `${vp.label}: portal wrapper should use --z-dropdown (50)`).toBe(
+        "50"
+      );
+      expect(
+        portalInfo.rect.width,
+        `${vp.label}: panel should render at full 280px width`
+      ).toBeGreaterThanOrEqual(278);
+      expect(
+        portalInfo.rect.height,
+        `${vp.label}: panel should not be vertically clipped`
+      ).toBeGreaterThan(50);
+      expect(
+        portalInfo.rect.top,
+        `${vp.label}: panel should render below trigger`
+      ).toBeGreaterThanOrEqual(portalInfo.headerBottom - 16);
+      expect(
+        portalInfo.rect.left,
+        `${vp.label}: panel left clamped in viewport`
+      ).toBeGreaterThanOrEqual(0);
+      expect(
+        portalInfo.rect.right,
+        `${vp.label}: panel right clamped in viewport`
+      ).toBeLessThanOrEqual(portalInfo.viewportWidth);
+      expect(
+        portalInfo.rect.bottom,
+        `${vp.label}: panel bottom clamped in viewport`
+      ).toBeLessThanOrEqual(portalInfo.viewportHeight);
+
+      // Focus inside the portaled panel and press Escape -> closes and restores focus to trigger
+      await panel.focus();
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+      await expect(projectBtn).toHaveAttribute("aria-expanded", "false");
+      await expect(projectBtn).toBeFocused();
+    }
+  });
+
+  test("verifies exclusive right-rail slot coordination between FilterPanel and CodeInspectorDrawer", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Expand FilterPanel
+    const filterToggle = page.getByRole("button", { name: /Layout & Filters/i });
+    await filterToggle.click();
+    const hideFilterBtn = page.getByRole("button", { name: "Hide" });
+    await expect(hideFilterBtn).toBeVisible();
+    await expect(hideFilterBtn).toBeFocused();
+
+    // 2. Open CodeInspectorDrawer via VibeNode inspect button -> collapses FilterPanel
+    const inspectBtn = page.getByRole("button", { name: "Inspect api.get_graph (endpoint)" });
+    await inspectBtn.click();
+
+    const dialog = page.getByRole("dialog", { name: "api.get_graph" });
+    await expect(dialog).toBeVisible();
+    await expect(hideFilterBtn).toHaveCount(0);
+    await expect(filterToggle).toBeVisible();
+    await expect(filterToggle).toHaveAttribute("aria-expanded", "false");
+
+    // 3. Tab through CodeInspectorDrawer and confirm no focused element is obscured by another overlay
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press("Tab");
+      const obscured = await page.evaluate(() => {
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || active === document.body) return null;
+        const rect = active.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return null;
+        const cx = Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
+        const cy = Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
+        const topEl = document.elementFromPoint(cx, cy);
+        const isHit = Boolean(
+          topEl && (topEl === active || active.contains(topEl) || topEl.contains(active))
+        );
+        const headerRect = document.querySelector(".vibe-header")?.getBoundingClientRect();
+        const hiddenByHeader = Boolean(
+          headerRect &&
+            !active.closest(".vibe-header") &&
+            rect.top < headerRect.bottom &&
+            rect.bottom <= headerRect.bottom
+        );
+        return { isHit, hiddenByHeader, tag: active.tagName, text: active.textContent?.trim() };
+      });
+      if (obscured) {
+        expect(
+          obscured.hiddenByHeader,
+          `Focused ${obscured.tag} (${obscured.text}) hidden by header`
+        ).toBe(false);
+        expect(
+          obscured.isHit,
+          `Focused ${obscured.tag} (${obscured.text}) obscured by another element`
+        ).toBe(true);
+      }
+    }
+
+    // 4. Expanding FilterPanel while CodeInspectorDrawer is open closes inspector and keeps focus inside FilterPanel
+    await filterToggle.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(hideFilterBtn).toBeVisible();
+    await expect(hideFilterBtn).toBeFocused();
+  });
+
+  test("verifies WCAG 2.2 SC 2.4.11 focus-not-obscured, scroll-padding-top, and responsive collision rules at 768px and 200% zoom", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 768, height: 800 });
+    await page.goto("/");
+
+    // Open TreeSidebar at 768px
+    const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
+    await sidebarToggle.click();
+    const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+    await expect(sidebar).toBeVisible();
+
+    // Verify scroll-padding-top: 88px on .tree-sidebar-body (WCAG 2.2 Technique C43)
+    const sidebarScrollPadding = await page
+      .locator(".tree-sidebar-body")
+      .evaluate((el) => window.getComputedStyle(el).scrollPaddingTop);
+    expect(sidebarScrollPadding).toBe("88px");
+
+    // Expanding FilterPanel at 768px collapses TreeSidebar so overlays don't overlap TracePathBar
+    const filterToggle = page.getByRole("button", { name: /Layout & Filters/i });
+    await filterToggle.click();
+    await expect(sidebar).toHaveCount(0);
+    const hideFilterBtn = page.getByRole("button", { name: "Hide" });
+    await expect(hideFilterBtn).toBeVisible();
+
+    // Verify FilterPanel and TracePathBar do not overlap horizontally
+    const filterAndTraceOverlap = await page.evaluate(() => {
+      const tracePanel = document.querySelector(".react-flow__panel.top.left");
+      const rightPanels = Array.from(document.querySelectorAll(".react-flow__panel.top.right"));
+      const filterPanel = rightPanels.find((el) => el.textContent?.includes("Controls"));
+      if (!tracePanel || !filterPanel) return false;
+      const a = tracePanel.getBoundingClientRect();
+      const b = filterPanel.getBoundingClientRect();
+      return !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+    });
+    expect(filterAndTraceOverlap).toBe(false);
+
+    // Verify scroll-padding-top: 88px on FilterPanel scrollable container
+    const filterScrollPadding = await page
+      .locator(".react-flow__panel.top.right .map-scroll-container")
+      .first()
+      .evaluate((el) => window.getComputedStyle(el).scrollPaddingTop);
+    expect(filterScrollPadding).toBe("88px");
+
+    // Verify 200% zoom viewport (640x400): opening CodeInspectorDrawer collapses FilterPanel and TreeSidebar
+    await page.setViewportSize({ width: 640, height: 400 });
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await page.keyboard.press("Enter");
+
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+    await expect(hideFilterBtn).toHaveCount(0);
+    await expect(sidebar).toHaveCount(0);
+
+    // Verify CodeInspectorDrawer does not overflow the 640px viewport horizontally and has scroll-padding-top: 88px
+    const drawerMetrics = await dialog.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const cs = window.getComputedStyle(el);
+      const panelWrapper = el.closest(".react-flow__panel");
+      const panelZ = panelWrapper ? window.getComputedStyle(panelWrapper).zIndex : "";
+      return {
+        left: rect.left,
+        right: rect.right,
+        scrollPaddingTop: cs.scrollPaddingTop,
+        panelZ,
+        viewportWidth: window.innerWidth,
+      };
+    });
+    expect(drawerMetrics.left).toBeGreaterThanOrEqual(0);
+    expect(drawerMetrics.right).toBeLessThanOrEqual(drawerMetrics.viewportWidth);
+    expect(drawerMetrics.scrollPaddingTop).toBe("88px");
+    expect(drawerMetrics.panelZ).toBe("15");
+  });
+});
