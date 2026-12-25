@@ -53,11 +53,13 @@ __all__ = [
 ]
 
 
+import threading
 import time
 
 from vibetrace.indexer.git_utils import get_git_delta, get_git_sha
 
 _LAST_SYNC_CHECK: dict[str, float] = {}
+_LAST_SYNC_CHECK_LOCK = threading.Lock()
 
 
 def ensure_index_fresh(
@@ -75,9 +77,10 @@ def ensure_index_fresh(
 
     key = str(project_root.resolve())
     now = time.time()
-    if now - _LAST_SYNC_CHECK.get(key, 0.0) < debounce_seconds:
-        return False
-    _LAST_SYNC_CHECK[key] = now
+    with _LAST_SYNC_CHECK_LOCK:
+        if now - _LAST_SYNC_CHECK.get(key, 0.0) < debounce_seconds:
+            return False
+        _LAST_SYNC_CHECK[key] = now
 
     current_sha = get_git_sha(project_root)
     last_sha = db.get_meta("last_indexed_git_sha")

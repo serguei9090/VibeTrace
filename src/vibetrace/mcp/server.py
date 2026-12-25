@@ -4,10 +4,11 @@ VibeTrace MCP Server - Code Intelligence Tools.
 Exposes FastMCP tools for structural code analysis, hybrid search, and execution pathfinding.
 """
 
+import inspect
 import json
 import sys
-from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
@@ -65,6 +66,7 @@ from vibetrace.mcp.schemas import (
 from vibetrace.mcp.schemas import (
     TraceDirection as TraceDirection,
 )
+from vibetrace.mcp.tool_wrapper import threaded_tool
 from vibetrace.mcp.tools_engineering import register_engineering_tools
 from vibetrace.mcp.tools_project import register_project_tools
 from vibetrace.services.graph_service import (
@@ -110,8 +112,8 @@ _DESTRUCTIVE = ToolAnnotations(
 )
 
 
-@mcp.tool(name="vibetrace_get_structural_summary", annotations=_READ_ONLY)
-async def vibetrace_get_structural_summary(params: StructuralSummaryInput) -> str:
+@threaded_tool(mcp, name="vibetrace_get_structural_summary", annotations=_READ_ONLY)
+def vibetrace_get_structural_summary(params: StructuralSummaryInput) -> str:
     """Get a concise structural summary of a file or a token-budgeted PageRank repo map."""
     try:
         db, root = _get_context_for_path(params.scope_path or params.file_path)
@@ -177,8 +179,8 @@ async def vibetrace_get_structural_summary(params: StructuralSummaryInput) -> st
         return handle_error(e, f"analyzing {params.file_path}")
 
 
-@mcp.tool(name="vibetrace_get_call_stack", annotations=_READ_ONLY)
-async def vibetrace_get_call_stack(params: CallStackInput) -> str:
+@threaded_tool(mcp, name="vibetrace_get_call_stack", annotations=_READ_ONLY)
+def vibetrace_get_call_stack(params: CallStackInput) -> str:
     """Trace function calls up (callers) or down (callees)."""
     try:
         db, root = _get_context_for_path(params.scope_path or params.file_path)
@@ -215,8 +217,8 @@ async def vibetrace_get_call_stack(params: CallStackInput) -> str:
         return handle_error(e, f"tracing {params.node_name}")
 
 
-@mcp.tool(name="vibetrace_impact_analysis", annotations=_READ_ONLY)
-async def vibetrace_impact_analysis(params: ImpactAnalysisInput) -> str:
+@threaded_tool(mcp, name="vibetrace_impact_analysis", annotations=_READ_ONLY)
+def vibetrace_impact_analysis(params: ImpactAnalysisInput) -> str:
     """Analyze what other files/functions break if this file is modified."""
     try:
         db, root = _get_context_for_path(params.scope_path or params.file_path)
@@ -246,8 +248,8 @@ async def vibetrace_impact_analysis(params: ImpactAnalysisInput) -> str:
         return handle_error(e, f"analyzing impact for {params.file_path}")
 
 
-@mcp.tool(name="vibetrace_find_references", annotations=_READ_ONLY)
-async def vibetrace_find_references(params: ReferencesInput) -> str:
+@threaded_tool(mcp, name="vibetrace_find_references", annotations=_READ_ONLY)
+def vibetrace_find_references(params: ReferencesInput) -> str:
     """Find where a specific function or class is called/used."""
     try:
         db, root = _get_context_for_path(params.scope_path or params.file_path)
@@ -275,8 +277,8 @@ async def vibetrace_find_references(params: ReferencesInput) -> str:
         return handle_error(e, f"finding references for {params.symbol_name}")
 
 
-@mcp.tool(name="vibetrace_get_dependencies", annotations=_READ_ONLY)
-async def vibetrace_get_dependencies(params: DependenciesInput) -> str:
+@threaded_tool(mcp, name="vibetrace_get_dependencies", annotations=_READ_ONLY)
+def vibetrace_get_dependencies(params: DependenciesInput) -> str:
     """List modules and symbols imported by a specific file."""
     try:
         db, root = _get_context_for_path(params.scope_path or params.file_path)
@@ -313,8 +315,8 @@ async def vibetrace_get_dependencies(params: DependenciesInput) -> str:
         return handle_error(e, f"getting dependencies for {params.file_path}")
 
 
-@mcp.tool(name="vibetrace_search_by_signature", annotations=_READ_ONLY)
-async def vibetrace_search_by_signature(params: SearchInput) -> str:
+@threaded_tool(mcp, name="vibetrace_search_by_signature", annotations=_READ_ONLY)
+def vibetrace_search_by_signature(params: SearchInput) -> str:
     """Search for functions matching a specific signature pattern."""
     try:
         db, _ = _get_context_for_path(params.scope_path)
@@ -328,8 +330,8 @@ async def vibetrace_search_by_signature(params: SearchInput) -> str:
         return handle_error(e, f"searching signature {params.pattern}")
 
 
-@mcp.tool(name="vibetrace_semantic_search", annotations=_READ_ONLY)
-async def vibetrace_semantic_search(params: SemanticSearchInput) -> str:
+@threaded_tool(mcp, name="vibetrace_semantic_search", annotations=_READ_ONLY)
+def vibetrace_semantic_search(params: SemanticSearchInput) -> str:
     """Hybrid RRF search across AST symbols, SQLite FTS5 BM25, and EmbeddingGemma 2 vectors."""
     try:
         db, root = _get_context_for_path(params.scope_path)
@@ -377,8 +379,8 @@ async def vibetrace_semantic_search(params: SemanticSearchInput) -> str:
         return handle_error(e, f"hybrid search for {params.query}")
 
 
-@mcp.tool(name="vibetrace_trace_path", annotations=_READ_ONLY)
-async def vibetrace_trace_path(params: TracePathInput) -> str:
+@threaded_tool(mcp, name="vibetrace_trace_path", annotations=_READ_ONLY)
+def vibetrace_trace_path(params: TracePathInput) -> str:
     """Find shortest execution tracepath(s) between two symbols or execute a saved trace."""
     try:
         db, _ = _get_context_for_path(params.scope_path)
@@ -425,8 +427,8 @@ async def vibetrace_trace_path(params: TracePathInput) -> str:
         return handle_error(e, f"tracing path {params.from_symbol} -> {params.to_symbol}")
 
 
-@mcp.tool(name="vibetrace_list_saved_traces", annotations=_READ_ONLY)
-async def vibetrace_list_saved_traces(params: ListSavedTracesInput) -> str:
+@threaded_tool(mcp, name="vibetrace_list_saved_traces", annotations=_READ_ONLY)
+def vibetrace_list_saved_traces(params: ListSavedTracesInput) -> str:
     """List all saved architectural trace queries in this project."""
     try:
         db, _ = _get_context_for_path(params.scope_path)
@@ -438,8 +440,8 @@ async def vibetrace_list_saved_traces(params: ListSavedTracesInput) -> str:
         return handle_error(e, "listing saved traces")
 
 
-@mcp.tool(name="vibetrace_save_trace", annotations=_MUTATION)
-async def vibetrace_save_trace(params: SaveTraceInput) -> str:
+@threaded_tool(mcp, name="vibetrace_save_trace", annotations=_MUTATION)
+def vibetrace_save_trace(params: SaveTraceInput) -> str:
     """Bookmark or update a persistent architectural trace query."""
     try:
         db, _ = _get_context_for_path(params.scope_path)
@@ -457,8 +459,8 @@ async def vibetrace_save_trace(params: SaveTraceInput) -> str:
         return handle_error(e, f"saving trace {params.name}")
 
 
-@mcp.tool(name="vibetrace_delete_saved_trace", annotations=_DESTRUCTIVE)
-async def vibetrace_delete_saved_trace(params: DeleteSavedTraceInput) -> str:
+@threaded_tool(mcp, name="vibetrace_delete_saved_trace", annotations=_DESTRUCTIVE)
+def vibetrace_delete_saved_trace(params: DeleteSavedTraceInput) -> str:
     """Delete a saved architectural trace query by name."""
     try:
         db, _ = _get_context_for_path(params.scope_path)
@@ -470,8 +472,8 @@ async def vibetrace_delete_saved_trace(params: DeleteSavedTraceInput) -> str:
         return handle_error(e, f"deleting saved trace {params.name}")
 
 
-@mcp.tool(name="vibetrace_get_code_slice", annotations=_READ_ONLY)
-async def vibetrace_get_code_slice(params: CodeSliceInput) -> str:
+@threaded_tool(mcp, name="vibetrace_get_code_slice", annotations=_READ_ONLY)
+def vibetrace_get_code_slice(params: CodeSliceInput) -> str:
     """Read exact source lines (start_line..end_line) and callee contracts for a symbol."""
     try:
         db, root = _get_context_for_path(params.scope_path or params.file_path)
@@ -497,8 +499,8 @@ async def vibetrace_get_code_slice(params: CodeSliceInput) -> str:
         return handle_error(e, f"slicing {params.symbol_name}")
 
 
-@mcp.tool(name="vibetrace_get_call_tree", annotations=_READ_ONLY)
-async def vibetrace_get_call_tree(params: CallTreeInput) -> str:
+@threaded_tool(mcp, name="vibetrace_get_call_tree", annotations=_READ_ONLY)
+def vibetrace_get_call_tree(params: CallTreeInput) -> str:
     """Explore recursive top-down call tree from an entry point down to leaves."""
     try:
         db, _ = _get_context_for_path(params.scope_path or params.file_path)
@@ -523,8 +525,8 @@ async def vibetrace_get_call_tree(params: CallTreeInput) -> str:
         return handle_error(e, f"building call tree for {params.symbol_name}")
 
 
-@mcp.tool(name="vibetrace_reindex_project", annotations=_MUTATION)
-async def vibetrace_reindex_project(params: ReindexInput) -> str:
+@threaded_tool(mcp, name="vibetrace_reindex_project", annotations=_MUTATION)
+def vibetrace_reindex_project(params: ReindexInput) -> str:
     """Reindex a file or directory recursively."""
     try:
         db, root = _get_context_for_path(params.path, auto_sync=False)
@@ -540,15 +542,18 @@ async def vibetrace_reindex_project(params: ReindexInput) -> str:
 
             configure_logging(verbose=True, project_root=root)
 
-        with redirect_stdout(sys.stderr):
-            telemetry = reindex_all(
-                db,
-                str(target_path),
-                verbose=True,
-                force=params.force,
-                project_root=root,
-                use_lsp=params.use_lsp,
-            )
+        reindex_kwargs: dict[str, Any] = {
+            "verbose": True,
+            "force": params.force,
+            "project_root": root,
+            "use_lsp": params.use_lsp,
+        }
+        sig = inspect.signature(reindex_all)
+        if "output_stream" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            reindex_kwargs["output_stream"] = sys.stderr
+        telemetry = reindex_all(db, str(target_path), **reindex_kwargs)
         msg = f"✅ Successfully reindexed: {target_path}"
         if params.embed:
             from vibetrace.indexer.embeddings import EmbeddingEngine
@@ -567,8 +572,8 @@ async def vibetrace_reindex_project(params: ReindexInput) -> str:
         return handle_error(e, f"reindexing {params.path}", verbose=params.verbose)
 
 
-@mcp.tool(name="vibetrace_search_docs", annotations=_READ_ONLY)
-async def vibetrace_search_docs(params: DocSearchInput) -> str:
+@threaded_tool(mcp, name="vibetrace_search_docs", annotations=_READ_ONLY)
+def vibetrace_search_docs(params: DocSearchInput) -> str:
     """
     Search documentation files (.md, .txt, .pdf) across local and global catalogs
     using hybrid RRF (BM25 + vector similarity).
@@ -592,8 +597,8 @@ async def vibetrace_search_docs(params: DocSearchInput) -> str:
         return handle_error(e, f"searching documentation for '{params.query}'")
 
 
-@mcp.tool(name="vibetrace_list_doc_catalogs", annotations=_READ_ONLY)
-async def vibetrace_list_doc_catalogs(params: DocCatalogsInput) -> str:
+@threaded_tool(mcp, name="vibetrace_list_doc_catalogs", annotations=_READ_ONLY)
+def vibetrace_list_doc_catalogs(params: DocCatalogsInput) -> str:
     """List available local and global documentation catalogs with folder paths and chunk counts."""
     try:
         from vibetrace.docs.service import DocCatalogManager
@@ -607,8 +612,8 @@ async def vibetrace_list_doc_catalogs(params: DocCatalogsInput) -> str:
         return handle_error(e, "listing documentation catalogs")
 
 
-@mcp.tool(name="vibetrace_add_doc_catalog", annotations=_MUTATION)
-async def vibetrace_add_doc_catalog(params: AddDocCatalogInput) -> str:
+@threaded_tool(mcp, name="vibetrace_add_doc_catalog", annotations=_MUTATION)
+def vibetrace_add_doc_catalog(params: AddDocCatalogInput) -> str:
     """Register a directory path in a local or global documentation catalog."""
     try:
         from vibetrace.docs.service import DocCatalogManager
@@ -644,8 +649,8 @@ async def vibetrace_add_doc_catalog(params: AddDocCatalogInput) -> str:
         return handle_error(e, f"adding documentation catalog '{params.name}'")
 
 
-@mcp.tool(name="vibetrace_remove_doc_catalog", annotations=_DESTRUCTIVE)
-async def vibetrace_remove_doc_catalog(params: RemoveDocCatalogInput) -> str:
+@threaded_tool(mcp, name="vibetrace_remove_doc_catalog", annotations=_DESTRUCTIVE)
+def vibetrace_remove_doc_catalog(params: RemoveDocCatalogInput) -> str:
     """Remove a local or global documentation catalog from configuration."""
     try:
         from vibetrace.docs.service import DocCatalogManager
@@ -672,8 +677,8 @@ async def vibetrace_remove_doc_catalog(params: RemoveDocCatalogInput) -> str:
         return handle_error(e, f"removing documentation catalog '{params.name}'")
 
 
-@mcp.tool(name="vibetrace_index_docs", annotations=_MUTATION)
-async def vibetrace_index_docs(params: IndexDocsInput) -> str:
+@threaded_tool(mcp, name="vibetrace_index_docs", annotations=_MUTATION)
+def vibetrace_index_docs(params: IndexDocsInput) -> str:
     """Chunk and index registered local or global documentation catalogs for hybrid RAG."""
     try:
         from vibetrace.docs.db import get_global_doc_db, get_local_doc_db
@@ -722,8 +727,8 @@ async def vibetrace_index_docs(params: IndexDocsInput) -> str:
         return handle_error(e, "indexing documentation catalogs")
 
 
-@mcp.tool(name="vibetrace_check_caller_guard", annotations=_READ_ONLY)
-async def vibetrace_check_caller_guard(params: CallerGuardInput) -> str:
+@threaded_tool(mcp, name="vibetrace_check_caller_guard", annotations=_READ_ONLY)
+def vibetrace_check_caller_guard(params: CallerGuardInput) -> str:
     """
     Pre-flight blast-radius guard: inspect all incoming callers, signatures, and call
     sites of a symbol before modifying its implementation or contract. Supports staged changes.
@@ -753,8 +758,8 @@ async def vibetrace_check_caller_guard(params: CallerGuardInput) -> str:
         return handle_error(e, f"inspecting callers for '{params.symbol_name}'")
 
 
-@mcp.tool(name="vibetrace_get_vibe_bundle", annotations=_READ_ONLY)
-async def vibetrace_get_vibe_bundle(params: VibeBundleInput) -> str:
+@threaded_tool(mcp, name="vibetrace_get_vibe_bundle", annotations=_READ_ONLY)
+def vibetrace_get_vibe_bundle(params: VibeBundleInput) -> str:
     """
     One-shot task context bundle: pack relevant docs, target code slice, callee
     contracts, caller guard, and sibling test patterns into a token-budgeted payload.
@@ -777,8 +782,8 @@ async def vibetrace_get_vibe_bundle(params: VibeBundleInput) -> str:
         return handle_error(e, f"assembling vibe bundle for '{params.intent}'")
 
 
-@mcp.tool(name="vibetrace_audit_splits", annotations=_READ_ONLY)
-async def vibetrace_audit_splits(params: AuditSplitsInput) -> str:
+@threaded_tool(mcp, name="vibetrace_audit_splits", annotations=_READ_ONLY)
+def vibetrace_audit_splits(params: AuditSplitsInput) -> str:
     """Audit cross-module execution bifurcations against .vibetrace/splits.toml baseline.
 
     Detects functions whose outgoing calls route across multiple distinct files.
@@ -796,8 +801,8 @@ async def vibetrace_audit_splits(params: AuditSplitsInput) -> str:
         return handle_error(e, "auditing architectural splits")
 
 
-@mcp.tool(name="vibetrace_approve_split", annotations=_MUTATION)
-async def vibetrace_approve_split(params: ApproveSplitInput) -> str:
+@threaded_tool(mcp, name="vibetrace_approve_split", annotations=_MUTATION)
+def vibetrace_approve_split(params: ApproveSplitInput) -> str:
     """Approve or record an architectural execution split in .vibetrace/splits.toml.
 
     Uses SHA-256 code hashing to ensure changes trigger review re-validation.
@@ -835,8 +840,8 @@ async def vibetrace_approve_split(params: ApproveSplitInput) -> str:
         return handle_error(e, f"recording split approval for '{params.symbol}'")
 
 
-@mcp.tool(name="vibetrace_audit_security", annotations=_READ_ONLY)
-async def vibetrace_audit_security(params: AuditSecurityInput) -> str:
+@threaded_tool(mcp, name="vibetrace_audit_security", annotations=_READ_ONLY)
+def vibetrace_audit_security(params: AuditSecurityInput) -> str:
     """Audit codebase and lockfile dependencies for security vulnerabilities.
 
     Detects static AST flaws (CWE-78, CWE-95, CWE-798, CWE-327, CWE-502) and package CVEs.
@@ -874,8 +879,8 @@ async def vibetrace_audit_security(params: AuditSecurityInput) -> str:
         return handle_error(e, "auditing security vulnerabilities")
 
 
-@mcp.tool(name="vibetrace_approve_security_exception", annotations=_MUTATION)
-async def vibetrace_approve_security_exception(params: ApproveSecurityExceptionInput) -> str:
+@threaded_tool(mcp, name="vibetrace_approve_security_exception", annotations=_MUTATION)
+def vibetrace_approve_security_exception(params: ApproveSecurityExceptionInput) -> str:
     """Record an approved security exception into .vibetrace/security.toml baseline.
 
     Uses normalized SHA-256 code hashing to ensure modifications trip verification gates.
@@ -914,8 +919,8 @@ async def vibetrace_approve_security_exception(params: ApproveSecurityExceptionI
         return handle_error(e, f"approving security exception '{params.finding_id}'")
 
 
-@mcp.tool(name="vibetrace_remediate_vulnerability", annotations=_READ_ONLY)
-async def vibetrace_remediate_vulnerability(params: RemediateVulnerabilityInput) -> str:
+@threaded_tool(mcp, name="vibetrace_remediate_vulnerability", annotations=_READ_ONLY)
+def vibetrace_remediate_vulnerability(params: RemediateVulnerabilityInput) -> str:
     """Generate structured AI remediation instructions and compliant code patterns for findings."""
     try:
         from vibetrace.security.service import SecurityService
@@ -937,8 +942,8 @@ async def vibetrace_remediate_vulnerability(params: RemediateVulnerabilityInput)
         return handle_error(e, "remediating security vulnerability")
 
 
-@mcp.tool(name="vibetrace_audit_quality", annotations=_READ_ONLY)
-async def vibetrace_audit_quality(params: AuditQualityInput) -> str:
+@threaded_tool(mcp, name="vibetrace_audit_quality", annotations=_READ_ONLY)
+def vibetrace_audit_quality(params: AuditQualityInput) -> str:
     """Audit codebase for cognitive complexity, smells, and optional linter/SonarLint rules."""
     try:
         from vibetrace.quality.service import QualityService
@@ -970,8 +975,8 @@ async def vibetrace_audit_quality(params: AuditQualityInput) -> str:
         return handle_error(e, "auditing code quality")
 
 
-@mcp.tool(name="vibetrace_approve_quality_exception", annotations=_MUTATION)
-async def vibetrace_approve_quality_exception(params: ApproveQualityExceptionInput) -> str:
+@threaded_tool(mcp, name="vibetrace_approve_quality_exception", annotations=_MUTATION)
+def vibetrace_approve_quality_exception(params: ApproveQualityExceptionInput) -> str:
     """Record an approved quality exception into .vibetrace/quality.toml baseline."""
     try:
         from vibetrace.quality.service import QualityService
@@ -1009,8 +1014,8 @@ async def vibetrace_approve_quality_exception(params: ApproveQualityExceptionInp
         return handle_error(e, f"approving quality exception '{params.finding_id}'")
 
 
-@mcp.tool(name="vibetrace_review_changes", annotations=_READ_ONLY)
-async def vibetrace_review_changes(params: ReviewChangesInput) -> str:
+@threaded_tool(mcp, name="vibetrace_review_changes", annotations=_READ_ONLY)
+def vibetrace_review_changes(params: ReviewChangesInput) -> str:
     """Run unified 1-call AI code review combining Security/Taint, Split Audit, and Caller Guard."""
     try:
         from vibetrace.services.review_service import (
