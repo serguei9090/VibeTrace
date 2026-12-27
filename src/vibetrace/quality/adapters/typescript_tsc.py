@@ -16,7 +16,7 @@ from pathlib import Path
 
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
-    is_local_tools_allowed,
+    cached_tool_probe,
     resolve_binary,
 )
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
@@ -57,56 +57,57 @@ class TypeScriptAdapter(LinterSubEngine):
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
         """Determines working executable runner for tsc in workspace or environment."""
-        if self._cached_runner is not None:
-            return self._cached_runner
 
-        is_win = os.name == "nt"
-        cmd_ext = ".cmd" if is_win else ""
-        candidates: list[list[str]] = []
-        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
+        def _probe(trusted: bool) -> list[str] | None:
+            is_win = os.name == "nt"
+            cmd_ext = ".cmd" if is_win else ""
+            candidates: list[list[str]] = []
 
-        if trusted:
-            for sub in ("", "src/web", "web", "frontend"):
-                local_bin = resolve_binary(
-                    project_root / sub / "node_modules" / ".bin" / f"tsc{cmd_ext}",
-                    project_root,
-                    allow_local_tools=True,
-                )
-                if local_bin:
-                    candidates.append([local_bin])
+            if trusted:
+                for sub in ("", "src/web", "web", "frontend"):
+                    local_bin = resolve_binary(
+                        project_root / sub / "node_modules" / ".bin" / f"tsc{cmd_ext}",
+                        project_root,
+                        allow_local_tools=True,
+                    )
+                    if local_bin:
+                        candidates.append([local_bin])
 
-        which_tsc = resolve_binary("tsc", project_root, allow_local_tools=trusted)
-        if which_tsc:
-            candidates.append([which_tsc])
+            which_tsc = resolve_binary("tsc", project_root, allow_local_tools=trusted)
+            if which_tsc:
+                candidates.append([which_tsc])
 
-        if trusted:
-            which_bunx = resolve_binary("bunx", project_root, allow_local_tools=True)
-            which_bun = resolve_binary("bun", project_root, allow_local_tools=True)
-            if which_bunx:
-                candidates.append([which_bunx, "tsc"])
-            elif which_bun:
-                candidates.append([which_bun, "x", "tsc"])
+            if trusted:
+                which_bunx = resolve_binary("bunx", project_root, allow_local_tools=True)
+                which_bun = resolve_binary("bun", project_root, allow_local_tools=True)
+                if which_bunx:
+                    candidates.append([which_bunx, "tsc"])
+                elif which_bun:
+                    candidates.append([which_bun, "x", "tsc"])
 
-            which_npx = resolve_binary("npx", project_root, allow_local_tools=True)
-            if which_npx:
-                candidates.append([which_npx, "--yes", "tsc"])
+                which_npx = resolve_binary("npx", project_root, allow_local_tools=True)
+                if which_npx:
+                    candidates.append([which_npx, "--yes", "tsc"])
 
-        for cand in candidates:
-            try:
-                res = subprocess.run(
-                    [*cand, "--version"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=5.0,
-                )
-                if res.returncode == 0:
-                    self._cached_runner = cand
-                    return self._cached_runner
-            except (OSError, subprocess.SubprocessError):
-                continue
+            for cand in candidates:
+                try:
+                    res = subprocess.run(
+                        [*cand, "--version"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=5.0,
+                    )
+                    if res.returncode == 0:
+                        return cand
+                except (OSError, subprocess.SubprocessError):
+                    continue
 
-        return None
+            return None
+
+        runner = cached_tool_probe(self, project_root, _probe)
+        self._cached_runner = runner
+        return runner
 
     def _find_tsconfig(self, project_root: Path) -> Path | None:
         """Locates project or workspace tsconfig.json."""

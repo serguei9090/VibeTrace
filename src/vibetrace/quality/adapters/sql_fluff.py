@@ -17,6 +17,7 @@ from typing import Any
 
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
+    cached_tool_probe,
     extract_json_payload,
     is_local_tools_allowed,
     normalize_finding_path,
@@ -54,61 +55,63 @@ class SqlFluffAdapter(LinterSubEngine):
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
         """Finds sqlfluff executable in PATH or virtual environment for trusted repositories."""
-        # SQLFluff loads .sqlfluff inside project_root, which can import executable Python
-        # modules via Jinja library_path, so require explicit repository trust.
-        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+        resolved_root = project_root.resolve(strict=False)
+
+        def _probe(trusted: bool) -> list[str] | None:
+            # SQLFluff loads .sqlfluff inside project_root, which can import executable Python
+            # modules via Jinja library_path, so require explicit repository trust.
+            if not trusted:
+                return None
+
+            is_win = os.name == "nt"
+            binary_name = "sqlfluff.exe" if is_win else "sqlfluff"
+
+            candidates: list[list[str]] = []
+
+            # 1. Project virtualenv (.venv/Scripts/sqlfluff.exe or .venv/bin/sqlfluff)
+            venv_bin = resolve_binary(
+                project_root / ".venv" / ("Scripts" if is_win else "bin") / binary_name,
+                project_root,
+                allow_local_tools=True,
+            )
+            if venv_bin:
+                candidates.append([venv_bin])
+
+            # 2. System PATH
+            which_sql = resolve_binary(binary_name, project_root, allow_local_tools=True)
+            if which_sql:
+                candidates.append([which_sql])
+
+            # 3. ~/.vibetrace/bin
+            local_bin = resolve_binary(
+                Path.home() / ".vibetrace" / "bin" / binary_name,
+                project_root,
+                allow_local_tools=True,
+            )
+            if local_bin:
+                candidates.append([local_bin])
+
+            for cmd in candidates:
+                try:
+                    res = subprocess.run(
+                        [*cmd, "--version"],
+                        capture_output=True,
+                        text=True,
+                        timeout=5.0,
+                        cwd=str(project_root),
+                        check=False,
+                    )
+                    if res.returncode == 0:
+                        return cmd
+                except Exception:
+                    continue
+
             return None
 
-        resolved_root = project_root.resolve(strict=False)
-        cached = self._cached_runners.get(resolved_root)
-        if cached is not None:
-            return cached
-
-        is_win = os.name == "nt"
-        binary_name = "sqlfluff.exe" if is_win else "sqlfluff"
-
-        candidates: list[list[str]] = []
-
-        # 1. Project virtualenv (.venv/Scripts/sqlfluff.exe or .venv/bin/sqlfluff)
-        venv_bin = resolve_binary(
-            project_root / ".venv" / ("Scripts" if is_win else "bin") / binary_name,
-            project_root,
-            allow_local_tools=True,
-        )
-        if venv_bin:
-            candidates.append([venv_bin])
-
-        # 2. System PATH
-        which_sql = resolve_binary(binary_name, project_root, allow_local_tools=True)
-        if which_sql:
-            candidates.append([which_sql])
-
-        # 3. ~/.vibetrace/bin
-        local_bin = resolve_binary(
-            Path.home() / ".vibetrace" / "bin" / binary_name,
-            project_root,
-            allow_local_tools=True,
-        )
-        if local_bin:
-            candidates.append([local_bin])
-
-        for cmd in candidates:
-            try:
-                res = subprocess.run(
-                    [*cmd, "--version"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5.0,
-                    cwd=str(project_root),
-                    check=False,
-                )
-                if res.returncode == 0:
-                    self._cached_runners[resolved_root] = cmd
-                    return cmd
-            except Exception:
-                continue
-
-        return None
+        runner = cached_tool_probe(self, project_root, _probe)
+        if runner is not None:
+            self._cached_runners[resolved_root] = runner
+        return runner
 
     def _find_dialect(self, project_root: Path) -> str:
         """Determines if an explicit dialect flag is required."""

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from vibetrace.indexer.db import IndexerDB
@@ -17,6 +20,8 @@ from vibetrace.security.rule_sync import RuleCatalogManager
 from vibetrace.security.sarif_ingest import SarifIngestEngine
 from vibetrace.security.taint_engine import TaintEngine
 from vibetrace.taxonomy import CweTaxonomyManager
+
+logger = logging.getLogger(__name__)
 
 
 class SecurityService:
@@ -142,6 +147,7 @@ class SecurityService:
         enable_sonar: bool = False,
         scan_all: bool = False,
         image_tag: str | None = None,
+        max_workers: int | None = None,
     ) -> SecurityAuditReport:
         """Runs AST security scanner and lockfile CVE checks, then applies Git baseline."""
         if image_tag is not None:
@@ -162,9 +168,12 @@ class SecurityService:
 
         findings: list[SecurityFinding] = []
 
-        from vibetrace.config import load_config
+        from vibetrace.config import clamp_audit_workers, load_config
 
         cfg = load_config(project_root)
+        effective_workers = clamp_audit_workers(
+            max_workers if max_workers is not None else cfg.security.max_workers
+        )
         effective_include_tests = include_tests or cfg.quality.include_tests
         exclude_spec = None
         try:
@@ -279,20 +288,55 @@ class SecurityService:
             ]
         findings.extend(iac_findings)
 
+        # Validate external SARIF path boundary synchronously before launching workers
+        sarif_p: Path | None = None
+        if sarif_file:
+            sarif_p = Path(sarif_file)
+            if not sarif_p.is_absolute():
+                sarif_p = (project_root / sarif_p).resolve()
+            else:
+                sarif_p = sarif_p.resolve()
+            if not sarif_p.is_relative_to(project_root.resolve()):
+                raise ValueError("SARIF file path escapes project root boundary")
+
+        # Collect enabled external I/O stages in declaration order
+        stage_jobs: list[tuple[str, Callable[[], list[SecurityFinding]]]] = []
+
+        def _make_stage_job(
+            stage_name: str, fn: Callable[[], list[SecurityFinding]]
+        ) -> Callable[[], list[SecurityFinding]]:
+            def _run() -> list[SecurityFinding]:
+                try:
+                    return fn()
+                except Exception as err:
+                    logger.warning("Security stage '%s' failed: %s", stage_name, err)
+                    return []
+
+            return _run
+
         # 1d. Gitleaks-style Secret & Shannon Entropy scanning (working tree + last N commits)
         if not file_filter and scope_mode == "all":
-            findings.extend(
-                GitSecretScanner.scan_repository(
-                    project_root=project_root,
-                    commit_depth=git_commit_depth,
-                    include_tests=include_tests,
+            stage_jobs.append(
+                (
+                    "git_secret",
+                    _make_stage_job(
+                        "git_secret",
+                        lambda: GitSecretScanner.scan_repository(
+                            project_root=project_root,
+                            commit_depth=git_commit_depth,
+                            include_tests=include_tests,
+                        ),
+                    ),
                 )
             )
 
         # 2. Dependency lockfile CVE scanning (Google OSV)
         if check_dependencies and not file_filter and (scope_mode == "all" or has_changed_dep):
-            packages = LockfileParser.parse_all_lockfiles(project_root)
-            if packages:
+
+            def _run_osv_stage() -> list[SecurityFinding]:
+                packages = LockfileParser.parse_all_lockfiles(project_root)
+                if not packages:
+                    return []
                 cve_findings = OsvClient.query_vulnerabilities(
                     packages=packages,
                     db=db,
@@ -321,67 +365,65 @@ class SecurityService:
                                         )
                     except Exception:
                         pass
-                findings.extend(cve_findings)
+                return cve_findings
+
+            stage_jobs.append(("osv", _make_stage_job("osv", _run_osv_stage)))
 
         # Ingest external SARIF findings (Semgrep, Sonar, CodeQL) if provided
-        if sarif_file:
-            sarif_p = Path(sarif_file)
-            if not sarif_p.is_absolute():
-                sarif_p = (project_root / sarif_p).resolve()
-            else:
-                sarif_p = sarif_p.resolve()
-            if not sarif_p.is_relative_to(project_root.resolve()):
-                raise ValueError("SARIF file path escapes project root boundary")
-            sarif_findings = SarifIngestEngine.parse_sarif_file(sarif_p, project_root, db=db)
-            findings.extend(sarif_findings)
+        if sarif_p is not None:
+            resolved_sarif_p = sarif_p
+            stage_jobs.append(
+                (
+                    "sarif",
+                    _make_stage_job(
+                        "sarif",
+                        lambda: SarifIngestEngine.parse_sarif_file(
+                            resolved_sarif_p, project_root, db=db
+                        ),
+                    ),
+                )
+            )
 
         # 3. Optional deep container OS and image scanning via Trivy
         if enable_trivy and not file_filter:
-            from vibetrace.security.adapters.trivy import TrivyAdapter
 
-            if image_tag:
-                findings.extend(TrivyAdapter.scan_image(image_tag, project_root, db=db))
-            elif (
-                (scope_mode == "all" or has_changed_container)
-                and TrivyAdapter.has_container_configs(project_root)
-                and TrivyAdapter.is_available()
-            ):
-                findings.extend(TrivyAdapter.scan_filesystem(project_root, db=db))
+            def _run_trivy_stage() -> list[SecurityFinding]:
+                from vibetrace.security.adapters.trivy import TrivyAdapter
+
+                if image_tag:
+                    return TrivyAdapter.scan_image(image_tag, project_root, db=db)
+                if (
+                    (scope_mode == "all" or has_changed_container)
+                    and TrivyAdapter.has_container_configs(project_root)
+                    and TrivyAdapter.is_available()
+                ):
+                    return TrivyAdapter.scan_filesystem(project_root, db=db)
+                return []
+
+            stage_jobs.append(("trivy", _make_stage_job("trivy", _run_trivy_stage)))
 
         # 4. Optional external Semgrep CLI SAST adapter (deduplicated against native findings)
         if enable_semgrep and not sarif_file and (target_files or scope_mode == "all"):
-            from vibetrace.security.adapters.semgrep import SemgrepAdapter
 
-            if SemgrepAdapter.is_available():
-                semgrep_findings = SemgrepAdapter.scan_project(
+            def _run_semgrep_stage() -> list[SecurityFinding]:
+                from vibetrace.security.adapters.semgrep import SemgrepAdapter
+
+                if not SemgrepAdapter.is_available():
+                    return []
+                return SemgrepAdapter.scan_project(
                     project_root=project_root,
                     db=db,
                     target_files=(
                         target_files if (file_filter or effective_file_list is not None) else None
                     ),
                 )
-                seen_cwe_keys: set[tuple[str, int, str]] = set()
-                for existing in findings:
-                    norm_fp = existing.file_path.replace("\\", "/")
-                    for cwe in (existing.cwe_id, *existing.cwe_ids):
-                        if cwe and cwe != "CWE-SAST":
-                            seen_cwe_keys.add((norm_fp, existing.start_line, cwe.upper()))
-                for sf in semgrep_findings:
-                    norm_fp = sf.file_path.replace("\\", "/")
-                    sf_cwes = {c.upper() for c in (sf.cwe_id, *sf.cwe_ids) if c and c != "CWE-SAST"}
-                    if sf_cwes and any(
-                        (norm_fp, sf.start_line, c) in seen_cwe_keys for c in sf_cwes
-                    ):
-                        continue
-                    for c in sf_cwes:
-                        seen_cwe_keys.add((norm_fp, sf.start_line, c))
-                    findings.append(sf)
+
+            stage_jobs.append(("semgrep", _make_stage_job("semgrep", _run_semgrep_stage)))
 
         # 5. Optional Tier-2 SonarLint Headless Java Engine (--sonar or config.quality.enable_sonar)
         if (enable_sonar or cfg.quality.enable_sonar) and target_files:
             from vibetrace.quality.adapters.sonar_lint import (
                 SonarLintAdapter,
-                extract_rspec_short,
                 filter_sonar_targets,
             )
 
@@ -393,9 +435,12 @@ class SecurityService:
                 scan_all=True,
             )
             if sonar_paths:
-                sonar_engine = SonarLintAdapter()
-                if sonar_engine.is_available(project_root):
-                    sonar_sec = sonar_engine.scan_security_findings(
+
+                def _run_sonar_stage() -> list[SecurityFinding]:
+                    sonar_engine = SonarLintAdapter()
+                    if not sonar_engine.is_available(project_root):
+                        return []
+                    return sonar_engine.scan_security_findings(
                         project_root=project_root,
                         target_files=[
                             p.relative_to(project_root).as_posix()
@@ -404,15 +449,66 @@ class SecurityService:
                             for p in sonar_paths
                         ],
                     )
+
+                stage_jobs.append(("sonar", _make_stage_job("sonar", _run_sonar_stage)))
+
+        if stage_jobs:
+            indexed_stage_results: list[list[SecurityFinding]] = [[] for _ in stage_jobs]
+            if effective_workers == 1 or len(stage_jobs) <= 1:
+                for idx, (_, job) in enumerate(stage_jobs):
+                    indexed_stage_results[idx] = job()
+            else:
+                pool_workers = min(effective_workers, len(stage_jobs))
+                with ThreadPoolExecutor(max_workers=pool_workers) as executor:
+                    indexed_futures = [
+                        (idx, executor.submit(job)) for idx, (_, job) in enumerate(stage_jobs)
+                    ]
+                    for idx, fut in indexed_futures:
+                        try:
+                            indexed_stage_results[idx] = fut.result()
+                        except Exception as err:
+                            logger.warning("Security stage worker %d failed: %s", idx, err)
+                            indexed_stage_results[idx] = []
+
+            # Merge and deduplicate on the calling thread in exact original declaration order
+            for (stage_name, _), stage_findings in zip(
+                stage_jobs, indexed_stage_results, strict=True
+            ):
+                if not stage_findings:
+                    continue
+                if stage_name == "semgrep":
+                    seen_cwe_keys: set[tuple[str, int, str]] = set()
+                    for existing in findings:
+                        norm_fp = existing.file_path.replace("\\", "/")
+                        for cwe in (existing.cwe_id, *existing.cwe_ids):
+                            if cwe and cwe != "CWE-SAST":
+                                seen_cwe_keys.add((norm_fp, existing.start_line, cwe.upper()))
+                    for sf in stage_findings:
+                        norm_fp = sf.file_path.replace("\\", "/")
+                        sf_cwes = {
+                            c.upper() for c in (sf.cwe_id, *sf.cwe_ids) if c and c != "CWE-SAST"
+                        }
+                        if sf_cwes and any(
+                            (norm_fp, sf.start_line, c) in seen_cwe_keys for c in sf_cwes
+                        ):
+                            continue
+                        for c in sf_cwes:
+                            seen_cwe_keys.add((norm_fp, sf.start_line, c))
+                        findings.append(sf)
+                elif stage_name == "sonar":
+                    from vibetrace.quality.adapters.sonar_lint import extract_rspec_short
+
                     seen_sec_keys = {
                         (f.file_path, f.start_line, extract_rspec_short(f.rule_id))
                         for f in findings
                     }
-                    for sf in sonar_sec:
+                    for sf in stage_findings:
                         key = (sf.file_path, sf.start_line, extract_rspec_short(sf.rule_id))
                         if key not in seen_sec_keys:
                             seen_sec_keys.add(key)
                             findings.append(sf)
+                else:
+                    findings.extend(stage_findings)
 
         for f in findings:
             CweTaxonomyManager.enrich_finding(f)

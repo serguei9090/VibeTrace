@@ -17,6 +17,7 @@ from typing import Any
 
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
+    cached_tool_probe,
     is_local_tools_allowed,
     resolve_binary,
 )
@@ -151,41 +152,43 @@ class CargoClippyAdapter(LinterSubEngine):
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
         """Finds cargo executable in workspace or system PATH when repository is trusted."""
-        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+
+        def _probe(trusted: bool) -> list[str] | None:
+            if not trusted:
+                return None
+
+            candidates: list[list[str]] = []
+            cargo_path = resolve_binary("cargo", project_root, allow_local_tools=True)
+            if cargo_path:
+                candidates.append([cargo_path])
+
+            home_cargo = resolve_binary(
+                Path.home() / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo"),
+                project_root,
+                allow_local_tools=True,
+            )
+            if home_cargo and [home_cargo] not in candidates:
+                candidates.append([home_cargo])
+
+            for cand in candidates:
+                try:
+                    res = subprocess.run(
+                        [*cand, "--version"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=5.0,
+                    )
+                    if res.returncode == 0:
+                        return cand
+                except (OSError, subprocess.SubprocessError):
+                    continue
+
             return None
 
-        if self._cached_runner is not None:
-            return self._cached_runner
-
-        candidates: list[list[str]] = []
-        cargo_path = resolve_binary("cargo", project_root, allow_local_tools=True)
-        if cargo_path:
-            candidates.append([cargo_path])
-
-        home_cargo = resolve_binary(
-            Path.home() / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo"),
-            project_root,
-            allow_local_tools=True,
-        )
-        if home_cargo and [home_cargo] not in candidates:
-            candidates.append([home_cargo])
-
-        for cand in candidates:
-            try:
-                res = subprocess.run(
-                    [*cand, "--version"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=5.0,
-                )
-                if res.returncode == 0:
-                    self._cached_runner = cand
-                    return self._cached_runner
-            except (OSError, subprocess.SubprocessError):
-                continue
-
-        return None
+        runner = cached_tool_probe(self, project_root, _probe)
+        self._cached_runner = runner
+        return runner
 
     def is_available(self, project_root: Path) -> bool:
         """Returns True if repository is trusted, cargo runner is found, and Cargo.toml exists."""

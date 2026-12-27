@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections import defaultdict
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +56,8 @@ from vibetrace.quality.rules import get_rule_spec
 from vibetrace.quality.smells import analyze_python_smells
 from vibetrace.security.regex_analyzer import analyze_regex_quality
 from vibetrace.taxonomy import CweTaxonomyManager
+
+logger = logging.getLogger(__name__)
 
 _LANG_PREFIX_MAP: dict[str, str] = {
     ".ts": "typescript",
@@ -217,6 +222,7 @@ class QualityService:
         enable_sonar: bool = False,
         scan_all: bool = False,
         allow_local_tools: bool = False,
+        max_workers: int | None = None,
     ) -> QualityAuditReport:
         """Audits project source files for cognitive complexity and clean code smells."""
         from vibetrace.indexer.git_utils import resolve_git_audit_scope
@@ -257,93 +263,118 @@ class QualityService:
             all_complexities.extend(file_comps)
             raw_findings.extend(file_findings)
 
+        # Collect enabled external linter sub-engine jobs in declaration order
+        from vibetrace.config import clamp_audit_workers, load_config
+
+        cfg = load_config(project_root)
+        effective_workers = clamp_audit_workers(
+            max_workers if max_workers is not None else cfg.quality.max_workers
+        )
+
+        adapter_jobs: list[Callable[[], list[QualityFinding]]] = []
+
+        def _make_adapter_job(engine: Any, files: list[Path]) -> Callable[[], list[QualityFinding]]:
+            def _run() -> list[QualityFinding]:
+                try:
+                    if engine.is_available(project_root):
+                        return engine.audit_project(project_root, files)
+                    return []
+                except Exception as err:
+                    logger.warning(
+                        "Quality adapter '%s' failed: %s",
+                        getattr(engine, "name", type(engine).__name__),
+                        err,
+                    )
+                    return []
+
+            return _run
+
         # Batch execute native linter sub-engines (Ruff, Pyright) if available
         py_files = [p for p in target_files if p.suffix.lower() == ".py"]
         if py_files:
-            ruff_engine = RuffAdapter(allow_local_tools=allow_local_tools)
-            if ruff_engine.is_available(project_root):
-                raw_findings.extend(ruff_engine.audit_project(project_root, py_files))
-
-            pyright_engine = PyrightAdapter(allow_local_tools=allow_local_tools)
-            if pyright_engine.is_available(project_root):
-                raw_findings.extend(pyright_engine.audit_project(project_root, py_files))
+            adapter_jobs.append(
+                _make_adapter_job(RuffAdapter(allow_local_tools=allow_local_tools), py_files)
+            )
+            adapter_jobs.append(
+                _make_adapter_job(PyrightAdapter(allow_local_tools=allow_local_tools), py_files)
+            )
 
         # Batch execute native Biome sub-engine for JS/TS/JSON/CSS if available
         biome_files = [
             p for p in target_files if p.suffix.lower() in BiomeAdapter.SUPPORTED_EXTENSIONS
         ]
         if biome_files:
-            biome_engine = BiomeAdapter(allow_local_tools=allow_local_tools)
-            if biome_engine.is_available(project_root):
-                raw_findings.extend(biome_engine.audit_project(project_root, biome_files))
+            adapter_jobs.append(
+                _make_adapter_job(BiomeAdapter(allow_local_tools=allow_local_tools), biome_files)
+            )
 
         # Batch execute TypeScript incremental typechecker if requested or configured
         if typecheck:
             supported = TypeScriptAdapter.SUPPORTED_EXTENSIONS
             ts_files = [p for p in target_files if p.suffix.lower() in supported]
             if ts_files:
-                tsc_engine = TypeScriptAdapter(allow_local_tools=allow_local_tools)
-                if tsc_engine.is_available(project_root):
-                    raw_findings.extend(tsc_engine.audit_project(project_root, ts_files))
+                adapter_jobs.append(
+                    _make_adapter_job(
+                        TypeScriptAdapter(allow_local_tools=allow_local_tools), ts_files
+                    )
+                )
 
         # Batch execute Go linter sub-engine if available
         go_files = [
             p for p in target_files if p.suffix.lower() in GolangLintAdapter.SUPPORTED_EXTENSIONS
         ]
         if go_files:
-            go_engine = GolangLintAdapter(allow_local_tools=allow_local_tools)
-            if go_engine.is_available(project_root):
-                raw_findings.extend(go_engine.audit_project(project_root, go_files))
+            adapter_jobs.append(
+                _make_adapter_job(GolangLintAdapter(allow_local_tools=allow_local_tools), go_files)
+            )
 
         # Batch execute Rust Cargo Clippy sub-engine if available
         rust_files = [
             p for p in target_files if p.suffix.lower() in CargoClippyAdapter.SUPPORTED_EXTENSIONS
         ]
         if rust_files:
-            rust_engine = CargoClippyAdapter(allow_local_tools=allow_local_tools)
-            if rust_engine.is_available(project_root):
-                raw_findings.extend(rust_engine.audit_project(project_root, rust_files))
+            adapter_jobs.append(
+                _make_adapter_job(
+                    CargoClippyAdapter(allow_local_tools=allow_local_tools), rust_files
+                )
+            )
 
         # Batch execute PHPStan sub-engine if available
         php_files = [
             p for p in target_files if p.suffix.lower() in PhpStanAdapter.SUPPORTED_EXTENSIONS
         ]
         if php_files:
-            php_engine = PhpStanAdapter(allow_local_tools=allow_local_tools)
-            if php_engine.is_available(project_root):
-                raw_findings.extend(php_engine.audit_project(project_root, php_files))
+            adapter_jobs.append(
+                _make_adapter_job(PhpStanAdapter(allow_local_tools=allow_local_tools), php_files)
+            )
 
         # Batch execute RuboCop sub-engine if available
         ruby_files = [
             p for p in target_files if p.suffix.lower() in RuboCopAdapter.SUPPORTED_EXTENSIONS
         ]
         if ruby_files:
-            rubo_engine = RuboCopAdapter(allow_local_tools=allow_local_tools)
-            if rubo_engine.is_available(project_root):
-                raw_findings.extend(rubo_engine.audit_project(project_root, ruby_files))
+            adapter_jobs.append(
+                _make_adapter_job(RuboCopAdapter(allow_local_tools=allow_local_tools), ruby_files)
+            )
 
         # Batch execute ShellCheck sub-engine if available
         shell_files = [
             p for p in target_files if p.suffix.lower() in ShellCheckAdapter.SUPPORTED_EXTENSIONS
         ]
         if shell_files:
-            shell_engine = ShellCheckAdapter()
-            if shell_engine.is_available(project_root):
-                raw_findings.extend(shell_engine.audit_project(project_root, shell_files))
+            adapter_jobs.append(_make_adapter_job(ShellCheckAdapter(), shell_files))
 
         # Batch execute SQLFluff sub-engine if available
         sql_files = [
             p for p in target_files if p.suffix.lower() in SqlFluffAdapter.SUPPORTED_EXTENSIONS
         ]
         if sql_files:
-            sql_engine = SqlFluffAdapter(allow_local_tools=allow_local_tools)
-            if sql_engine.is_available(project_root):
-                raw_findings.extend(sql_engine.audit_project(project_root, sql_files))
+            adapter_jobs.append(
+                _make_adapter_job(SqlFluffAdapter(allow_local_tools=allow_local_tools), sql_files)
+            )
 
         # Optional Tier-2 SonarLint Headless Java Engine (--sonar or config.quality.enable_sonar)
-        from vibetrace.config import load_config
-
-        cfg_sonar = load_config(project_root).quality.enable_sonar
+        cfg_sonar = cfg.quality.enable_sonar
         if (enable_sonar or cfg_sonar) and target_files:
             sonar_targets = filter_sonar_targets(
                 project_root=project_root,
@@ -353,9 +384,27 @@ class QualityService:
                 scan_all=True,
             )
             if sonar_targets:
-                sonar_engine = SonarLintAdapter()
-                if sonar_engine.is_available(project_root):
-                    raw_findings.extend(sonar_engine.audit_project(project_root, sonar_targets))
+                adapter_jobs.append(_make_adapter_job(SonarLintAdapter(), sonar_targets))
+
+        if adapter_jobs:
+            indexed_results: list[list[QualityFinding]] = [[] for _ in adapter_jobs]
+            if effective_workers == 1 or len(adapter_jobs) <= 1:
+                for idx, job in enumerate(adapter_jobs):
+                    indexed_results[idx] = job()
+            else:
+                pool_workers = min(effective_workers, len(adapter_jobs))
+                with ThreadPoolExecutor(max_workers=pool_workers) as executor:
+                    indexed_futures = [
+                        (idx, executor.submit(job)) for idx, job in enumerate(adapter_jobs)
+                    ]
+                    for idx, fut in indexed_futures:
+                        try:
+                            indexed_results[idx] = fut.result()
+                        except Exception as err:
+                            logger.warning("Quality adapter worker %d failed: %s", idx, err)
+                            indexed_results[idx] = []
+            for job_findings in indexed_results:
+                raw_findings.extend(job_findings)
 
         # Collect dead / uncalled private functions from Call Graph (RSPEC-1144)
         if db is not None and target_files:

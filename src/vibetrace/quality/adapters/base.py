@@ -4,11 +4,122 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
+import threading
+import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any, TypeVar
 
 from vibetrace.quality.models import QualityFinding
+
+DEFAULT_PROBE_CACHE_TTL_SECONDS = 300.0
+
+_T = TypeVar("_T")
+_ProbeCacheKey = tuple[type[Any], str, str, bool, bool, str, str, str]
+_PROBE_CACHE_LOCK = threading.RLock()
+_PROBE_CACHE: dict[_ProbeCacheKey, tuple[float, Any]] = {}
+
+
+def _clone_probe_value(value: Any) -> Any:
+    """Return a shallow copy for list values so callers cannot mutate cached runner commands."""
+    if isinstance(value, list):
+        return list(value)
+    return value
+
+
+def make_tool_probe_key(
+    adapter_cls: type[Any],
+    project_root: Path | None,
+    *,
+    allow_local_tools: bool,
+    trusted: bool,
+    probe_kind: str = "runner",
+) -> _ProbeCacheKey:
+    """Build a cache key for tool availability / runner discovery probes."""
+    resolved_root = str(project_root.resolve(strict=False)) if project_root is not None else ""
+    path_env = os.environ.get("PATH", "")
+    try:
+        home_dir = str(Path.home())
+    except RuntimeError:
+        home_dir = ""
+    return (
+        adapter_cls,
+        probe_kind,
+        resolved_root,
+        bool(allow_local_tools),
+        bool(trusted),
+        path_env,
+        sys.executable or "",
+        home_dir,
+    )
+
+
+def get_cached_tool_probe(key: _ProbeCacheKey) -> tuple[bool, Any]:
+    """Return ``(True, value)`` on a fresh cache hit, or ``(False, None)`` on miss/expiry."""
+    now = time.monotonic()
+    with _PROBE_CACHE_LOCK:
+        entry = _PROBE_CACHE.get(key)
+        if entry is None:
+            return False, None
+        expires_at, value = entry
+        if now >= expires_at:
+            _PROBE_CACHE.pop(key, None)
+            return False, None
+        return True, _clone_probe_value(value)
+
+
+def set_cached_tool_probe(
+    key: _ProbeCacheKey,
+    value: Any,
+    *,
+    ttl_seconds: float = DEFAULT_PROBE_CACHE_TTL_SECONDS,
+) -> None:
+    """Store a tool probe result in the process-level TTL cache."""
+    if ttl_seconds <= 0:
+        return
+    expires_at = time.monotonic() + ttl_seconds
+    with _PROBE_CACHE_LOCK:
+        _PROBE_CACHE[key] = (expires_at, _clone_probe_value(value))
+
+
+def clear_tool_probe_cache() -> None:
+    """Clear all entries from the process-level tool probe cache."""
+    with _PROBE_CACHE_LOCK:
+        _PROBE_CACHE.clear()
+
+
+def cached_tool_probe(
+    adapter: Any,
+    project_root: Path | None,
+    probe_fn: Callable[[bool], _T],
+    *,
+    probe_kind: str = "runner",
+    ttl_seconds: float = DEFAULT_PROBE_CACHE_TTL_SECONDS,
+) -> _T:
+    """Execute or return a cached tool probe without bypassing trust checks.
+
+    Always evaluates :func:`is_local_tools_allowed` before consulting the cache so
+    changes to ``allow_local_tools`` or ``~/.vibetrace/trusted_repos.json`` immediately
+    produce a distinct cache key and never bypass trust boundaries.
+    """
+    allow_local = bool(getattr(adapter, "allow_local_tools", False))
+    trusted = is_local_tools_allowed(project_root, allow_local_tools=allow_local)
+    key = make_tool_probe_key(
+        type(adapter),
+        project_root,
+        allow_local_tools=allow_local,
+        trusted=trusted,
+        probe_kind=probe_kind,
+    )
+    hit, cached_value = get_cached_tool_probe(key)
+    if hit:
+        return cached_value  # type: ignore[return-value]
+
+    result = probe_fn(trusted)
+    set_cached_tool_probe(key, result, ttl_seconds=ttl_seconds)
+    return _clone_probe_value(result)  # type: ignore[return-value]
 
 
 def sanitize_cli_path_arg(path: Path | str) -> str:

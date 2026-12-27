@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from vibetrace.indexer.git_utils import filter_paths_to_git_changed
-from vibetrace.quality.adapters.base import LinterSubEngine
+from vibetrace.quality.adapters.base import LinterSubEngine, cached_tool_probe
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
 from vibetrace.quality.rules import get_rule_spec
 from vibetrace.security.models import FindingCategory, SecurityFinding, Severity
@@ -709,7 +709,12 @@ class SonarLintAdapter(LinterSubEngine):
 
     def is_available(self, project_root: Path | None = None) -> bool:
         """Returns True if `sonarlint-ls.jar`, analyzers, and a JRE are available locally."""
-        return resolve_sonar_runtime() is not None
+        return cached_tool_probe(
+            self,
+            project_root,
+            lambda _trusted: resolve_sonar_runtime() is not None,
+            probe_kind="available",
+        )
 
     @staticmethod
     def _filter_supported_files(
