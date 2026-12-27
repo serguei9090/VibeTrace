@@ -301,62 +301,40 @@ class DBQueriesMixin(DBBatchQueriesMixin):
             if start_id == target_id:
                 node = self.get_node(start_id)
                 return [node] if node else None
-
-            if max_depth <= 0:
-                return None
-
-            # Orphan protection: verify start and target exist in nodes table
-            endpoints = self.get_nodes_by_ids([start_id, target_id])
-            if start_id not in endpoints or target_id not in endpoints:
+            if max_depth <= 0 or len(self.get_nodes_by_ids([start_id, target_id])) < 2:
                 return None
 
             visited: set[str] = {start_id}
             parent: dict[str, str] = {}
             frontier: list[str] = [start_id]
-            found = False
 
             for _ in range(max_depth):
                 if not frontier:
-                    break
-                neighbors_by_src = self.get_neighbors_batch(
-                    frontier,
-                    direction="down",
-                    relation_types=allowed_relations,
+                    return None
+                neighbors = self.get_neighbors_batch(
+                    frontier, direction="down", relation_types=allowed_relations
                 )
                 next_frontier: list[str] = []
                 for src_id in frontier:
-                    for neighbor in neighbors_by_src.get(src_id, ()):
-                        nid = neighbor["neighbor_id"]
+                    for edge in neighbors.get(src_id, ()):
+                        nid = edge["neighbor_id"]
                         if nid in visited:
                             continue
                         visited.add(nid)
                         parent[nid] = src_id
                         if nid == target_id:
-                            found = True
-                            break
+                            path_ids = [target_id]
+                            while path_ids[-1] != start_id:
+                                path_ids.append(parent[path_ids[-1]])
+                            path_ids.reverse()
+                            nodes = self.get_nodes_by_ids(path_ids)
+                            if len(nodes) != len(path_ids):
+                                return None
+                            return [nodes[i] for i in path_ids]
                         next_frontier.append(nid)
-                    if found:
-                        break
-                if found:
-                    break
                 frontier = next_frontier
 
-            if not found:
-                return None
-
-            path_ids: list[str] = []
-            curr: str | None = target_id
-            while curr is not None:
-                path_ids.append(curr)
-                if curr == start_id:
-                    break
-                curr = parent.get(curr)
-            path_ids.reverse()
-
-            nodes_by_id = self.get_nodes_by_ids(path_ids)
-            if len(nodes_by_id) != len(path_ids):
-                return None
-            return [nodes_by_id[nid] for nid in path_ids]
+            return None
 
     def get_file_structure(
         self, file_path: str, limit: int = 100, offset: int = 0
