@@ -47,54 +47,65 @@ export function SearchInput({
       id={id}
       visuallyHidden
       containerClassName={containerClassName}
-      containerStyle={{ position: "relative", ...containerStyle }}
+      containerStyle={{
+        display: "flex",
+        alignItems: "center",
+        gap: 4,
+        ...containerStyle,
+      }}
     >
       {(fieldId) => (
         <>
-          <Search
-            size={iconSize}
-            aria-hidden="true"
+          <div
             style={{
-              position: "absolute",
-              left: 10,
-              top: "50%",
-              transform: "translateY(-50%)",
-              color: "var(--text-dim)",
-              pointerEvents: "none",
-              ...iconStyle,
+              position: "relative",
+              flex: 1,
+              minWidth: 0,
+              display: "flex",
+              alignItems: "center",
             }}
-          />
-          <input
-            id={fieldId}
-            type="text"
-            className={inputClassName}
-            placeholder={placeholder}
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            style={{
-              width: "100%",
-              paddingRight: showClear ? 28 : undefined,
-              ...inputStyle,
-            }}
-          />
+          >
+            <Search
+              size={iconSize}
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                left: 10,
+                top: "50%",
+                transform: "translateY(-50%)",
+                color: "var(--text-dim)",
+                pointerEvents: "none",
+                ...iconStyle,
+              }}
+            />
+            <input
+              id={fieldId}
+              type="text"
+              className={inputClassName}
+              placeholder={placeholder}
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              style={{
+                width: "100%",
+                ...inputStyle,
+              }}
+            />
+          </div>
           {showClear && (
             <IconButton
               label={clearLabel}
               icon={<X size={14} />}
               onClick={() => onChange("")}
               style={{
-                position: "absolute",
-                right: 6,
-                top: "50%",
-                transform: "translateY(-50%)",
-                background: "transparent",
-                border: "none",
+                flexShrink: 0,
+                minWidth: "var(--target-min-size)",
+                minHeight: "var(--target-min-size)",
+                background: "rgba(255, 255, 255, 0.06)",
+                border: "1px solid var(--border-control)",
+                borderRadius: "var(--radius-sm)",
                 color: "var(--text-dim)",
                 cursor: "pointer",
-                padding: 2,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
+                padding: 4,
                 ...clearButtonStyle,
               }}
             />

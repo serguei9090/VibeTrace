@@ -253,6 +253,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
       closeLabel="Close code inspector"
       closeIcon={<X size={15} />}
       closeButtonStyle={{
+        minWidth: "var(--target-min-size)",
+        minHeight: "var(--target-min-size)",
         background: "transparent",
         border: "none",
         color: "var(--text-dim)",
@@ -384,6 +386,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                     type="button"
                     onClick={() => onExpandCallers(targetNode.id)}
                     style={{
+                      minWidth: "var(--target-min-size)",
+                      minHeight: "var(--target-min-size)",
                       background: "rgba(245, 158, 11, 0.15)",
                       border: "1px solid rgba(245, 158, 11, 0.4)",
                       color: "#fcd34d",
@@ -392,8 +396,9 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                       fontSize: "10px",
                       fontWeight: 600,
                       cursor: "pointer",
-                      display: "flex",
+                      display: "inline-flex",
                       alignItems: "center",
+                      justifyContent: "center",
                       gap: "3px",
                     }}
                     title="Expand upstream callers onto canvas"
@@ -406,6 +411,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                     type="button"
                     onClick={() => onExpandCallees(targetNode.id)}
                     style={{
+                      minWidth: "var(--target-min-size)",
+                      minHeight: "var(--target-min-size)",
                       background: "rgba(99, 102, 241, 0.2)",
                       border: "1px solid rgba(99, 102, 241, 0.5)",
                       color: "#c7d2fe",
@@ -414,8 +421,9 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                       fontSize: "10px",
                       fontWeight: 600,
                       cursor: "pointer",
-                      display: "flex",
+                      display: "inline-flex",
                       alignItems: "center",
+                      justifyContent: "center",
                       gap: "3px",
                     }}
                     title="Expand all downstream calls onto canvas"
@@ -429,6 +437,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                       type="button"
                       onClick={() => onExpandNodeConnections(targetNode.id)}
                       style={{
+                        minWidth: "var(--target-min-size)",
+                        minHeight: "var(--target-min-size)",
                         background: "rgba(16, 185, 129, 0.15)",
                         border: "1px solid rgba(16, 185, 129, 0.4)",
                         color: "#6ee7b7",
@@ -437,6 +447,9 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                         fontSize: "10px",
                         fontWeight: 600,
                         cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
                       }}
                       title="Expand both callers and callees"
                     >
@@ -547,6 +560,11 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                               if (onFocusNode) onFocusNode(node.id);
                             }}
                             style={{
+                              minWidth: "var(--target-min-size)",
+                              minHeight: "var(--target-min-size)",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
                               background: isRevealed
                                 ? "rgba(255,255,255,0.06)"
                                 : "rgba(99, 102, 241, 0.25)",
@@ -686,6 +704,11 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                               if (onFocusNode) onFocusNode(node.id);
                             }}
                             style={{
+                              minWidth: "var(--target-min-size)",
+                              minHeight: "var(--target-min-size)",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
                               background: isRevealed
                                 ? "rgba(255,255,255,0.06)"
                                 : "rgba(16, 185, 129, 0.25)",

@@ -420,6 +420,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
       <div className="tree-sidebar-footer">
         <label
           style={{
+            minHeight: "var(--target-min-size)",
             display: "flex",
             alignItems: "center",
             gap: 6,

@@ -424,6 +424,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
       >
         <label
           style={{
+            minHeight: "var(--target-min-size)",
             display: "flex",
             alignItems: "center",
             gap: 5,
@@ -455,6 +456,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
 
         <label
           style={{
+            minHeight: "var(--target-min-size)",
             display: "flex",
             alignItems: "center",
             gap: 5,
@@ -524,11 +526,13 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
             onClick={() => setShowSavePrompt(false)}
             icon={<X size={13} />}
             style={{
+              minWidth: "var(--target-min-size)",
+              minHeight: "var(--target-min-size)",
               background: "transparent",
               border: "none",
               color: "rgba(255,255,255,0.6)",
               cursor: "pointer",
-              padding: "2px",
+              padding: "4px",
             }}
           />
         </form>
