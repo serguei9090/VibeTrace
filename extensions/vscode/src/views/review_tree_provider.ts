@@ -1,7 +1,18 @@
 import * as vscode from "vscode";
-import type { UnifiedReviewReport, VibeTraceApiClient } from "../client/api_client.js";
+import type {
+  ApiErrorKind,
+  UnifiedReviewReport,
+  VibeTraceApiClient,
+} from "../client/api_client.js";
+import type { DaemonConnectionState } from "../server/daemon_manager.js";
 
 export type ReviewCategory = "category_security" | "category_splits" | "category_blast";
+
+interface ReviewFetchError {
+  status: ApiErrorKind;
+  message: string;
+  httpStatus?: number;
+}
 
 export class ReviewTreeItem extends vscode.TreeItem {
   constructor(
@@ -40,6 +51,8 @@ export class VibeTraceReviewTreeProvider implements vscode.TreeDataProvider<Revi
 
   private apiClient: VibeTraceApiClient;
   private cachedReport: UnifiedReviewReport | null = null;
+  private lastError: ReviewFetchError | null = null;
+  private connectionState: DaemonConnectionState | null = null;
   private isLoading = false;
 
   constructor(apiClient: VibeTraceApiClient) {
@@ -48,6 +61,35 @@ export class VibeTraceReviewTreeProvider implements vscode.TreeDataProvider<Revi
 
   public refresh(): void {
     this.cachedReport = null;
+    this.lastError = null;
+    this._onDidChangeTreeData.fire();
+  }
+
+  public updateConnectionState(state: DaemonConnectionState): void {
+    this.connectionState = { ...state };
+    if (state.status === "online") {
+      this.cachedReport = null;
+      this.lastError = null;
+    } else if (state.status === "auth_error") {
+      this.cachedReport = null;
+      this.lastError = {
+        status: "auth_error",
+        httpStatus: state.httpStatus ?? 401,
+        message:
+          state.reason ??
+          "API token rejected (HTTP 401). Restart the managed daemon or check VIBETRACE_API_TOKEN.",
+      };
+    } else if (state.status === "offline" || state.status === "failed") {
+      this.cachedReport = null;
+      this.lastError = {
+        status: "offline",
+        httpStatus: state.httpStatus,
+        message: state.reason ?? `VibeTrace daemon is unreachable at ${state.daemonUrl}.`,
+      };
+    } else if (state.status === "starting") {
+      this.cachedReport = null;
+      this.lastError = null;
+    }
     this._onDidChangeTreeData.fire();
   }
 
@@ -55,27 +97,123 @@ export class VibeTraceReviewTreeProvider implements vscode.TreeDataProvider<Revi
     return element;
   }
 
+  private buildActionItem(label: string, command: string, icon: string): ReviewTreeItem {
+    const item = new ReviewTreeItem(label, vscode.TreeItemCollapsibleState.None);
+    item.iconPath = new vscode.ThemeIcon(icon);
+    item.command = { command, title: label };
+    return item;
+  }
+
+  private buildErrorItems(error: ReviewFetchError): ReviewTreeItem[] {
+    if (error.status === "auth_error") {
+      const item = new ReviewTreeItem(
+        "Quality Gate: Authentication Error (HTTP 401)",
+        vscode.TreeItemCollapsibleState.None
+      );
+      item.description = "Token rejected";
+      item.tooltip = error.message;
+      item.iconPath = new vscode.ThemeIcon("lock", new vscode.ThemeColor("errorForeground"));
+      item.command = {
+        command: "vibetrace.restartDaemon",
+        title: "Restart Daemon",
+      };
+      return [
+        item,
+        this.buildActionItem("Restart Daemon", "vibetrace.restartDaemon", "debug-restart"),
+        this.buildActionItem("Show Daemon Logs", "vibetrace.showDaemonLogs", "output"),
+      ];
+    }
+
+    if (error.status === "offline") {
+      const item = new ReviewTreeItem(
+        "Quality Gate: Daemon Offline",
+        vscode.TreeItemCollapsibleState.None
+      );
+      item.description = error.message;
+      item.tooltip = error.message;
+      item.iconPath = new vscode.ThemeIcon(
+        "circle-slash",
+        new vscode.ThemeColor("errorForeground")
+      );
+      item.command = {
+        command: "vibetrace.restartDaemon",
+        title: "Start / Restart Daemon",
+      };
+      return [
+        item,
+        this.buildActionItem("Start / Restart Daemon", "vibetrace.restartDaemon", "debug-restart"),
+        this.buildActionItem("Show Daemon Logs", "vibetrace.showDaemonLogs", "output"),
+      ];
+    }
+
+    const item = new ReviewTreeItem(
+      "Quality Gate: Scan Failed",
+      vscode.TreeItemCollapsibleState.None
+    );
+    item.description = error.message;
+    item.tooltip = error.message;
+    item.iconPath = new vscode.ThemeIcon("error", new vscode.ThemeColor("errorForeground"));
+    item.command = {
+      command: "vibetrace.refreshReview",
+      title: "Retry Scan",
+    };
+    return [
+      item,
+      this.buildActionItem("Retry Scan", "vibetrace.refreshReview", "refresh"),
+      this.buildActionItem("Show Daemon Logs", "vibetrace.showDaemonLogs", "output"),
+    ];
+  }
+
   public async getChildren(element?: ReviewTreeItem): Promise<ReviewTreeItem[]> {
     if (!element) {
-      if (!this.cachedReport && !this.isLoading) {
+      if (this.connectionState?.status === "starting") {
+        const startingItem = new ReviewTreeItem(
+          "Quality Gate: Starting VibeTrace Daemon...",
+          vscode.TreeItemCollapsibleState.None
+        );
+        startingItem.description = this.connectionState.reason ?? "Connecting...";
+        startingItem.iconPath = new vscode.ThemeIcon("sync~spin");
+        return [
+          startingItem,
+          this.buildActionItem("Show Daemon Logs", "vibetrace.showDaemonLogs", "output"),
+        ];
+      }
+
+      if (!this.cachedReport && !this.lastError && !this.isLoading) {
         this.isLoading = true;
         try {
-          this.cachedReport = await this.apiClient.getReview("changed");
+          const result = await this.apiClient.getReviewResult("changed");
+          if (result.ok) {
+            this.cachedReport = result.data;
+            this.lastError = null;
+          } else {
+            this.cachedReport = null;
+            this.lastError = {
+              status: result.status,
+              message: result.message,
+              httpStatus: result.httpStatus,
+            };
+          }
         } catch (err) {
-          console.error("VibeTrace Review Tree fetch failed:", err);
           this.cachedReport = null;
+          this.lastError = {
+            status: "offline",
+            message: err instanceof Error ? err.message : "Failed to fetch review report.",
+          };
         } finally {
           this.isLoading = false;
         }
       }
 
+      if (this.lastError) {
+        return this.buildErrorItems(this.lastError);
+      }
+
       if (!this.cachedReport) {
-        const item = new ReviewTreeItem(
-          "Quality Gate: Ready (Click refresh to scan)",
-          vscode.TreeItemCollapsibleState.None
-        );
-        item.iconPath = new vscode.ThemeIcon("shield");
-        return [item];
+        return this.buildErrorItems({
+          status: "offline",
+          message: "VibeTrace daemon is unavailable. Start the daemon to scan.",
+        });
       }
 
       const secCount = (this.cachedReport.security_findings || []).length;

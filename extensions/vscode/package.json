@@ -124,6 +124,18 @@
         "title": "VibeTrace: Trigger Codebase Reindex",
         "category": "VibeTrace",
         "icon": "$(sync)"
+      },
+      {
+        "command": "vibetrace.restartDaemon",
+        "title": "VibeTrace: Restart Daemon",
+        "category": "VibeTrace",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "vibetrace.showDaemonLogs",
+        "title": "VibeTrace: Show Daemon Logs",
+        "category": "VibeTrace",
+        "icon": "$(output)"
       }
     ],
     "submenus": [

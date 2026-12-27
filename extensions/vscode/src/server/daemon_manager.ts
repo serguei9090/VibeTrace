@@ -4,7 +4,40 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import type { VibeTraceApiClient } from "../client/api_client.js";
+import type { ApiHealthResult, VibeTraceApiClient } from "../client/api_client.js";
+
+export type DaemonConnectionStatus = "starting" | "online" | "offline" | "auth_error" | "failed";
+
+export type DaemonStateSource = "startup" | "exit" | "health_check" | "manual_restart" | "ws";
+
+export interface DaemonConnectionState {
+  status: DaemonConnectionStatus;
+  reason?: string;
+  daemonUrl: string;
+  port: number;
+  httpStatus?: number;
+  source?: DaemonStateSource;
+  updatedAt: number;
+}
+
+export interface DaemonStartResult {
+  success: boolean;
+  port: number;
+  token?: string;
+  state: DaemonConnectionState;
+}
+
+export interface DaemonManagerOptions {
+  spawn?: typeof cp.spawn;
+  resolveExecutable?: (
+    workspaceRoot: string | undefined,
+    port: number
+  ) => { command: string; args: string[] } | null;
+  isPortAvailable?: (port: number) => Promise<boolean>;
+  findAvailablePort?: (startPort: number, maxAttempts?: number) => Promise<number>;
+  readyTimeoutMs?: number;
+  pollIntervalMs?: number;
+}
 
 export async function isPortAvailable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -34,54 +67,219 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
   private daemonProcess: cp.ChildProcess | null = null;
   private isShuttingDown = false;
   private activePort = DEFAULT_DAEMON_PORT;
+  private readonly _onDidChangeState = new vscode.EventEmitter<DaemonConnectionState>();
+  public readonly onDidChangeState: vscode.Event<DaemonConnectionState> =
+    this._onDidChangeState.event;
+  private state: DaemonConnectionState;
+  private readonly spawnFn: typeof cp.spawn;
+  private readonly resolveExecutableFn?: DaemonManagerOptions["resolveExecutable"];
+  private readonly isPortAvailableFn: (port: number) => Promise<boolean>;
+  private readonly findAvailablePortFn: (
+    startPort: number,
+    maxAttempts?: number
+  ) => Promise<number>;
+  private readonly readyTimeoutMs: number;
+  private readonly pollIntervalMs: number;
 
-  constructor(apiClient: VibeTraceApiClient) {
+  constructor(apiClient: VibeTraceApiClient, options: DaemonManagerOptions = {}) {
     this.apiClient = apiClient;
     this.outputChannel = vscode.window.createOutputChannel("VibeTrace Daemon");
+    this.spawnFn = options.spawn ?? cp.spawn;
+    this.resolveExecutableFn = options.resolveExecutable;
+    this.isPortAvailableFn = options.isPortAvailable ?? isPortAvailable;
+    this.findAvailablePortFn = options.findAvailablePort ?? findAvailablePort;
+    this.readyTimeoutMs = options.readyTimeoutMs ?? 15000;
+    this.pollIntervalMs = options.pollIntervalMs ?? 600;
+    this.state = {
+      status: "offline",
+      daemonUrl: this.apiClient.getBaseUrl(),
+      port: this.activePort,
+      updatedAt: Date.now(),
+    };
   }
 
   public getActivePort(): number {
     return this.activePort;
   }
 
+  public getState(): DaemonConnectionState {
+    return { ...this.state };
+  }
+
+  public showLogs(): void {
+    this.outputChannel.show(true);
+  }
+
+  public updateState(
+    next: Partial<Omit<DaemonConnectionState, "updatedAt">> & {
+      status: DaemonConnectionStatus;
+    }
+  ): DaemonConnectionState {
+    this.state = {
+      status: next.status,
+      reason: next.reason,
+      daemonUrl: next.daemonUrl ?? this.apiClient.getBaseUrl(),
+      port: next.port ?? this.activePort,
+      httpStatus: next.httpStatus,
+      source: next.source,
+      updatedAt: Date.now(),
+    };
+    this._onDidChangeState.fire(this.getState());
+    return this.getState();
+  }
+
+  public applyHealthResult(
+    health: ApiHealthResult,
+    source: DaemonStateSource = "health_check"
+  ): DaemonConnectionState {
+    if (health.status === "online") {
+      return this.updateState({
+        status: "online",
+        reason: undefined,
+        httpStatus: health.httpStatus ?? 200,
+        source,
+      });
+    }
+    if (health.status === "auth_error") {
+      return this.updateState({
+        status: "auth_error",
+        reason:
+          health.message ??
+          "API token rejected (HTTP 401). Restart the managed daemon or check VIBETRACE_API_TOKEN.",
+        httpStatus: health.httpStatus ?? 401,
+        source,
+      });
+    }
+    if (health.status === "server_error") {
+      return this.updateState({
+        status: "failed",
+        reason: health.message ?? "VibeTrace daemon returned an error response.",
+        httpStatus: health.httpStatus,
+        source,
+      });
+    }
+    return this.updateState({
+      status: "offline",
+      reason:
+        health.message ?? `VibeTrace daemon is unreachable at ${this.apiClient.getBaseUrl()}.`,
+      source,
+    });
+  }
+
+  public async checkConnection(
+    source: DaemonStateSource = "health_check"
+  ): Promise<DaemonConnectionState> {
+    const health = await this.apiClient.checkHealth();
+    return this.applyHealthResult(health, source);
+  }
+
+  public async restartDaemon(requestedPort?: number): Promise<DaemonStartResult> {
+    const targetPort = requestedPort ?? this.activePort;
+    this.outputChannel.appendLine(`[Info] Restarting VibeTrace daemon on port ${targetPort}...`);
+    this.stopManagedDaemonProcess();
+    return this.ensureDaemonRunning(targetPort, "manual_restart");
+  }
+
   public async ensureDaemonRunning(
-    requestedPort = DEFAULT_DAEMON_PORT
-  ): Promise<{ success: boolean; port: number; token?: string }> {
-    if (await this.apiClient.isAvailable()) {
+    requestedPort = DEFAULT_DAEMON_PORT,
+    source: DaemonStateSource = "startup"
+  ): Promise<DaemonStartResult> {
+    this.updateState({
+      status: "starting",
+      reason: "Connecting to VibeTrace daemon...",
+      port: requestedPort,
+      daemonUrl: this.apiClient.getBaseUrl(),
+      source,
+    });
+
+    const initialHealth = await this.apiClient.checkHealth();
+    if (initialHealth.status === "online") {
       this.outputChannel.appendLine(
         `[Info] Connected to existing VibeTrace daemon on port ${requestedPort}.`
       );
       this.activePort = requestedPort;
-      return { success: true, port: requestedPort, token: this.apiClient.getApiToken() };
+      const state = this.updateState({
+        status: "online",
+        reason: undefined,
+        port: requestedPort,
+        daemonUrl: this.apiClient.getBaseUrl(),
+        httpStatus: initialHealth.httpStatus ?? 200,
+        source,
+      });
+      return {
+        success: true,
+        port: requestedPort,
+        token: this.apiClient.getApiToken(),
+        state,
+      };
+    }
+
+    if (initialHealth.status === "auth_error") {
+      const reason =
+        initialHealth.message ??
+        "API token rejected (HTTP 401). Restart the managed daemon or check VIBETRACE_API_TOKEN.";
+      this.outputChannel.appendLine(`[Error] ${reason}`);
+      const state = this.updateState({
+        status: "auth_error",
+        reason,
+        port: requestedPort,
+        daemonUrl: this.apiClient.getBaseUrl(),
+        httpStatus: 401,
+        source,
+      });
+      return { success: false, port: requestedPort, state };
     }
 
     let port = requestedPort;
-    const available = await isPortAvailable(port);
-    if (!available) {
-      this.outputChannel.appendLine(
-        `[Warning] Port ${port} is occupied. Searching for next available port...`
-      );
-      port = await findAvailablePort(port + 1);
-      this.outputChannel.appendLine(`[Info] Selected open port: ${port}`);
+    try {
+      const available = await this.isPortAvailableFn(port);
+      if (!available) {
+        this.outputChannel.appendLine(
+          `[Warning] Port ${port} is occupied. Searching for next available port...`
+        );
+        port = await this.findAvailablePortFn(port + 1);
+        this.outputChannel.appendLine(`[Info] Selected open port: ${port}`);
+      }
+    } catch (err) {
+      const reason = `Failed to allocate an open port for VibeTrace daemon: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      this.outputChannel.appendLine(`[Error] ${reason}`);
+      const state = this.updateState({
+        status: "failed",
+        reason,
+        port,
+        daemonUrl: this.apiClient.getBaseUrl(),
+        source,
+      });
+      return { success: false, port, state };
     }
 
     const sessionToken =
       this.apiClient.getApiToken() || crypto.randomBytes(32).toString("base64url");
     this.activePort = port;
-    this.apiClient.updateBaseUrl(`http://127.0.0.1:${port}`);
+    const daemonUrl = `http://127.0.0.1:${port}`;
+    this.apiClient.updateBaseUrl(daemonUrl);
     this.apiClient.updateApiToken(sessionToken);
 
-    this.outputChannel.appendLine(
-      `[Info] Spawning background VibeTrace daemon on http://127.0.0.1:${port}...`
-    );
+    this.outputChannel.appendLine(`[Info] Spawning background VibeTrace daemon on ${daemonUrl}...`);
     const workspaceRoot = this.getWorkspaceRoot();
 
-    const spawnConfig = this.resolveExecutable(workspaceRoot, port);
+    const spawnConfig = this.resolveExecutableFn
+      ? this.resolveExecutableFn(workspaceRoot, port)
+      : this.resolveExecutable(workspaceRoot, port);
     if (!spawnConfig) {
-      this.outputChannel.appendLine(
-        "[Warning] Could not locate 'vibetrace' or 'uv' executable. Please run 'uv run vibetrace serve' manually."
-      );
-      return { success: false, port };
+      const reason =
+        "Could not locate 'vibetrace' or 'uv' executable. Install VibeTrace or run 'uv run vibetrace serve' manually.";
+      this.outputChannel.appendLine(`[Warning] ${reason}`);
+      const state = this.updateState({
+        status: "failed",
+        reason,
+        port,
+        daemonUrl,
+        source,
+      });
+      return { success: false, port, state };
     }
 
     this.outputChannel.appendLine(
@@ -89,7 +287,10 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
     );
 
     try {
-      this.daemonProcess = cp.spawn(spawnConfig.command, spawnConfig.args, {
+      let startupFinished = false;
+      let earlyFailureReason: string | null = null;
+
+      const child = this.spawnFn(spawnConfig.command, spawnConfig.args, {
         cwd: workspaceRoot || process.cwd(),
         env: {
           ...process.env,
@@ -99,37 +300,119 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
         stdio: ["ignore", "pipe", "pipe"],
         shell: false,
       });
+      this.daemonProcess = child;
 
-      this.daemonProcess.stdout?.on("data", (chunk: Buffer) => {
+      child.stdout?.on("data", (chunk: Buffer) => {
         this.outputChannel.append(chunk.toString());
       });
 
-      this.daemonProcess.stderr?.on("data", (chunk: Buffer) => {
+      child.stderr?.on("data", (chunk: Buffer) => {
         this.outputChannel.append(chunk.toString());
       });
 
-      this.daemonProcess.on("exit", (code, signal) => {
-        if (!this.isShuttingDown) {
-          this.outputChannel.appendLine(
-            `[Warning] Daemon process exited unexpectedly (code: ${code}, signal: ${signal}).`
-          );
+      child.on("error", (err: Error) => {
+        const reason = `Failed to spawn VibeTrace daemon (${spawnConfig.command}): ${err.message}`;
+        this.outputChannel.appendLine(`[Error] ${reason}`);
+        if (this.daemonProcess === child) {
+          this.daemonProcess = null;
         }
-        this.daemonProcess = null;
+        if (!startupFinished) {
+          earlyFailureReason = reason;
+        } else if (!this.isShuttingDown) {
+          this.updateState({
+            status: "failed",
+            reason,
+            port,
+            daemonUrl,
+            source: "exit",
+          });
+        }
+      });
+
+      child.on("exit", (code, signal) => {
+        if (this.daemonProcess === child) {
+          this.daemonProcess = null;
+        }
+        if (this.isShuttingDown) {
+          return;
+        }
+        const detail = `VibeTrace daemon exited unexpectedly (code: ${code ?? "null"}, signal: ${signal ?? "none"}).`;
+        this.outputChannel.appendLine(`[Warning] ${detail}`);
+        if (!startupFinished) {
+          if (!earlyFailureReason) {
+            earlyFailureReason = detail;
+          }
+        } else {
+          this.updateState({
+            status: "failed",
+            reason: detail,
+            port,
+            daemonUrl,
+            source: "exit",
+          });
+        }
       });
 
       // Poll until ready
-      const ready = await this.waitForReady(15000);
-      if (ready) {
+      const waitResult = await this.waitForReady(this.readyTimeoutMs, () => earlyFailureReason);
+      startupFinished = true;
+
+      if (waitResult.status === "online") {
         this.outputChannel.appendLine(`[Success] VibeTrace daemon active on port ${port}.`);
+        const state = this.updateState({
+          status: "online",
+          reason: undefined,
+          port,
+          daemonUrl,
+          httpStatus: 200,
+          source,
+        });
         this.checkAutoIndex();
-        return { success: true, port, token: sessionToken };
+        return { success: true, port, token: sessionToken, state };
       }
-      this.outputChannel.appendLine("[Error] Timed out waiting for VibeTrace daemon to start.");
-      this.terminateDaemonProcess();
-      return { success: false, port };
+
+      if (waitResult.status === "auth_error") {
+        const reason =
+          waitResult.reason ??
+          "API token rejected (HTTP 401). Restart the managed daemon or check VIBETRACE_API_TOKEN.";
+        this.outputChannel.appendLine(`[Error] ${reason}`);
+        const state = this.updateState({
+          status: "auth_error",
+          reason,
+          port,
+          daemonUrl,
+          httpStatus: 401,
+          source,
+        });
+        return { success: false, port, state };
+      }
+
+      const failureReason =
+        waitResult.reason ??
+        `Timed out after ${Math.round(this.readyTimeoutMs / 1000)}s waiting for VibeTrace daemon to start.`;
+      this.outputChannel.appendLine(`[Error] ${failureReason}`);
+      this.stopManagedDaemonProcess();
+      const state = this.updateState({
+        status: "failed",
+        reason: failureReason,
+        port,
+        daemonUrl,
+        source,
+      });
+      return { success: false, port, state };
     } catch (err) {
-      this.outputChannel.appendLine(`[Error] Failed to spawn VibeTrace daemon: ${err}`);
-      return { success: false, port };
+      const reason = `Failed to spawn VibeTrace daemon: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      this.outputChannel.appendLine(`[Error] ${reason}`);
+      const state = this.updateState({
+        status: "failed",
+        reason,
+        port,
+        daemonUrl,
+        source,
+      });
+      return { success: false, port, state };
     }
   }
 
@@ -170,15 +453,30 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
     return null;
   }
 
-  private async waitForReady(timeoutMs: number): Promise<boolean> {
+  private async waitForReady(
+    timeoutMs: number,
+    getEarlyFailure: () => string | null
+  ): Promise<{ status: "online" | "auth_error" | "failed"; reason?: string }> {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      if (await this.apiClient.isAvailable()) {
-        return true;
+      const earlyFailure = getEarlyFailure();
+      if (earlyFailure) {
+        return { status: "failed", reason: earlyFailure };
       }
-      await new Promise((r) => setTimeout(r, 600));
+      const health = await this.apiClient.checkHealth();
+      if (health.status === "online") {
+        return { status: "online" };
+      }
+      if (health.status === "auth_error") {
+        return { status: "auth_error", reason: health.message };
+      }
+      await new Promise((r) => setTimeout(r, this.pollIntervalMs));
     }
-    return false;
+    const earlyFailure = getEarlyFailure();
+    if (earlyFailure) {
+      return { status: "failed", reason: earlyFailure };
+    }
+    return { status: "failed" };
   }
 
   private async checkAutoIndex(): Promise<void> {
@@ -214,6 +512,17 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
     return undefined;
   }
 
+  private stopManagedDaemonProcess(): void {
+    if (!this.daemonProcess) return;
+    const prevShuttingDown = this.isShuttingDown;
+    this.isShuttingDown = true;
+    try {
+      this.terminateDaemonProcess();
+    } finally {
+      this.isShuttingDown = prevShuttingDown;
+    }
+  }
+
   private terminateDaemonProcess(): void {
     if (!this.daemonProcess) return;
     try {
@@ -236,6 +545,7 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
       this.outputChannel.appendLine("[Info] Terminating VibeTrace background daemon...");
       this.terminateDaemonProcess();
     }
+    this._onDidChangeState.dispose();
     this.outputChannel.dispose();
   }
 }

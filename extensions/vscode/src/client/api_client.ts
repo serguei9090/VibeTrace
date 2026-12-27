@@ -187,6 +187,23 @@ export interface SymbolSearchResult {
   signature?: string | null;
 }
 
+export type ApiErrorKind = "offline" | "auth_error" | "server_error";
+
+export interface ApiHealthResult {
+  status: "online" | ApiErrorKind;
+  httpStatus?: number;
+  message?: string;
+}
+
+export type ApiResult<T> =
+  | { ok: true; status: "online"; data: T }
+  | { ok: false; status: ApiErrorKind; httpStatus?: number; message: string };
+
+export interface GraphStats {
+  nodes: number;
+  edges: number;
+}
+
 export class VibeTraceApiClient {
   private baseUrl: string;
   private apiToken: string;
@@ -220,15 +237,83 @@ export class VibeTraceApiClient {
     return headers;
   }
 
-  public async isAvailable(): Promise<boolean> {
+  private classifyHttpError(resp: Response): {
+    status: ApiErrorKind;
+    httpStatus: number;
+    message: string;
+  } {
+    if (resp.status === 401) {
+      return {
+        status: "auth_error",
+        httpStatus: 401,
+        message:
+          "API token rejected (HTTP 401). Restart the managed daemon or check VIBETRACE_API_TOKEN.",
+      };
+    }
+    const statusSuffix = resp.statusText ? ` (${resp.statusText})` : "";
+    return {
+      status: "server_error",
+      httpStatus: resp.status,
+      message: `VibeTrace daemon returned HTTP ${resp.status}${statusSuffix}.`,
+    };
+  }
+
+  private classifyNetworkError(err: unknown): {
+    status: "offline";
+    message: string;
+  } {
+    if (err instanceof Error && err.name === "TimeoutError") {
+      return {
+        status: "offline",
+        message: `Request to VibeTrace daemon at ${this.baseUrl} timed out.`,
+      };
+    }
+    return {
+      status: "offline",
+      message: `VibeTrace daemon is unreachable at ${this.baseUrl}.`,
+    };
+  }
+
+  public async checkHealth(): Promise<ApiHealthResult> {
     try {
       const resp = await fetch(`${this.baseUrl}/api/graph`, {
         headers: this.buildHeaders(),
         signal: AbortSignal.timeout(2000),
       });
-      return resp.ok;
-    } catch {
-      return false;
+      if (resp.ok) {
+        return { status: "online", httpStatus: resp.status };
+      }
+      return this.classifyHttpError(resp);
+    } catch (err) {
+      return this.classifyNetworkError(err);
+    }
+  }
+
+  public async isAvailable(): Promise<boolean> {
+    const health = await this.checkHealth();
+    return health.status === "online";
+  }
+
+  public async getGraphStats(): Promise<ApiResult<GraphStats>> {
+    try {
+      const resp = await fetch(`${this.baseUrl}/api/graph`, {
+        headers: this.buildHeaders(),
+        signal: AbortSignal.timeout(2500),
+      });
+      if (!resp.ok) {
+        return { ok: false, ...this.classifyHttpError(resp) };
+      }
+      const data = (await resp.json()) as { nodes?: unknown[]; edges?: unknown[] };
+      return {
+        ok: true,
+        status: "online",
+        data: {
+          nodes: Array.isArray(data?.nodes) ? data.nodes.length : 0,
+          edges: Array.isArray(data?.edges) ? data.edges.length : 0,
+        },
+      };
+    } catch (err) {
+      return { ok: false, ...this.classifyNetworkError(err) };
     }
   }
 
@@ -417,7 +502,7 @@ export class VibeTraceApiClient {
     }
   }
 
-  public async getReview(scope = "changed"): Promise<UnifiedReviewReport | null> {
+  public async getReviewResult(scope = "changed"): Promise<ApiResult<UnifiedReviewReport>> {
     try {
       const params = new URLSearchParams({ scope });
       const resp = await fetch(`${this.baseUrl}/api/review?${params.toString()}`, {
@@ -425,12 +510,18 @@ export class VibeTraceApiClient {
         signal: AbortSignal.timeout(15000),
       });
       if (!resp.ok) {
-        return null;
+        return { ok: false, ...this.classifyHttpError(resp) };
       }
-      return (await resp.json()) as UnifiedReviewReport;
-    } catch {
-      return null;
+      const data = (await resp.json()) as UnifiedReviewReport;
+      return { ok: true, status: "online", data };
+    } catch (err) {
+      return { ok: false, ...this.classifyNetworkError(err) };
     }
+  }
+
+  public async getReview(scope = "changed"): Promise<UnifiedReviewReport | null> {
+    const res = await this.getReviewResult(scope);
+    return res.ok ? res.data : null;
   }
 
   public async getBudgetedRepoMap(
