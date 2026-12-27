@@ -219,6 +219,7 @@ REST_ONLY_ROUTES: set[str] = {
     # Map Room Web UI & WebSocket routes
     "GET /",
     "GET /api/graph",
+    "GET /api/health",
     "GET /api/node/{node_id}/neighbors",
     "GET /api/reachable",
     "GET /api/source",
