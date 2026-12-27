@@ -12,6 +12,7 @@ from vibetrace.security.iac_scanner import IacScanner
 from vibetrace.security.lockfile_parser import LockfileParser
 from vibetrace.security.models import SecurityAuditReport, SecurityFinding
 from vibetrace.security.osv_client import OsvClient
+from vibetrace.security.path_utils import resolve_confined_path
 from vibetrace.security.regex_analyzer import analyze_regex_quality
 from vibetrace.security.rule_sync import RuleCatalogManager
 from vibetrace.security.sarif_ingest import SarifIngestEngine
@@ -124,6 +125,16 @@ class SecurityService:
                 pass
         return False
 
+    @staticmethod
+    def _resolve_confined_path(
+        project_root: Path,
+        candidate: str | Path,
+        *,
+        label: str = "File path",
+    ) -> Path:
+        """Resolve *candidate* within *project_root* or raise ValueError."""
+        return resolve_confined_path(project_root, candidate, label=label)
+
     @classmethod
     def audit_project(
         cls,
@@ -149,11 +160,20 @@ class SecurityService:
 
             image_tag = validate_image_tag(image_tag)
 
+        resolved_root = project_root.resolve()
+        resolved_filter: Path | None = None
+        effective_file_filter: str | None = None
+        if file_filter:
+            resolved_filter = cls._resolve_confined_path(
+                project_root, file_filter, label="File filter path"
+            )
+            effective_file_filter = resolved_filter.relative_to(resolved_root).as_posix()
+
         from vibetrace.indexer.git_utils import resolve_git_audit_scope
 
         scope_mode, scope_note, effective_file_list, empty_fast_exit = resolve_git_audit_scope(
             project_root=project_root,
-            file_filter=file_filter,
+            file_filter=effective_file_filter,
             file_list=file_list,
             scan_all=scan_all,
         )
@@ -176,25 +196,45 @@ class SecurityService:
         except Exception:
             exclude_spec = None
 
-        if file_filter:
-            norm_filter = file_filter.replace("\\", "/").strip("/")
-            if (project_root / norm_filter).is_dir():
+        def _confine_paths(candidates: list[str]) -> list[str]:
+            confined: list[str] = []
+            for cand in candidates:
+                try:
+                    resolved_p = cls._resolve_confined_path(project_root, cand)
+                except ValueError:
+                    continue
+                confined.append(resolved_p.relative_to(resolved_root).as_posix())
+            return confined
+
+        if effective_file_list is not None:
+            effective_file_list = _confine_paths(effective_file_list)
+
+        if resolved_filter is not None and effective_file_filter is not None:
+            if resolved_filter.is_dir():
                 with db._get_conn() as conn:
                     rows = conn.execute(
                         "SELECT DISTINCT file_path FROM nodes WHERE file_path IS NOT NULL"
                     ).fetchall()
-                in_dir = [
-                    r[0]
-                    for r in rows
-                    if r[0] and (r[0] == norm_filter or r[0].startswith(f"{norm_filter}/"))
-                ]
+                if effective_file_filter == ".":
+                    raw_in_dir = [r[0] for r in rows if r[0]]
+                else:
+                    raw_in_dir = [
+                        r[0]
+                        for r in rows
+                        if r[0]
+                        and (
+                            r[0].replace("\\", "/") == effective_file_filter
+                            or r[0].replace("\\", "/").startswith(f"{effective_file_filter}/")
+                        )
+                    ]
+                in_dir = _confine_paths(raw_in_dir)
                 target_files = (
                     in_dir
                     if effective_include_tests
                     else [f for f in in_dir if not cls._is_test_path(f, exclude_spec=exclude_spec)]
                 )
             else:
-                target_files = [file_filter]
+                target_files = [effective_file_filter]
         elif effective_file_list is not None:
             target_files = (
                 effective_file_list
@@ -211,7 +251,7 @@ class SecurityService:
                     "SELECT DISTINCT file_path FROM nodes WHERE file_path IS NOT NULL"
                 )
                 rows = cursor.fetchall()
-                all_files = [r[0] for r in rows if r[0]]
+                all_files = _confine_paths([r[0] for r in rows if r[0]])
             if effective_include_tests:
                 target_files = all_files
             else:
@@ -236,19 +276,21 @@ class SecurityService:
             db=db, project_root=project_root, force_update=force_update_cves
         )
         for f_path in target_files:
+            try:
+                full_p = cls._resolve_confined_path(project_root, f_path)
+            except ValueError:
+                continue
             file_findings = AstSecurityScanner.scan_file(f_path, project_root)
             file_findings.extend(
                 RuleCatalogManager.scan_file_with_rules(f_path, project_root, decl_rules)
             )
             # Regex Quality, ReDoS (CWE-1333), and S6353 inspection
-            if f_path.endswith(".py"):
-                full_p = project_root / f_path if not Path(f_path).is_absolute() else Path(f_path)
-                if full_p.is_file():
-                    try:
-                        src_text = full_p.read_text(encoding="utf-8", errors="replace")
-                        file_findings.extend(analyze_regex_quality(f_path, src_text))
-                    except OSError:
-                        pass
+            if f_path.endswith(".py") and full_p.is_file():
+                try:
+                    src_text = full_p.read_text(encoding="utf-8", errors="replace")
+                    file_findings.extend(analyze_regex_quality(f_path, src_text))
+                except OSError:
+                    pass
             findings.extend(file_findings)
 
         # 1b. Call-graph + intra-procedural Def-Use reachability from untrusted entry points
@@ -270,7 +312,7 @@ class SecurityService:
         )
 
         # 1c. Zero-dependency IaC scanning (Dockerfile, docker-compose, K8s, GitHub Actions)
-        iac_findings = IacScanner.scan_project(project_root, file_filter=file_filter)
+        iac_findings = IacScanner.scan_project(project_root, file_filter=effective_file_filter)
         if scope_mode == "changed" and not file_filter:
             iac_findings = [
                 f
@@ -325,13 +367,7 @@ class SecurityService:
 
         # Ingest external SARIF findings (Semgrep, Sonar, CodeQL) if provided
         if sarif_file:
-            sarif_p = Path(sarif_file)
-            if not sarif_p.is_absolute():
-                sarif_p = (project_root / sarif_p).resolve()
-            else:
-                sarif_p = sarif_p.resolve()
-            if not sarif_p.is_relative_to(project_root.resolve()):
-                raise ValueError("SARIF file path escapes project root boundary")
+            sarif_p = cls._resolve_confined_path(project_root, sarif_file, label="SARIF file path")
             sarif_findings = SarifIngestEngine.parse_sarif_file(sarif_p, project_root, db=db)
             findings.extend(sarif_findings)
 
@@ -385,10 +421,16 @@ class SecurityService:
                 filter_sonar_targets,
             )
 
+            sonar_candidates: list[Path] = []
+            for f in target_files:
+                try:
+                    sonar_candidates.append(cls._resolve_confined_path(project_root, f))
+                except ValueError:
+                    continue
             sonar_paths = filter_sonar_targets(
                 project_root=project_root,
-                candidates=[project_root / f for f in target_files],
-                file_filter=file_filter,
+                candidates=sonar_candidates,
+                file_filter=effective_file_filter,
                 file_list=effective_file_list,
                 scan_all=True,
             )
@@ -398,8 +440,8 @@ class SecurityService:
                     sonar_sec = sonar_engine.scan_security_findings(
                         project_root=project_root,
                         target_files=[
-                            p.relative_to(project_root).as_posix()
-                            if p.is_relative_to(project_root)
+                            p.relative_to(resolved_root).as_posix()
+                            if p.is_relative_to(resolved_root)
                             else str(p)
                             for p in sonar_paths
                         ],

@@ -10,6 +10,7 @@ from tree_sitter import Node
 
 from vibetrace.indexer.parsers import ParserFactory
 from vibetrace.security.models import FindingCategory, SecurityFinding
+from vibetrace.security.path_utils import resolve_confined_path
 from vibetrace.security.rules import RULES_CATALOG
 
 _SECRET_KEYWORD_RE = re.compile(
@@ -79,7 +80,10 @@ class AstSecurityScanner:
     @classmethod
     def scan_file(cls, file_path: str, project_root: Path) -> list[SecurityFinding]:
         """Scans a single source file for AST security defects."""
-        abs_path = (project_root / file_path).resolve()
+        try:
+            abs_path = resolve_confined_path(project_root, file_path)
+        except ValueError:
+            return []
         if not abs_path.is_file():
             return []
 
