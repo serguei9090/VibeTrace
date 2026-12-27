@@ -1,17 +1,18 @@
 import asyncio
+import hashlib
 import hmac
-import html
 import os
 import re
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -109,6 +110,12 @@ class SkillInstallPayload(BaseModel):
     """Payload to install or synchronize the vibetrace-navigator skill."""
 
     global_install: bool = False
+
+
+class SessionAuthPayload(BaseModel):
+    """Payload to exchange a VibeTrace API token for an HttpOnly session cookie."""
+
+    token: str
 
 
 class QualityApprovePayload(BaseModel):
@@ -209,6 +216,9 @@ _MUTATING_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DEFAULT_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
 _HOST_HEADER_RE = re.compile(r"^(\[[0-9a-fA-F:]+\]|[^:\s/]+)(?::(\d{1,5}))?$")
 _GENERATED_API_TOKEN = secrets.token_urlsafe(32)
+_SESSION_COOKIE_NAME = "vibetrace_session"
+_SESSION_TTL_SECONDS = 12 * 60 * 60
+_CONSUMED_BOOTSTRAP_TOKEN_HASHES: set[str] = set()
 
 
 def get_api_token() -> str:
@@ -217,6 +227,107 @@ def get_api_token() -> str:
     if env_token:
         return env_token
     return _GENERATED_API_TOKEN
+
+
+def _get_session_signing_key() -> bytes:
+    """Derive a session-signing key from the active API token without exposing the raw token."""
+    return hmac.new(
+        get_api_token().encode("utf-8"),
+        b"vibetrace-session-v1",
+        hashlib.sha256,
+    ).digest()
+
+
+def _create_session_cookie_value(now: int | None = None) -> str:
+    """Create a signed session cookie value bound to the active API token."""
+    issued_at = int(time.time()) if now is None else int(now)
+    nonce = secrets.token_urlsafe(16)
+    payload = f"{issued_at}.{nonce}"
+    sig = hmac.new(
+        _get_session_signing_key(),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def _is_valid_session_cookie(cookie_value: str | None, now: int | None = None) -> bool:
+    """Validate a signed HttpOnly session cookie value."""
+    if not cookie_value:
+        return False
+    parts = cookie_value.strip().split(".")
+    if len(parts) != 3:
+        return False
+    issued_str, nonce, provided_sig = parts
+    if not nonce or not provided_sig:
+        return False
+    try:
+        issued_at = int(issued_str)
+    except ValueError:
+        return False
+    current_time = int(time.time()) if now is None else int(now)
+    if issued_at > current_time + 60 or current_time - issued_at > _SESSION_TTL_SECONDS:
+        return False
+    payload = f"{issued_str}.{nonce}"
+    expected_sig = hmac.new(
+        _get_session_signing_key(),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(provided_sig, expected_sig)
+
+
+def _is_https_request(request: Request) -> bool:
+    """Return True if the request arrived over HTTPS directly or via a TLS proxy."""
+    if request.url.scheme.lower() == "https":
+        return True
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    first_proto = forwarded_proto.split(",")[0].strip().lower()
+    return first_proto == "https"
+
+
+def _set_session_cookie(response: Response, request: Request) -> None:
+    """Attach the signed HttpOnly SameSite=Strict session cookie to a response."""
+    response.set_cookie(
+        key=_SESSION_COOKIE_NAME,
+        value=_create_session_cookie_value(),
+        max_age=_SESSION_TTL_SECONDS,
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=_is_https_request(request),
+    )
+
+
+def _consume_bootstrap_token(candidate: str) -> bool:
+    """Validate and consume a one-time bootstrap token from VIBETRACE_BOOTSTRAP_TOKEN."""
+    expected_bootstrap = os.environ.get("VIBETRACE_BOOTSTRAP_TOKEN", "").strip()
+    if not expected_bootstrap or not candidate:
+        return False
+    token_hash = hashlib.sha256(expected_bootstrap.encode("utf-8")).hexdigest()
+    if token_hash in _CONSUMED_BOOTSTRAP_TOKEN_HASHES:
+        return False
+    if hmac.compare_digest(candidate, expected_bootstrap):
+        _CONSUMED_BOOTSTRAP_TOKEN_HASHES.add(token_hash)
+        return True
+    return False
+
+
+def _authenticate_bootstrap_token(candidate: str) -> bool:
+    """Validate a one-time bootstrap token or the active API token."""
+    trimmed = candidate.strip()
+    if not trimmed:
+        return False
+    if _consume_bootstrap_token(trimmed):
+        return True
+    return hmac.compare_digest(trimmed, get_api_token())
+
+
+def _bootstrap_redirect_response(request: Request) -> RedirectResponse:
+    """Issue a session cookie and redirect to / without leaving any token in the URL."""
+    response = RedirectResponse(url="/", status_code=303, headers={"Cache-Control": "no-store"})
+    _set_session_cookie(response, request)
+    return response
 
 
 def _normalize_host_entry(raw_host: str) -> str:
@@ -307,7 +418,7 @@ def get_active_project_root() -> Path:
 
 @app.middleware("http")
 async def _api_security_middleware(request: Request, call_next):
-    """Enforce Origin checks on mutating routes and Bearer token auth on all /api/* routes."""
+    """Enforce Origin checks on mutating routes and Bearer or session cookie auth on /api/*."""
     if request.method == "OPTIONS":
         return await call_next(request)
 
@@ -317,12 +428,29 @@ async def _api_security_middleware(request: Request, call_next):
             origin = request.headers.get("origin", "").strip()
             if origin and not _is_allowed_origin(origin):
                 return JSONResponse(status_code=403, content={"detail": "Forbidden origin"})
+            if not origin:
+                referer = request.headers.get("referer", "").strip()
+                if referer and not _is_allowed_origin(referer):
+                    return JSONResponse(status_code=403, content={"detail": "Forbidden origin"})
+            sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+            if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+                return JSONResponse(status_code=403, content={"detail": "Forbidden origin"})
+
+        # Session exchange endpoint validates the submitted token directly.
+        if path == "/api/auth/session" and request.method == "POST":
+            return await call_next(request)
 
         expected_token = get_api_token()
         auth_header = request.headers.get("authorization", "")
         provided = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
-        if not hmac.compare_digest(provided, expected_token):
-            return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+        bearer_valid = bool(provided) and hmac.compare_digest(provided, expected_token)
+        cookie_valid = _is_valid_session_cookie(request.cookies.get(_SESSION_COOKIE_NAME))
+        if not (bearer_valid or cookie_valid):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Unauthorized"},
+                headers={"Cache-Control": "no-store"},
+            )
 
     return await call_next(request)
 
@@ -331,11 +459,72 @@ app.add_middleware(
     CORSMiddleware,
     # Loopback only: a wildcard would let any website read project source via the API.
     allow_origin_regex=_LOOPBACK_ORIGIN_PATTERN,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 # Outermost middleware: reject non-loopback Host headers before CORS or routing.
 app.add_middleware(_HostValidationMiddleware)
+
+
+@app.post("/api/auth/session")
+def create_auth_session(payload: SessionAuthPayload, request: Request) -> JSONResponse:
+    """Validate an API token and issue a signed HttpOnly SameSite=Strict session cookie."""
+    provided = payload.token.strip()
+    if not provided or not hmac.compare_digest(provided, get_api_token()):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Invalid API token"},
+            headers={"Cache-Control": "no-store"},
+        )
+    response = JSONResponse(
+        status_code=200,
+        content={"authenticated": True},
+        headers={"Cache-Control": "no-store"},
+    )
+    _set_session_cookie(response, request)
+    return response
+
+
+@app.get("/api/auth/session")
+def get_auth_session() -> JSONResponse:
+    """Confirm whether the caller holds a valid authenticated session or Bearer token."""
+    return JSONResponse(
+        status_code=200,
+        content={"authenticated": True},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.delete("/api/auth/session")
+def delete_auth_session(request: Request) -> JSONResponse:
+    """Clear the VibeTrace session cookie."""
+    response = JSONResponse(
+        status_code=200,
+        content={"authenticated": False},
+        headers={"Cache-Control": "no-store"},
+    )
+    response.delete_cookie(
+        key=_SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=_is_https_request(request),
+    )
+    return response
+
+
+@app.get("/auth/bootstrap")
+def bootstrap_auth_session(request: Request, token: str = Query(default="")) -> Response:
+    """Exchange a one-time bootstrap token or API token for a session cookie and redirect to /."""
+    if not _authenticate_bootstrap_token(token):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Invalid or expired bootstrap token"},
+            headers={"Cache-Control": "no-store"},
+        )
+    return _bootstrap_redirect_response(request)
+
 
 app.include_router(docs_router)
 app.include_router(get_saved_traces_router(lambda: db))
@@ -1123,7 +1312,9 @@ async def websocket_endpoint(websocket: WebSocket):
             provided = protocols[1]
         else:
             provided = websocket.query_params.get("token", "")
-    if not hmac.compare_digest(provided, expected_token):
+    token_valid = bool(provided) and hmac.compare_digest(provided, expected_token)
+    cookie_valid = _is_valid_session_cookie(websocket.cookies.get(_SESSION_COOKIE_NAME))
+    if not (token_valid or cookie_valid):
         await websocket.close(code=1008)
         return
     await manager.connect(websocket, subprotocol=accepted_subprotocol)
@@ -1136,15 +1327,6 @@ async def websocket_endpoint(websocket: WebSocket):
         manager.disconnect(websocket)
 
 
-def _inject_api_token_meta(index_html: str) -> str:
-    """Inject the session API token as a meta tag into the Map Room HTML shell."""
-    escaped = html.escape(get_api_token(), quote=True)
-    meta_tag = f'<meta name="vibetrace-api-token" content="{escaped}" />'
-    if "</head>" in index_html:
-        return index_html.replace("</head>", f"    {meta_tag}\n  </head>", 1)
-    return f"{meta_tag}\n{index_html}"
-
-
 # Mount static frontend if built (src/web/dist)
 web_dist = Path(__file__).resolve().parent.parent / "web" / "dist"
 if not web_dist.exists():
@@ -1153,10 +1335,18 @@ if not web_dist.exists():
 if web_dist.exists() and (web_dist / "index.html").exists():
 
     @app.get("/", response_class=HTMLResponse)
-    def index_web_app():
+    def index_web_app(request: Request, token: str | None = Query(default=None)):
+        if token is not None:
+            if not _authenticate_bootstrap_token(token):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Invalid or expired bootstrap token"},
+                    headers={"Cache-Control": "no-store"},
+                )
+            return _bootstrap_redirect_response(request)
         raw_html = (web_dist / "index.html").read_text(encoding="utf-8")
         return HTMLResponse(
-            content=_inject_api_token_meta(raw_html),
+            content=raw_html,
             headers={"Cache-Control": "no-store"},
         )
 
@@ -1164,9 +1354,17 @@ if web_dist.exists() and (web_dist / "index.html").exists():
 else:
 
     @app.get("/", response_class=HTMLResponse)
-    def index_fallback():
+    def index_fallback(request: Request, token: str | None = Query(default=None)):
+        if token is not None:
+            if not _authenticate_bootstrap_token(token):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Invalid or expired bootstrap token"},
+                    headers={"Cache-Control": "no-store"},
+                )
+            return _bootstrap_redirect_response(request)
         return HTMLResponse(
-            content=_inject_api_token_meta(
+            content=(
                 "<!DOCTYPE html><html><head><title>VibeTrace Map Room</title></head>"
                 "<body style='font-family: sans-serif; background: #0f172a; "
                 "color: #f8fafc; padding: 2rem;'><h1>VibeTrace API Running</h1>"

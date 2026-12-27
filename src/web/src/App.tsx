@@ -5,6 +5,7 @@ import "./App.css";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AccessibleTabPanel,
+  AuthDialog,
   getTabElementId,
   getTabPanelElementId,
   LiveAnnouncerProvider,
@@ -26,6 +27,7 @@ import { WebGPUCanvas } from "./features/map-room/components/WebGPUCanvas";
 import { API_URL, useMapRoomState } from "./features/map-room/hooks/useMapRoomState";
 import type { ViewMode, WorkspaceMode } from "./features/map-room/types";
 import type { RendererBackend } from "./features/map-room/utils/webgpuRenderer";
+import { onAuthRequired, onAuthSuccess } from "./utils/apiAuth";
 
 const nodeTypes = {
   vibeNode: VibeNode,
@@ -103,6 +105,21 @@ export default function App() {
   const [webGpuTurbo, setWebGpuTurbo] = useState(false);
   const [gpuBackend, setGpuBackend] = useState<RendererBackend>("canvas2d");
   const [gpuFps, setGpuFps] = useState(60);
+  const [authRequired, setAuthRequired] = useState(false);
+
+  useEffect(() => {
+    const unsubscribeRequired = onAuthRequired(() => {
+      setAuthRequired(true);
+    });
+    const unsubscribeSuccess = onAuthSuccess(() => {
+      setAuthRequired(false);
+      fetchGraph();
+    });
+    return () => {
+      unsubscribeRequired();
+      unsubscribeSuccess();
+    };
+  }, [fetchGraph]);
 
   const nodePositions = useMemo(() => {
     const map = new Map<string, { x: number; y: number }>();
@@ -312,6 +329,7 @@ export default function App() {
           </main>
         )}
       </div>
+      <AuthDialog isOpen={authRequired} apiUrl={API_URL} />
     </LiveAnnouncerProvider>
   );
 }

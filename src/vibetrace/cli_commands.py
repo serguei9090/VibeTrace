@@ -493,9 +493,19 @@ def cmd_serve(args: argparse.Namespace) -> int:
     if not os.environ.get("VIBETRACE_API_TOKEN", "").strip():
         os.environ["VIBETRACE_API_TOKEN"] = secrets.token_urlsafe(32)
 
+    bootstrap_token = secrets.token_urlsafe(32)
+    os.environ["VIBETRACE_BOOTSTRAP_TOKEN"] = bootstrap_token
+
     bind_host = (getattr(args, "host", "127.0.0.1") or "127.0.0.1").strip()
     if bind_host.lower() not in {"127.0.0.1", "localhost", "::1", "[::1]"}:
         os.environ["VIBETRACE_BIND_HOST"] = bind_host
+
+    display_host = "127.0.0.1" if bind_host in {"0.0.0.0", "::", "[::]"} else bind_host
+    if ":" in display_host and not display_host.startswith("["):
+        display_host = f"[{display_host}]"
+    print(
+        f"VibeTrace Map Room (one-time login): http://{display_host}:{args.port}/?token={bootstrap_token}"
+    )
 
     uvicorn.run("vibetrace.server_api:app", host=args.host, port=args.port)
     return 0
