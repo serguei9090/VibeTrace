@@ -19,6 +19,7 @@ export {
   type DrawerPanelProps,
   type DrawerPanelVariant,
 } from "./DrawerPanel";
+export { ErrorBoundary, type ErrorBoundaryProps } from "./ErrorBoundary";
 export { IconButton, type IconButtonProps } from "./IconButton";
 export { LabeledField, type LabeledFieldProps } from "./LabeledField";
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";

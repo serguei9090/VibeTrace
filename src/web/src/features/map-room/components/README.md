@@ -15,7 +15,7 @@ Map room UI components: canvas header, tracepath bar, tree sidebar, filter panel
 - [`QualityAuditCard`](QualityAuditCard.tsx) — props `{ apiUrl, filePath?, symbolName?, startLine?, endLine? }`.
 - [`SecurityAuditCard`](SecurityAuditCard.tsx) — props `{ apiUrl, filePath?, startLine?, endLine?, onShowPath? }`.
 - [`SplitAuditCard`](SplitAuditCard.tsx) — props `{ apiUrl, symbolName, qualifiedName?, filePath? }`.
-- [`StatusOverlays`](StatusOverlays.tsx) — props `{ loading, error, onRetry }`.
+- [`StatusOverlays`](StatusOverlays.tsx) — props `{ loading, error, nodeCount, totalNodesCount, hasLoaded, isEmptyDatabase, isFilterEmpty, apiUrl, isSidebarOpen?, onRetry, onResetFilters, onOpenDocs?, onDismissError? }`.
 - [`TracePathBar`](TracePathBar.tsx) — props `{ apiUrl, nodes, activeTrace, onTraceResult, isSidebarOpen? }`; symbol options capped at 300; reachable fetch debounced 250ms, `max_depth=8`; trace `max_depth=6`.
 - [`TreeSidebar`](TreeSidebar.tsx) — props `{ isOpen, onClose, rawNodes, rawEdges, revealedNodeIds, onToggleNodeVisibility, onFocusNode, onExpandNodeConnections, onResetToRoots, showAnonymous, onToggleAnonymous }`; Escape closes sidebar via `window` keydown listener.
 - [`VibeBundleButton`](VibeBundleButton.tsx) — props `{ apiUrl, symbolName }`; `VIBE_BUNDLE_BUDGET = 1500`.

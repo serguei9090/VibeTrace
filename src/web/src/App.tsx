@@ -5,6 +5,7 @@ import "./App.css";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AccessibleTabPanel,
+  ErrorBoundary,
   getTabElementId,
   getTabPanelElementId,
   LiveAnnouncerProvider,
@@ -43,6 +44,12 @@ export default function App() {
     onConnect,
     loading,
     error,
+    hasLoaded,
+    isEmptyDatabase,
+    isFilterEmpty,
+    clearError,
+    resetMapRoom,
+    resetFilters,
     filter,
     setFilter,
     activeFilters,
@@ -196,118 +203,135 @@ export default function App() {
               labelledBy={getTabElementId("workspace", "map")}
               style={{ width: "100%", height: "100%", position: "relative" }}
             >
-              <TreeSidebar
-                id={sidebarId}
-                apiUrl={API_URL}
-                lastUpdate={lastUpdate}
-                isOpen={isSidebarOpen}
-                onClose={() => setIsSidebarOpen(false)}
-                returnFocusRef={sidebarTriggerRef}
-                rawNodes={rawGraphData.nodes}
-                rawEdges={rawGraphData.edges}
-                revealedNodeIds={revealedNodeIds}
-                onToggleNodeVisibility={onToggleNodeVisibility}
-                onFocusNode={onFocusNode}
-                onExpandNodeConnections={onExpandNodeConnections}
-                onResetToRoots={onResetToRoots}
-                showAnonymous={showAnonymous}
-                onToggleAnonymous={setShowAnonymous}
-              />
-
-              <ReactFlow
-                nodes={nodes}
-                edges={edges}
-                nodeTypes={nodeTypes}
-                onNodesChange={onNodesChange}
-                onEdgesChange={onEdgesChange}
-                onConnect={onConnect}
-                onNodeClick={onNodeClick}
-                onNodeDoubleClick={onNodeDoubleClick}
-                onEdgeClick={onEdgeClick}
-                onPaneClick={onPaneClick}
-                fitView
-                fitViewOptions={{ padding: 0.35 }}
-                onlyRenderVisibleElements
-                minZoom={0.05}
-                maxZoom={2.0}
-              >
-                {webGpuTurbo && (
-                  <WebGPUCanvas
-                    rawNodes={rawGraphData.nodes}
-                    rawEdges={rawGraphData.edges}
-                    nodePositions={nodePositions}
-                    activeTrace={activeTrace}
-                    onSelectNode={(id) => onFocusNode(id)}
-                    onRendererStatusChange={(backend, fps) => {
-                      setGpuBackend(backend);
-                      setGpuFps(fps);
-                    }}
-                  />
-                )}
-                <Controls />
-                <MiniMap
-                  nodeStrokeWidth={3}
-                  zoomable
-                  pannable
-                  style={{
-                    backgroundColor: "#0d0d10",
-                    border: "1px solid rgba(99, 102, 241, 0.3)",
-                    width: 220,
-                    height: 160,
-                    bottom: 20,
-                    right: 20,
-                  }}
-                  nodeColor={(n: { data?: { kind?: string } }) => {
-                    if (n.data?.kind === "class") return "#a855f7";
-                    if (n.data?.kind === "interface") return "#10b981";
-                    if (n.data?.kind === "endpoint") return "#f59e0b";
-                    return "#6366f1";
-                  }}
-                  maskColor="rgba(0, 0, 0, 0.7)"
-                />
-                <Background color="#1a1b23" gap={20} size={1} />
-
-                <StatusOverlays loading={loading} error={error} onRetry={() => fetchGraph()} />
-                <CanvasAutoFitter layoutMode={layoutMode} nodeCount={nodes.length} />
-
-                <TracePathBar
+              <ErrorBoundary scope="map-room" onReset={resetMapRoom}>
+                <TreeSidebar
+                  id={sidebarId}
                   apiUrl={API_URL}
-                  nodes={rawGraphData.nodes}
-                  activeTrace={activeTrace}
-                  onTraceResult={handleTraceResult}
-                  isSidebarOpen={isSidebarOpen}
-                />
-
-                <CodeInspectorDrawer
-                  apiUrl={API_URL}
-                  selectedElement={selectedElement}
+                  lastUpdate={lastUpdate}
+                  isOpen={isSidebarOpen}
+                  onClose={() => setIsSidebarOpen(false)}
+                  returnFocusRef={sidebarTriggerRef}
                   rawNodes={rawGraphData.nodes}
                   rawEdges={rawGraphData.edges}
                   revealedNodeIds={revealedNodeIds}
-                  onClose={() => setSelectedElement(null)}
+                  onToggleNodeVisibility={onToggleNodeVisibility}
                   onFocusNode={onFocusNode}
-                  onSelectEdge={onSelectEdge}
-                  onExpandCallees={onExpandCallees}
-                  onExpandCallers={onExpandCallers}
                   onExpandNodeConnections={onExpandNodeConnections}
-                  onShowTracePath={showTracePath}
-                  fallbackFocusRef={sidebarTriggerRef}
+                  onResetToRoots={onResetToRoots}
+                  showAnonymous={showAnonymous}
+                  onToggleAnonymous={setShowAnonymous}
                 />
 
-                <FilterPanel
-                  activeFilters={activeFilters}
-                  onToggleFilter={toggleFilter}
-                  activeEdgeTypes={activeEdgeTypes}
-                  onToggleEdgeType={toggleEdgeType}
-                  showPrivate={showPrivate}
-                  onTogglePrivate={setShowPrivate}
-                  impactMode={impactMode}
-                  onToggleImpact={handleImpactToggle}
-                  layoutMode={layoutMode}
-                  onLayoutModeChange={handleLayoutModeChange}
+                <ReactFlow
+                  nodes={nodes}
+                  edges={edges}
+                  nodeTypes={nodeTypes}
+                  onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  onConnect={onConnect}
+                  onNodeClick={onNodeClick}
+                  onNodeDoubleClick={onNodeDoubleClick}
+                  onEdgeClick={onEdgeClick}
+                  onPaneClick={onPaneClick}
+                  fitView
+                  fitViewOptions={{ padding: 0.35 }}
+                  onlyRenderVisibleElements
+                  minZoom={0.05}
+                  maxZoom={2.0}
+                >
+                  {webGpuTurbo && (
+                    <WebGPUCanvas
+                      rawNodes={rawGraphData.nodes}
+                      rawEdges={rawGraphData.edges}
+                      nodePositions={nodePositions}
+                      activeTrace={activeTrace}
+                      onSelectNode={(id) => onFocusNode(id)}
+                      onRendererStatusChange={(backend, fps) => {
+                        setGpuBackend(backend);
+                        setGpuFps(fps);
+                      }}
+                    />
+                  )}
+                  <Controls />
+                  <MiniMap
+                    nodeStrokeWidth={3}
+                    zoomable
+                    pannable
+                    style={{
+                      backgroundColor: "#0d0d10",
+                      border: "1px solid rgba(99, 102, 241, 0.3)",
+                      width: 220,
+                      height: 160,
+                      bottom: 20,
+                      right: 20,
+                    }}
+                    nodeColor={(n: { data?: { kind?: string } }) => {
+                      if (n.data?.kind === "class") return "#a855f7";
+                      if (n.data?.kind === "interface") return "#10b981";
+                      if (n.data?.kind === "endpoint") return "#f59e0b";
+                      return "#6366f1";
+                    }}
+                    maskColor="rgba(0, 0, 0, 0.7)"
+                  />
+                  <Background color="#1a1b23" gap={20} size={1} />
+
+                  <CanvasAutoFitter layoutMode={layoutMode} nodeCount={nodes.length} />
+
+                  <TracePathBar
+                    apiUrl={API_URL}
+                    nodes={rawGraphData.nodes}
+                    activeTrace={activeTrace}
+                    onTraceResult={handleTraceResult}
+                    isSidebarOpen={isSidebarOpen}
+                  />
+
+                  <CodeInspectorDrawer
+                    apiUrl={API_URL}
+                    selectedElement={selectedElement}
+                    rawNodes={rawGraphData.nodes}
+                    rawEdges={rawGraphData.edges}
+                    revealedNodeIds={revealedNodeIds}
+                    onClose={() => setSelectedElement(null)}
+                    onFocusNode={onFocusNode}
+                    onSelectEdge={onSelectEdge}
+                    onExpandCallees={onExpandCallees}
+                    onExpandCallers={onExpandCallers}
+                    onExpandNodeConnections={onExpandNodeConnections}
+                    onShowTracePath={showTracePath}
+                    fallbackFocusRef={sidebarTriggerRef}
+                  />
+
+                  <FilterPanel
+                    activeFilters={activeFilters}
+                    onToggleFilter={toggleFilter}
+                    activeEdgeTypes={activeEdgeTypes}
+                    onToggleEdgeType={toggleEdgeType}
+                    showPrivate={showPrivate}
+                    onTogglePrivate={setShowPrivate}
+                    impactMode={impactMode}
+                    onToggleImpact={handleImpactToggle}
+                    layoutMode={layoutMode}
+                    onLayoutModeChange={handleLayoutModeChange}
+                    isSidebarOpen={isSidebarOpen}
+                  />
+                </ReactFlow>
+
+                <StatusOverlays
+                  loading={loading}
+                  error={error}
+                  nodeCount={nodes.length}
+                  totalNodesCount={totalNodesCount || rawGraphData.nodes.length}
+                  hasLoaded={hasLoaded}
+                  isEmptyDatabase={isEmptyDatabase}
+                  isFilterEmpty={isFilterEmpty}
+                  apiUrl={API_URL}
                   isSidebarOpen={isSidebarOpen}
+                  onRetry={() => fetchGraph()}
+                  onResetFilters={resetFilters}
+                  onOpenDocs={() => setWorkspaceMode("docs")}
+                  onDismissError={clearError}
                 />
-              </ReactFlow>
+              </ErrorBoundary>
             </AccessibleTabPanel>
           </main>
         )}

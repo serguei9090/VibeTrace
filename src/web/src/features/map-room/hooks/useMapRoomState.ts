@@ -75,6 +75,9 @@ export function useMapRoomState() {
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [isEmptyDatabase, setIsEmptyDatabase] = useState(false);
+  const [isFilterEmpty, setIsFilterEmpty] = useState(false);
 
   const [filter, setFilter] = useState("");
   const [activeFilters, setActiveFilters] = useState<Set<string>>(DEFAULT_ACTIVE_FILTERS);
@@ -207,27 +210,40 @@ export function useMapRoomState() {
     setLayoutMode("map");
   }, []);
 
-  const fetchPackageSummary = useCallback(async (silent = false) => {
-    if (!silent && !packageSummaryRef.current) {
-      setLoading(true);
-    }
-    try {
-      const res = await axios.get<PackageGraphResponse>(`${API_URL}/api/graph`, {
-        params: { mode: "packages" },
-      });
-      if (res.data?.packages) {
-        packageSummaryRef.current = res.data;
-        setTotalNodesCount(res.data.total_nodes);
-        setTotalEdgesCount(res.data.total_edges);
-        setPackageSummaryVersion((v) => v + 1);
-        setLastUpdate(new Date().toLocaleTimeString());
+  const fetchPackageSummary = useCallback(
+    async (silent = false) => {
+      if (!silent && !packageSummaryRef.current) {
+        setLoading(true);
       }
-    } catch (err) {
-      console.error("Failed to fetch package graph summary", err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      setError(null);
+      try {
+        const res = await axios.get<PackageGraphResponse>(`${API_URL}/api/graph`, {
+          params: { mode: "packages" },
+        });
+        if (res.data?.packages) {
+          packageSummaryRef.current = res.data;
+          setHasLoaded(true);
+          setTotalNodesCount(res.data.total_nodes);
+          setTotalEdgesCount(res.data.total_edges);
+          const isEmpty = (res.data.total_nodes ?? 0) === 0;
+          setIsEmptyDatabase(isEmpty);
+          if (isEmpty) {
+            setNodes([]);
+            setEdges([]);
+            setIsFilterEmpty(false);
+          }
+          setPackageSummaryVersion((v) => v + 1);
+          setLastUpdate(new Date().toLocaleTimeString());
+        }
+      } catch (err) {
+        console.error("Failed to fetch package graph summary", err);
+        setError(err instanceof Error ? err.message : "Failed to fetch package graph");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [setNodes, setEdges]
+  );
 
   const handleViewModeChange = useCallback(
     (mode: ViewMode) => {
@@ -514,7 +530,12 @@ export function useMapRoomState() {
 
   const applyLayoutAndFilters = useCallback(async () => {
     const { nodes: rawNodes, edges: rawEdges } = rawData.current;
-    if (rawNodes.length === 0) return;
+    if (rawNodes.length === 0) {
+      setNodes([]);
+      setEdges([]);
+      setIsFilterEmpty(false);
+      return;
+    }
 
     // Macro Full Map: Fast, Clustered Package Architecture Graph (Option 1)
     if (viewMode === "full") {
@@ -657,6 +678,20 @@ export function useMapRoomState() {
     });
 
     const layoutKey = `${layoutMode}_${viewMode}_${showAnonymous}_${showPrivate}_${Array.from(activeFilters).sort().join(",")}_${Array.from(activeEdgeTypes).sort().join(",")}_${filteredNodes.length}_${filteredEdges.length}_${revealedNodeIds.size}`;
+
+    if (interactiveNodes.length === 0) {
+      cachedLayout.current = {
+        key: layoutKey,
+        nodes: [],
+        edges: [],
+      };
+      setNodes([]);
+      setEdges([]);
+      setIsFilterEmpty(true);
+      return;
+    }
+
+    setIsFilterEmpty(false);
 
     if (cachedLayout.current && cachedLayout.current.key === layoutKey) {
       const flowNodeMap = new Map(interactiveNodes.map((fn) => [fn.id, fn]));
@@ -810,8 +845,14 @@ export function useMapRoomState() {
           setRevealedNodeIds(new Set(roots));
         }
 
-        if ((res.data.total_nodes ?? res.data.nodes.length) === 0) {
-          setError("Database is empty. Did you run the indexer?");
+        setHasLoaded(true);
+        const totalCount = res.data.total_nodes ?? res.data.nodes.length;
+        setIsEmptyDatabase(totalCount === 0);
+
+        if (totalCount === 0) {
+          setNodes([]);
+          setEdges([]);
+          setIsFilterEmpty(false);
         }
 
         // Fetch security badges asynchronously in the background without blocking graph render
@@ -835,7 +876,7 @@ export function useMapRoomState() {
         setLoading(false);
       }
     },
-    [fetchPackageSummary]
+    [fetchPackageSummary, setNodes, setEdges]
   );
 
   // Server-side symbol search in Explorer mode so search works across the entire repository
@@ -916,6 +957,37 @@ export function useMapRoomState() {
     setSelectedElement(null);
   }, []);
 
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
+
+  const resetMapRoom = useCallback(() => {
+    rawData.current = { nodes: [], edges: [] };
+    revealedNodeIdsRef.current = new Set();
+    setRawGraphData({ nodes: [], edges: [] });
+    setNodes([]);
+    setEdges([]);
+    setRevealedNodeIds(new Set());
+    setSelectedElement(null);
+    setActiveTrace(null);
+    setIsFilterEmpty(false);
+    setError(null);
+    cachedLayout.current = null;
+    void fetchGraph();
+  }, [fetchGraph, setNodes, setEdges]);
+
+  const resetFilters = useCallback(() => {
+    setFilter("");
+    setActiveFilters(new Set(DEFAULT_ACTIVE_FILTERS));
+    setActiveEdgeTypes(new Set(DEFAULT_EDGE_TYPES));
+    setShowPrivate(true);
+    setIsFilterEmpty(false);
+    cachedLayout.current = null;
+    if (revealedNodeIdsRef.current.size === 0 && rawData.current.nodes.length > 0) {
+      void onResetToRoots();
+    }
+  }, [onResetToRoots]);
+
   const toggleFilter = (kind: string) => {
     const newFilters = new Set(activeFilters);
     if (newFilters.has(kind)) {
@@ -944,6 +1016,12 @@ export function useMapRoomState() {
     onConnect,
     loading,
     error,
+    hasLoaded,
+    isEmptyDatabase,
+    isFilterEmpty,
+    clearError,
+    resetMapRoom,
+    resetFilters,
     filter,
     setFilter,
     activeFilters,
