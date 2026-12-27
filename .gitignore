@@ -50,6 +50,7 @@ yarn-error.log
 .coverage*
 htmlcov/
 test-results/
+playwright-report/
 
 # IDE & Caches
 .vscode/

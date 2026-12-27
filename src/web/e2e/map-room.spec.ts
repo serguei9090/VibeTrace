@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("VibeGraph Map Room 2.0 E2E", () => {
-  test("loads full codebase architecture map, districts, and symbols", async ({ page }) => {
+  test("loads full codebase architecture map, districts, and symbols", async ({
+    page,
+  }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
@@ -29,11 +31,11 @@ test.describe("VibeGraph Map Room 2.0 E2E", () => {
 
     // Save screenshots of the full architecture map
     await page.screenshot({
-      path: "../../tests/e2e_map_room_full.png",
+      path: testInfo.outputPath("e2e_map_room_full.png"),
       fullPage: true,
     });
     await page.screenshot({
-      path: "../../tests/e2e_map_room.png",
+      path: testInfo.outputPath("e2e_map_room.png"),
       fullPage: true,
     });
   });
@@ -47,7 +49,9 @@ test.describe("VibeGraph Map Room 2.0 E2E", () => {
     await expect(searchInput).toHaveValue("CodeInspectorDrawer");
   });
 
-  test("can trigger execution trace in TracePathBar and isolate tracepath", async ({ page }) => {
+  test("can trigger execution trace in TracePathBar and isolate tracepath", async ({
+    page,
+  }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
@@ -78,9 +82,9 @@ test.describe("VibeGraph Map Room 2.0 E2E", () => {
     // Wait for ELK trace layout animation to settle
     await page.waitForTimeout(1000);
 
-    // Save isolated trace screenshot inside tests/ folder
+    // Save isolated trace screenshot in Playwright test output directory
     await page.screenshot({
-      path: "../../tests/e2e_map_room_trace.png",
+      path: testInfo.outputPath("e2e_map_room_trace.png"),
       fullPage: true,
     });
   });

@@ -54,6 +54,14 @@ async function mockVibeTraceApis(page: Page) {
     await route.fulfill({ json: { nodes: mockNodes, edges: mockEdges } });
   });
 
+  await page.route("**/api/search**", async (route) => {
+    const query = (new URL(route.request().url()).searchParams.get("q") ?? "").toLowerCase();
+    const matches = mockNodes.filter(
+      (n) => n.name.toLowerCase().includes(query) || n.qualified_name.toLowerCase().includes(query)
+    );
+    await route.fulfill({ json: matches });
+  });
+
   await page.route("**/api/project**", async (route) => {
     await route.fulfill({
       json: {
