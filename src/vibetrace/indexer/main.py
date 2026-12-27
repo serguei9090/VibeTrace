@@ -207,17 +207,30 @@ def reindex_all(
                     f"Git delta cache: {len(changed)} changed/added, {len(deleted)} deleted files."
                 )
             indexed_any = False
-            known_indexed = db.get_all_indexed_file_paths()
+            known_hashes = db.get_all_file_hashes()
+            deleted_to_purge: list[str] = []
+            file_records: list[
+                tuple[
+                    str,
+                    str,
+                    list[Any],
+                    list[Any],
+                    dict[str, tuple[str, str]] | None,
+                    dict[str, tuple[str, str]] | None,
+                ]
+            ] = []
+            parsed_files: list[str] = []
+
             for d in deleted:
                 if target_rel not in ("", ".") and not (
                     d == target_rel or d.startswith(f"{target_rel}/")
                 ):
                     continue
-                if d in known_indexed:
-                    db.clear_file(d)
-                    indexed_any = True
+                if d in known_hashes:
+                    deleted_to_purge.append(d)
                 if resolver:
                     resolver.remove_file(d)
+
             for c in changed:
                 if target_rel not in ("", ".") and not (
                     c == target_rel or c.startswith(f"{target_rel}/")
@@ -225,26 +238,66 @@ def reindex_all(
                     continue
                 full_path = eff_root / c
                 if is_ignored_path(c, spec):
-                    if c in known_indexed:
-                        db.clear_file(c)
-                        indexed_any = True
+                    if c in known_hashes:
+                        deleted_to_purge.append(c)
                     if resolver:
                         resolver.remove_file(c)
                     continue
-                if index_file(
-                    db,
-                    str(full_path),
-                    project_root=eff_root,
-                    resolver=resolver,
-                    verbose=verbose,
-                    force=force,
-                    failed=failed,
-                ):
-                    indexed_any = True
-                    processed_files.append(c)
+                try:
+                    abs_path = full_path.resolve()
+                    try:
+                        rel_path = str(abs_path.relative_to(eff_root)).replace("\\", "/")
+                    except ValueError:
+                        rel_path = str(abs_path).replace("\\", "/")
+
+                    parser = ParserFactory.get_parser(rel_path, resolver=resolver)
+                    if not parser:
+                        if verbose:
+                            print(f"Skipping {full_path} (unsupported language)")
+                        continue
+
+                    with open(abs_path, "rb") as f:
+                        source_code = f.read()
+
+                    content_hash = hashlib.sha256(source_code).hexdigest()
+                    if not force and known_hashes.get(rel_path) == content_hash:
+                        if verbose:
+                            print(f"Skipping {rel_path} (unchanged)")
+                        continue
+
+                    if verbose:
+                        print(f"Indexing {rel_path}...")
+                    parser.last_imported_symbols = {}
+                    parser.last_target_symbols = {}
+                    nodes, edges = parser.extract(rel_path, source_code)
+
+                    imported = dict(getattr(parser, "last_imported_symbols", {}) or {})
+                    targets = dict(getattr(parser, "last_target_symbols", {}) or {})
+                    file_records.append((rel_path, content_hash, nodes, edges, imported, targets))
+                    parsed_files.append(c)
                     if resolver:
                         resolver.add_file(c)
-            if indexed_any or len(deleted) > 0:
+                    if verbose:
+                        print(f"  -> Extracted {len(nodes)} nodes, {len(edges)} edges.")
+                except Exception as e:
+                    failed.append(str(full_path))
+                    if verbose:
+                        print(f"Error indexing {full_path}: {e}")
+
+            if file_records or deleted_to_purge:
+                try:
+                    db.batch_save_workspace_index(
+                        file_records,
+                        deleted_files=deleted_to_purge or None,
+                    )
+                    processed_files.extend(parsed_files)
+                    indexed_any = True
+                except Exception as e:
+                    failed.extend(parsed_files or deleted_to_purge)
+                    if verbose:
+                        print(f"Error persisting git delta batch: {e}")
+
+            if indexed_any or (len(deleted) > 0 and not failed):
                 db.link_cross_file_edges()
                 db.update_centrality_scores()
             # Only advance the sync cursor when every file persisted; otherwise retry next run.

@@ -93,6 +93,86 @@ _NODES_FTS_TRIGGERS_SQL = (
 )
 
 
+_SQLITE_CHUNK_SIZE = 500
+_FTS_BULK_REBUILD_THRESHOLD = 500
+
+
+def _iter_chunks(
+    items: list[str], chunk_size: int = _SQLITE_CHUNK_SIZE
+) -> Generator[list[str], None, None]:
+    """Yield fixed-size slices to stay safely within SQLite parameter limits."""
+    for i in range(0, len(items), chunk_size):
+        yield items[i : i + chunk_size]
+
+
+def _collect_outbound_targets(conn: sqlite3.Connection, node_ids: list[str]) -> set[str]:
+    """Return distinct to_node_id targets referenced by outbound edges of node_ids."""
+    targets: set[str] = set()
+    for chunk in _iter_chunks(node_ids):
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"SELECT DISTINCT to_node_id FROM edges WHERE from_node_id IN ({placeholders})",
+            chunk,
+        ).fetchall()
+        for row in rows:
+            if row[0] is not None:
+                targets.add(row[0])
+    return targets
+
+
+def _prune_edge_targets(conn: sqlite3.Connection, candidate_ids: set[str]) -> None:
+    """Delete candidate edge_targets rows that no longer have any matching edge."""
+    if not candidate_ids:
+        return
+    for chunk in _iter_chunks(sorted(candidate_ids)):
+        placeholders = ",".join("?" for _ in chunk)
+        conn.execute(
+            f"""
+            DELETE FROM edge_targets
+            WHERE target_id IN ({placeholders})
+              AND NOT EXISTS (
+                  SELECT 1 FROM edges WHERE edges.to_node_id = edge_targets.target_id
+              )
+            """,
+            chunk,
+        )
+
+
+def _delete_taint_contracts(
+    conn: sqlite3.Connection,
+    file_paths: list[str],
+    node_ids: list[str],
+) -> None:
+    """Delete function_taint_contracts via indexed prefix range and chunked exact node IDs."""
+    for chunk in _iter_chunks(node_ids):
+        placeholders = ",".join("?" for _ in chunk)
+        conn.execute(
+            f"DELETE FROM function_taint_contracts WHERE symbol_id IN ({placeholders})",
+            chunk,
+        )
+    for fp in file_paths:
+        if not fp:
+            continue
+        conn.execute(
+            "DELETE FROM function_taint_contracts WHERE symbol_id >= ? AND symbol_id < ?",
+            (f"{fp}:", f"{fp};"),
+        )
+
+
+def _suspend_nodes_fts_triggers(conn: sqlite3.Connection) -> None:
+    """Drop row-level FTS5 triggers on nodes inside an active write transaction."""
+    conn.execute("DROP TRIGGER IF EXISTS nodes_ai")
+    conn.execute("DROP TRIGGER IF EXISTS nodes_ad")
+    conn.execute("DROP TRIGGER IF EXISTS nodes_au")
+
+
+def _restore_nodes_fts_triggers(conn: sqlite3.Connection) -> None:
+    """Rebuild nodes_fts from nodes and recreate row-level FTS5 triggers before commit."""
+    conn.execute("INSERT INTO nodes_fts(nodes_fts) VALUES('rebuild')")
+    for trigger_sql in _NODES_FTS_TRIGGERS_SQL:
+        conn.execute(trigger_sql)
+
+
 def _is_external_content_fts(sql: str | None) -> bool:
     """Return True if a nodes_fts CREATE VIRTUAL TABLE statement uses content='nodes'."""
     if not sql:
@@ -102,6 +182,8 @@ def _is_external_content_fts(sql: str | None) -> bool:
 
 
 class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
+    FTS_BULK_REBUILD_THRESHOLD: int = _FTS_BULK_REBUILD_THRESHOLD
+
     def __init__(self, db_path: str | Path | None = None, vector_store: Any | None = None):
         if db_path is None:
             pkg_root = Path(__file__).resolve().parent.parent.parent.parent
@@ -405,28 +487,22 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
                     "SELECT id FROM nodes WHERE file_path = ?", (file_path,)
                 ).fetchall()
             }
+            old_node_id_list = sorted(old_node_ids)
             new_node_ids = {n[0] for n in node_tuples}
             deleted_node_ids = old_node_ids - new_node_ids
+            candidate_target_ids: set[str] = set()
 
-            # 1. Clear previous outbound edges and unreferenced edge_targets defined by this file
-            conn.execute(
-                "DELETE FROM edges "
-                "WHERE from_node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                (file_path,),
-            )
-            conn.execute(
-                "DELETE FROM edge_targets "
-                "WHERE target_id NOT IN (SELECT DISTINCT to_node_id FROM edges)"
-            )
-            # Clean up associated symbol docs and taint contracts for deleted symbols
-            if deleted_node_ids:
-                deleted_list = list(deleted_node_ids)
-                chunk_size = 500
-                for i in range(0, len(deleted_list), chunk_size):
-                    chunk = deleted_list[i : i + chunk_size]
+            # 1. Clear previous edges, embeddings, doc links, taint contracts, and nodes
+            if old_node_id_list:
+                candidate_target_ids.update(_collect_outbound_targets(conn, old_node_id_list))
+                for chunk in _iter_chunks(old_node_id_list):
                     placeholders = ",".join("?" for _ in chunk)
                     conn.execute(
-                        f"DELETE FROM edges WHERE to_node_id IN ({placeholders})",
+                        f"DELETE FROM edges WHERE from_node_id IN ({placeholders})",
+                        chunk,
+                    )
+                    conn.execute(
+                        f"DELETE FROM node_embeddings WHERE node_id IN ({placeholders})",
                         chunk,
                     )
                     conn.execute(
@@ -434,23 +510,19 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
                         chunk,
                     )
 
-            escaped_prefix = file_path.replace("\\", "\\\\") + "%"
-            conn.execute(
-                "DELETE FROM function_taint_contracts WHERE symbol_id LIKE ? ESCAPE '\\'",
-                (escaped_prefix,),
-            )
+            if deleted_node_ids:
+                candidate_target_ids.update(deleted_node_ids)
+                for chunk in _iter_chunks(sorted(deleted_node_ids)):
+                    placeholders = ",".join("?" for _ in chunk)
+                    conn.execute(
+                        f"DELETE FROM edges WHERE to_node_id IN ({placeholders})",
+                        chunk,
+                    )
 
-            conn.execute(
-                "DELETE FROM node_embeddings WHERE node_id IN "
-                "(SELECT id FROM nodes WHERE file_path = ?)",
-                (file_path,),
-            )
-            conn.execute(
-                "DELETE FROM symbol_doc_links "
-                "WHERE symbol_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                (file_path,),
-            )
-            conn.execute("DELETE FROM nodes WHERE file_path = ?", (file_path,))
+            _delete_taint_contracts(conn, [file_path], old_node_id_list)
+
+            if old_node_id_list:
+                conn.execute("DELETE FROM nodes WHERE file_path = ?", (file_path,))
 
             # 2. Batch insert nodes (FTS5 index maintained via triggers)
             if node_tuples:
@@ -502,6 +574,11 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
                         target_tuples,
                     )
 
+            # Prune only edge_targets whose referencing edges were deleted and not re-inserted
+            if candidate_target_ids:
+                new_edge_targets = {e[1] for e in edge_tuples if e[1] is not None}
+                _prune_edge_targets(conn, candidate_target_ids - new_edge_targets)
+
             # 4. Update file hash tracking
             conn.execute(
                 """
@@ -524,36 +601,43 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
         file_path = _clean_path(file_path)
         with self._get_conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                """
-                DELETE FROM edges 
-                WHERE from_node_id IN (SELECT id FROM nodes WHERE file_path = ?)
-                   OR to_node_id IN (SELECT id FROM nodes WHERE file_path = ?)
-                """,
-                (file_path, file_path),
-            )
-            conn.execute(
-                "DELETE FROM node_embeddings WHERE node_id IN "
-                "(SELECT id FROM nodes WHERE file_path = ?)",
-                (file_path,),
-            )
-            conn.execute(
-                "DELETE FROM symbol_doc_links "
-                "WHERE symbol_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                (file_path,),
-            )
-            escaped_prefix = file_path.replace("\\", "\\\\") + "%"
-            conn.execute(
-                "DELETE FROM function_taint_contracts WHERE symbol_id LIKE ? ESCAPE '\\'",
-                (escaped_prefix,),
-            )
-            conn.execute("DELETE FROM nodes WHERE file_path = ?", (file_path,))
+            old_node_ids = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT id FROM nodes WHERE file_path = ?", (file_path,)
+                ).fetchall()
+            ]
+            candidate_target_ids: set[str] = set()
+            if old_node_ids:
+                candidate_target_ids.update(old_node_ids)
+                candidate_target_ids.update(_collect_outbound_targets(conn, old_node_ids))
+                for chunk in _iter_chunks(old_node_ids):
+                    placeholders = ",".join("?" for _ in chunk)
+                    conn.execute(
+                        f"DELETE FROM edges WHERE from_node_id IN ({placeholders})",
+                        chunk,
+                    )
+                    conn.execute(
+                        f"DELETE FROM edges WHERE to_node_id IN ({placeholders})",
+                        chunk,
+                    )
+                    conn.execute(
+                        f"DELETE FROM node_embeddings WHERE node_id IN ({placeholders})",
+                        chunk,
+                    )
+                    conn.execute(
+                        f"DELETE FROM symbol_doc_links WHERE symbol_id IN ({placeholders})",
+                        chunk,
+                    )
+
+            _delete_taint_contracts(conn, [file_path], old_node_ids)
+
+            if old_node_ids:
+                conn.execute("DELETE FROM nodes WHERE file_path = ?", (file_path,))
 
             conn.execute("DELETE FROM file_imports WHERE file_path = ?", (file_path,))
-            conn.execute(
-                "DELETE FROM edge_targets "
-                "WHERE target_id NOT IN (SELECT DISTINCT to_node_id FROM edges)"
-            )
+            if candidate_target_ids:
+                _prune_edge_targets(conn, candidate_target_ids)
             conn.execute("DELETE FROM indexed_files WHERE file_path = ?", (file_path,))
             conn.commit()
 
@@ -595,6 +679,7 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
         ],
         deleted_files: list[str] | None = None,
         indexed_time: int | None = None,
+        fts_rebuild_threshold: int | None = None,
     ) -> int:
         """Atomically persist multiple extracted files and purge deleted files."""
         if not file_records and not deleted_files:
@@ -602,155 +687,204 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
 
         self._resolve_vector_store()
         idx_time = indexed_time if indexed_time is not None else int(time.time())
-        touched_paths: list[str] = []
+        threshold = (
+            self.FTS_BULK_REBUILD_THRESHOLD
+            if fts_rebuild_threshold is None
+            else fts_rebuild_threshold
+        )
+
+        # Prepare all normalized tuples outside the write lock
+        deleted_set = {_clean_path(del_path) for del_path in (deleted_files or [])}
+        dirty_paths_set: set[str] = set()
+        new_ids_by_file: dict[str, set[str]] = {}
+        touched_paths_seen: dict[str, None] = dict.fromkeys(deleted_set)
+
+        all_node_tuples: list[tuple[Any, ...]] = []
+        all_edge_tuples: list[tuple[Any, ...]] = []
+        all_import_tuples: list[tuple[str, str, str, str]] = []
+        all_target_tuples: list[tuple[str, str, str]] = []
+        all_hash_tuples: list[tuple[str, str, int]] = []
+
+        for (
+            raw_fp,
+            content_hash,
+            nodes,
+            edges,
+            imported_symbols,
+            target_symbols,
+        ) in file_records:
+            fp = _clean_path(raw_fp)
+            dirty_paths_set.add(fp)
+            touched_paths_seen[fp] = None
+            file_new_ids = new_ids_by_file.setdefault(fp, set())
+
+            for n in nodes:
+                file_new_ids.add(n.id)
+                clean_n_fp = _clean_path(n.file_path)
+                all_node_tuples.append(
+                    (
+                        n.id,
+                        n.name,
+                        n.qualified_name or n.name,
+                        n.parent_id,
+                        n.kind,
+                        clean_n_fp,
+                        n.start_line,
+                        n.end_line,
+                        n.signature,
+                        n.docstring,
+                        json.dumps(n.decorators) if n.decorators else None,
+                        n.visibility,
+                        n.centrality,
+                    )
+                )
+
+            for e in edges:
+                all_edge_tuples.append(
+                    (
+                        e.from_node_id,
+                        e.to_node_id,
+                        e.relation_type,
+                        e.call_line,
+                        getattr(e, "confidence", "exact"),
+                    )
+                )
+
+            if imported_symbols:
+                for alias, (tgt_f, tgt_sym) in imported_symbols.items():
+                    if tgt_f and tgt_f != "external":
+                        all_import_tuples.append((fp, alias, _clean_path(tgt_f), tgt_sym))
+
+            if target_symbols:
+                for tid, (t_file, t_sym) in target_symbols.items():
+                    if t_file and t_sym:
+                        all_target_tuples.append((tid, _clean_path(t_file), t_sym))
+
+            all_hash_tuples.append((fp, content_hash, idx_time))
+
+        touched_paths = list(touched_paths_seen)
+        unique_edges = list(dict.fromkeys(all_edge_tuples)) if all_edge_tuples else []
+        deleted_only_set = deleted_set - dirty_paths_set
 
         with self._get_conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
 
-            # 1. Purge explicitly deleted files
-            for del_path in deleted_files or []:
-                clean_del = _clean_path(del_path)
-                touched_paths.append(clean_del)
-                conn.execute(
-                    """
-                    DELETE FROM edges
-                    WHERE from_node_id IN (SELECT id FROM nodes WHERE file_path = ?)
-                       OR to_node_id IN (SELECT id FROM nodes WHERE file_path = ?)
-                    """,
-                    (clean_del, clean_del),
-                )
-                conn.execute(
-                    "DELETE FROM node_embeddings "
-                    "WHERE node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                    (clean_del,),
-                )
-                conn.execute(
-                    "DELETE FROM symbol_doc_links "
-                    "WHERE symbol_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                    (clean_del,),
-                )
-                esc = clean_del.replace("\\", "\\\\") + "%"
-                conn.execute(
-                    "DELETE FROM function_taint_contracts WHERE symbol_id LIKE ? ESCAPE '\\'",
-                    (esc,),
-                )
-                conn.execute("DELETE FROM nodes WHERE file_path = ?", (clean_del,))
-                conn.execute("DELETE FROM file_imports WHERE file_path = ?", (clean_del,))
-                conn.execute("DELETE FROM indexed_files WHERE file_path = ?", (clean_del,))
+            nodes_table_empty = conn.execute("SELECT 1 FROM nodes LIMIT 1").fetchone() is None
+            indexed_files_empty = (
+                conn.execute("SELECT 1 FROM indexed_files LIMIT 1").fetchone() is None
+            )
 
-            # 2. Batch process all modified/added file records
-            all_node_tuples: list[tuple[Any, ...]] = []
-            all_edge_tuples: list[tuple[Any, ...]] = []
-            all_import_tuples: list[tuple[str, str, str, str]] = []
-            all_target_tuples: list[tuple[str, str, str]] = []
-            all_hash_tuples: list[tuple[str, str, int]] = []
-            all_deleted_symbol_ids: list[str] = []
+            suspend_fts = len(all_node_tuples) >= threshold or (
+                nodes_table_empty and len(all_node_tuples) > 0
+            )
 
-            for (
-                raw_fp,
-                content_hash,
-                nodes,
-                edges,
-                imported_symbols,
-                target_symbols,
-            ) in file_records:
-                fp = _clean_path(raw_fp)
-                touched_paths.append(fp)
+            existing_node_files: set[str] = set()
+            existing_indexed_files: set[str] = set()
+            old_ids_by_file: dict[str, set[str]] = {}
+            candidate_target_ids: set[str] = set()
 
-                old_ids = {
-                    r[0]
-                    for r in conn.execute(
-                        "SELECT id FROM nodes WHERE file_path = ?", (fp,)
-                    ).fetchall()
-                }
-                new_ids = {n.id for n in nodes}
-                all_deleted_symbol_ids.extend(old_ids - new_ids)
+            # 1. Set-based cleanup for files that already exist in nodes or indexed_files
+            if not (nodes_table_empty and indexed_files_empty):
+                if not nodes_table_empty:
+                    for chunk in _iter_chunks(touched_paths):
+                        placeholders = ",".join("?" for _ in chunk)
+                        rows = conn.execute(
+                            f"SELECT file_path, id FROM nodes WHERE file_path IN ({placeholders})",
+                            chunk,
+                        ).fetchall()
+                        for fp_row, nid in rows:
+                            existing_node_files.add(fp_row)
+                            old_ids_by_file.setdefault(fp_row, set()).add(nid)
 
-                conn.execute(
-                    "DELETE FROM edges "
-                    "WHERE from_node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                    (fp,),
-                )
-                esc_fp = fp.replace("\\", "\\\\") + "%"
-                conn.execute(
-                    "DELETE FROM function_taint_contracts WHERE symbol_id LIKE ? ESCAPE '\\'",
-                    (esc_fp,),
-                )
-                conn.execute(
-                    "DELETE FROM node_embeddings "
-                    "WHERE node_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                    (fp,),
-                )
-                conn.execute(
-                    "DELETE FROM symbol_doc_links "
-                    "WHERE symbol_id IN (SELECT id FROM nodes WHERE file_path = ?)",
-                    (fp,),
-                )
-                conn.execute("DELETE FROM nodes WHERE file_path = ?", (fp,))
-                conn.execute("DELETE FROM file_imports WHERE file_path = ?", (fp,))
+                if not indexed_files_empty:
+                    for chunk in _iter_chunks(touched_paths):
+                        placeholders = ",".join("?" for _ in chunk)
+                        rows = conn.execute(
+                            "SELECT file_path FROM indexed_files "
+                            f"WHERE file_path IN ({placeholders})",
+                            chunk,
+                        ).fetchall()
+                        for row in rows:
+                            existing_indexed_files.add(row[0])
 
-                for n in nodes:
-                    clean_n_fp = _clean_path(n.file_path)
-                    all_node_tuples.append(
-                        (
-                            n.id,
-                            n.name,
-                            n.qualified_name or n.name,
-                            n.parent_id,
-                            n.kind,
-                            clean_n_fp,
-                            n.start_line,
-                            n.end_line,
-                            n.signature,
-                            n.docstring,
-                            json.dumps(n.decorators) if n.decorators else None,
-                            n.visibility,
-                            n.centrality,
+                active_paths = sorted(existing_node_files | existing_indexed_files)
+                active_deleted_only = [p for p in active_paths if p in deleted_only_set]
+
+                all_old_node_ids_set: set[str] = set()
+                all_removed_symbol_ids_set: set[str] = set()
+                for fp_existing, old_ids in old_ids_by_file.items():
+                    all_old_node_ids_set.update(old_ids)
+                    if fp_existing in deleted_only_set:
+                        all_removed_symbol_ids_set.update(old_ids)
+                    else:
+                        all_removed_symbol_ids_set.update(
+                            old_ids - new_ids_by_file.get(fp_existing, set())
                         )
-                    )
 
-                for e in edges:
-                    all_edge_tuples.append(
-                        (
-                            e.from_node_id,
-                            e.to_node_id,
-                            e.relation_type,
-                            e.call_line,
-                            getattr(e, "confidence", "exact"),
+                all_old_node_ids = sorted(all_old_node_ids_set)
+                all_removed_symbol_ids = sorted(all_removed_symbol_ids_set)
+
+                if all_old_node_ids:
+                    candidate_target_ids.update(_collect_outbound_targets(conn, all_old_node_ids))
+                    for chunk in _iter_chunks(all_old_node_ids):
+                        placeholders = ",".join("?" for _ in chunk)
+                        conn.execute(
+                            f"DELETE FROM edges WHERE from_node_id IN ({placeholders})",
+                            chunk,
                         )
-                    )
+                        conn.execute(
+                            f"DELETE FROM node_embeddings WHERE node_id IN ({placeholders})",
+                            chunk,
+                        )
+                        conn.execute(
+                            f"DELETE FROM symbol_doc_links WHERE symbol_id IN ({placeholders})",
+                            chunk,
+                        )
 
-                if imported_symbols:
-                    for alias, (tgt_f, tgt_sym) in imported_symbols.items():
-                        if tgt_f and tgt_f != "external":
-                            all_import_tuples.append((fp, alias, _clean_path(tgt_f), tgt_sym))
+                if all_removed_symbol_ids:
+                    candidate_target_ids.update(all_removed_symbol_ids)
+                    for chunk in _iter_chunks(all_removed_symbol_ids):
+                        placeholders = ",".join("?" for _ in chunk)
+                        conn.execute(
+                            f"DELETE FROM edges WHERE to_node_id IN ({placeholders})",
+                            chunk,
+                        )
 
-                if target_symbols:
-                    for tid, (t_file, t_sym) in target_symbols.items():
-                        if t_file and t_sym:
-                            all_target_tuples.append((tid, _clean_path(t_file), t_sym))
+                if active_paths or all_old_node_ids:
+                    _delete_taint_contracts(conn, active_paths, all_old_node_ids)
 
-                all_hash_tuples.append((fp, content_hash, idx_time))
+                if active_paths:
+                    for chunk in _iter_chunks(active_paths):
+                        placeholders = ",".join("?" for _ in chunk)
+                        conn.execute(
+                            f"DELETE FROM file_imports WHERE file_path IN ({placeholders})",
+                            chunk,
+                        )
 
-            if all_deleted_symbol_ids:
-                chunk_size = 500
-                for i in range(0, len(all_deleted_symbol_ids), chunk_size):
-                    chunk = all_deleted_symbol_ids[i : i + chunk_size]
+                if active_deleted_only:
+                    for chunk in _iter_chunks(active_deleted_only):
+                        placeholders = ",".join("?" for _ in chunk)
+                        conn.execute(
+                            f"DELETE FROM indexed_files WHERE file_path IN ({placeholders})",
+                            chunk,
+                        )
+
+            # 2. Suspend row-level FTS5 triggers for bulk writes or cold DB loads
+            if suspend_fts:
+                _suspend_nodes_fts_triggers(conn)
+
+            if existing_node_files:
+                for chunk in _iter_chunks(sorted(existing_node_files)):
                     placeholders = ",".join("?" for _ in chunk)
                     conn.execute(
-                        f"DELETE FROM edges WHERE to_node_id IN ({placeholders})",
-                        chunk,
-                    )
-                    conn.execute(
-                        f"DELETE FROM symbol_doc_links WHERE symbol_id IN ({placeholders})",
+                        f"DELETE FROM nodes WHERE file_path IN ({placeholders})",
                         chunk,
                     )
 
             if all_node_tuples:
                 conn.executemany(_UPSERT_NODE_SQL, all_node_tuples)
 
-            if all_edge_tuples:
-                unique_edges = list(dict.fromkeys(all_edge_tuples))
+            if unique_edges:
                 conn.executemany(
                     """
                     INSERT INTO edges (
@@ -780,10 +914,9 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
                     all_target_tuples,
                 )
 
-            conn.execute(
-                "DELETE FROM edge_targets "
-                "WHERE target_id NOT IN (SELECT DISTINCT to_node_id FROM edges)"
-            )
+            if candidate_target_ids:
+                new_edge_targets = {e[1] for e in unique_edges if e[1] is not None}
+                _prune_edge_targets(conn, candidate_target_ids - new_edge_targets)
 
             if all_hash_tuples:
                 conn.executemany(
@@ -793,6 +926,9 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
                     """,
                     all_hash_tuples,
                 )
+
+            if suspend_fts:
+                _restore_nodes_fts_triggers(conn)
 
             conn.commit()
 

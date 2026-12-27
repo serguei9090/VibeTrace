@@ -230,16 +230,16 @@ def test_failed_write_does_not_advance_git_sha(monkeypatch, tmp_path: Path):
     (tmp_path / "a.py").write_text("def g(): pass\n", encoding="utf-8")
     _git(tmp_path, "commit", "-qam", "edit")
 
-    real_save = db.batch_save_file_index
+    real_save = db.batch_save_workspace_index
 
     def locked(*_a, **_k):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(db, "batch_save_file_index", locked)
+    monkeypatch.setattr(db, "batch_save_workspace_index", locked)
     reindex_all(db, str(tmp_path), verbose=False)
     assert db.get_meta("last_indexed_git_sha") == first_sha  # not advanced
 
-    monkeypatch.setattr(db, "batch_save_file_index", real_save)
+    monkeypatch.setattr(db, "batch_save_workspace_index", real_save)
     reindex_all(db, str(tmp_path), verbose=False)
     assert db.get_meta("last_indexed_git_sha") == get_git_sha(tmp_path)
     assert db.find_nodes_by_name("g")
