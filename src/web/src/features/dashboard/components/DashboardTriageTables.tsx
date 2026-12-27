@@ -107,35 +107,15 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
   }, [allSecurityFindings, secFilter, secCategoryFilter, searchQuery]);
 
   return (
-    <div
-      className="glass-panel"
-      style={{
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        border: "1px solid var(--border-color)",
-      }}
-    >
+    <div className="glass-panel dashboard-triage-container">
       {/* Sub-navigation bar */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "12px 18px",
-          borderBottom: "1px solid var(--border-color)",
-          background: "rgba(0, 0, 0, 0.25)",
-          gap: 12,
-          flexWrap: "wrap",
-        }}
-      >
+      <div className="dashboard-triage-bar">
         <AccessibleTabs
           label="Quality Gate Triage Categories"
           idPrefix={tabPrefix}
           activeId={activeTab}
           onChange={setActiveTab}
-          style={{ display: "flex", gap: 6 }}
+          className="dashboard-triage-tabs"
           tabClassName="vibe-btn vibe-btn-sm"
           activeTabClassName="vibe-btn-active"
           tabs={[
@@ -179,9 +159,12 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
         />
 
         {/* Search & Quick Filter */}
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="dashboard-triage-controls">
           {activeTab === "splits" && (
-            <ToggleGroup label="Filter architectural splits" style={{ height: 28 }}>
+            <ToggleGroup
+              label="Filter architectural splits"
+              className="vibe-segmented-control vibe-segmented-control-sm"
+            >
               <ToggleButton
                 pressed={splitFilter === "all"}
                 className={`vibe-segment-btn ${splitFilter === "all" ? "active" : ""}`}
@@ -200,7 +183,10 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
           )}
 
           {activeTab === "security" && (
-            <ToggleGroup label="Filter security findings" style={{ height: 28 }}>
+            <ToggleGroup
+              label="Filter security findings"
+              className="vibe-segmented-control vibe-segmented-control-sm"
+            >
               <ToggleButton
                 pressed={secFilter === "all"}
                 className={`vibe-segment-btn ${secFilter === "all" ? "active" : ""}`}
@@ -235,8 +221,12 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
             value={searchQuery}
             onChange={setSearchQuery}
             iconSize={13}
-            containerStyle={{ width: 240 }}
-            inputStyle={{ height: 28, fontSize: 12, paddingLeft: 30 }}
+            containerClassName="dashboard-triage-search"
+            inputStyle={{
+              minHeight: "var(--control-height-sm)",
+              fontSize: "0.75rem",
+              paddingLeft: "1.875rem",
+            }}
           />
         </div>
       </div>
@@ -245,7 +235,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
       <AccessibleTabPanel
         id={getTabPanelElementId(tabPrefix, activeTab)}
         labelledBy={getTabElementId(tabPrefix, activeTab)}
-        style={{ flex: 1, overflowY: "auto", padding: "14px 18px" }}
+        style={{ flex: 1, padding: "14px 18px", minWidth: 0 }}
       >
         {activeTab === "coverage" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -255,19 +245,13 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                   padding: "36px",
                   textAlign: "center",
                   color: "#6ee7b7",
-                  fontSize: 13,
+                  fontSize: "0.8125rem",
                 }}
               >
                 ✅ All target symbols in this scope are covered by tests!
               </div>
             ) : (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))",
-                  gap: 8,
-                }}
-              >
+              <div className="dashboard-untested-grid">
                 {filteredUntested.slice(0, 120).map((u) => (
                   <div
                     key={`${u.file_path}:${u.symbol}:${u.start_line}`}
@@ -275,33 +259,31 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      flexWrap: "wrap",
                       padding: "8px 12px",
                       borderRadius: 8,
                       background: "rgba(255, 255, 255, 0.03)",
                       border: "1px solid rgba(255, 255, 255, 0.07)",
                       gap: 10,
+                      minWidth: 0,
                     }}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ minWidth: 0, flex: "1 1 140px" }}>
                       <div
+                        className="dashboard-symbol-text"
                         style={{
-                          fontSize: 12.5,
+                          fontSize: "0.78125rem",
                           fontWeight: 600,
                           color: "#f8fafc",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
                         }}
                       >
                         {u.symbol}
                       </div>
                       <div
+                        className="dashboard-symbol-text"
                         style={{
-                          fontSize: 11,
+                          fontSize: "0.6875rem",
                           color: "var(--text-dim)",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
                         }}
                       >
                         {u.file_path}:L{u.start_line}
@@ -335,6 +317,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    flexWrap: "wrap",
                     padding: "10px 14px",
                     borderRadius: 8,
                     background: isApproved
@@ -346,8 +329,10 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                     gap: 12,
                   }}
                 >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div className="dashboard-symbol-text" style={{ minWidth: 0, flex: "1 1 180px" }}>
+                    <div
+                      style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}
+                    >
                       <strong style={{ fontSize: 13, color: "#f8fafc" }}>
                         {sp.qualified_name}
                       </strong>
@@ -434,6 +419,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      flexWrap: "wrap",
                       padding: "10px 14px",
                       borderRadius: 8,
                       background: isApproved
@@ -445,8 +431,13 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       gap: 12,
                     }}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div
+                      className="dashboard-symbol-text"
+                      style={{ minWidth: 0, flex: "1 1 180px" }}
+                    >
+                      <div
+                        style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}
+                      >
                         <span
                           style={{
                             fontSize: 10,

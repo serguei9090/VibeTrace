@@ -223,14 +223,14 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
           value={searchTerm}
           onChange={setSearchTerm}
           iconSize={14}
-          inputStyle={{ paddingLeft: "32px", height: "32px", fontSize: "12px" }}
+          inputStyle={{ paddingLeft: "2rem", minHeight: "2rem", fontSize: "0.75rem" }}
         />
 
         {/* Quick Filter Chips */}
         <ToggleGroup
           label="Symbol kind filter"
           className=""
-          style={{ display: "flex", gap: 5, marginTop: 8, overflowX: "auto" }}
+          style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}
         >
           {[
             { id: "all", label: "All" },
@@ -243,7 +243,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
               pressed={kindFilter === chip.id}
               onClick={() => setKindFilter(chip.id)}
               className={`vibe-btn vibe-btn-sm ${kindFilter === chip.id ? "vibe-btn-active" : ""}`}
-              style={{ padding: "2px 8px", fontSize: "11px", height: "24px" }}
+              style={{ padding: "0.1875rem 0.5rem", fontSize: "0.6875rem", minHeight: "1.5rem" }}
             >
               {chip.label}
             </ToggleButton>

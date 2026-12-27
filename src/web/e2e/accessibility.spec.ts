@@ -1628,3 +1628,241 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(emptyDocsStatus).toHaveAttribute("aria-atomic", "true");
   });
 });
+
+async function assertNoReflowClipping(page: Page, viewportWidth: number) {
+  const result = await page.evaluate((vw) => {
+    const docScrollWidth = document.documentElement.scrollWidth;
+    const selectors = 'button, a[href], input, select, textarea, [role="tab"], [role="button"]';
+    const clipped: Array<{ tag: string; label: string; left: number; right: number }> = [];
+
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(selectors))) {
+      // Skip elements inside the 2D pannable ReactFlow diagram canvas (SC 1.4.10 diagram exception)
+      if (el.closest(".react-flow__viewport")) continue;
+      const style = window.getComputedStyle(el);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.opacity === "0" ||
+        el.classList.contains("sr-only") ||
+        el.closest(".sr-only")
+      ) {
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (rect.left < -1 || rect.right > vw + 1) {
+        clipped.push({
+          tag: el.tagName.toLowerCase(),
+          label: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 60),
+          left: Math.round(rect.left),
+          right: Math.round(rect.right),
+        });
+      }
+    }
+
+    return { docScrollWidth, clipped };
+  }, viewportWidth);
+
+  expect(
+    result.docScrollWidth,
+    `Document scrollWidth (${result.docScrollWidth}) exceeded viewport (${viewportWidth})`
+  ).toBeLessThanOrEqual(viewportWidth);
+  expect(
+    result.clipped,
+    `Clipped interactive controls at ${viewportWidth}px: ${JSON.stringify(result.clipped)}`
+  ).toEqual([]);
+}
+
+async function assertNoTextResizeClipping(page: Page, viewportWidth: number) {
+  const result = await page.evaluate((vw) => {
+    const docScrollWidth = document.documentElement.scrollWidth;
+    const clippedControls: Array<{
+      selector: string;
+      text: string;
+      scrollHeight: number;
+      clientHeight: number;
+      scrollWidth: number;
+      clientWidth: number;
+    }> = [];
+
+    const controlSelector =
+      ".vibe-btn, .vibe-segment-btn, .vibe-stat-chip, .vibe-badge, .vibe-header h1";
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(controlSelector))) {
+      if (el.closest(".react-flow__viewport")) continue;
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+
+      const verticallyClipped =
+        style.overflowY === "hidden" && el.scrollHeight > el.clientHeight + 2;
+      const horizontallyClipped =
+        (style.overflowX === "hidden" || style.textOverflow === "ellipsis") &&
+        el.scrollWidth > el.clientWidth + 2;
+      const exceedsViewport = rect.right > vw + 1;
+
+      if (verticallyClipped || horizontallyClipped || exceedsViewport) {
+        clippedControls.push({
+          selector: el.className || el.tagName.toLowerCase(),
+          text: (el.textContent || "").trim().slice(0, 50),
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        });
+      }
+    }
+
+    return { docScrollWidth, clippedControls };
+  }, viewportWidth);
+
+  expect(result.docScrollWidth).toBeLessThanOrEqual(viewportWidth);
+  expect(
+    result.clippedControls,
+    `Clipped controls at 200% text resize (${viewportWidth}px): ${JSON.stringify(result.clippedControls)}`
+  ).toEqual([]);
+}
+
+test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200%)", () => {
+  test("reflows all 5 views cleanly at 320x568 with zero horizontal overflow, zero clipped controls, and zero axe-core violations", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/");
+
+    // 1. Map Room default at 320x568
+    await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
+    await assertNoReflowClipping(page, 320);
+
+    // Verify secondary Map Tools disclosure works at 320px without clipping
+    const mapToolsBtn = page.getByRole("button", { name: /Map Tools/i });
+    await expect(mapToolsBtn).toBeVisible();
+    await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "false");
+    await mapToolsBtn.click();
+    await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByLabel("Search symbols")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Sync Graph/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Follow AI Agent" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /GPU Turbo/i })).toBeVisible();
+    await assertNoReflowClipping(page, 320);
+    await page.keyboard.press("Escape");
+    await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "false");
+
+    const mapDefaultAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .exclude(".react-flow__viewport")
+      .analyze();
+    expect(mapDefaultAxe.violations).toEqual([]);
+
+    // 2. Map Room with TreeSidebar open at 320x568
+    const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
+    await sidebarToggle.click();
+    const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+    await expect(sidebar).toBeVisible();
+    await assertNoReflowClipping(page, 320);
+
+    // 3. Map Room with CodeInspectorDrawer open at 320x568
+    await sidebar.getByRole("button", { name: /App\s+L31/i }).click();
+    const inspector = page.getByRole("dialog", { name: "src.App" });
+    await expect(inspector).toBeVisible();
+    // Close TreeSidebar so CodeInspectorDrawer is clearly visible and audited
+    await page.getByRole("button", { name: "Close Hierarchy Sidebar" }).click();
+    await expect(sidebar).toHaveCount(0);
+    await assertNoReflowClipping(page, 320);
+
+    const inspectorAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .exclude(".react-flow__viewport")
+      .analyze();
+    expect(inspectorAxe.violations).toEqual([]);
+
+    await page.keyboard.press("Escape");
+    await expect(inspector).toHaveCount(0);
+
+    // 4. Map Room with FilterPanel open at 320x568
+    await page.getByRole("button", { name: /Layout & Filters/i }).click();
+    await expect(page.getByRole("button", { name: "Hide" })).toBeVisible();
+    await assertNoReflowClipping(page, 320);
+
+    const filterAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .exclude(".react-flow__viewport")
+      .analyze();
+    expect(filterAxe.violations).toEqual([]);
+
+    await page.getByRole("button", { name: "Hide" }).click();
+
+    // 5. Quality Gate Dashboard at 320x568
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Unified AI Quality Gate" })
+    ).toBeVisible();
+    await assertNoReflowClipping(page, 320);
+
+    await page.getByRole("tab", { name: /Architectural Splits/i }).click();
+    await assertNoReflowClipping(page, 320);
+
+    await page.getByRole("tab", { name: /Security, IaC & Secrets/i }).click();
+    await assertNoReflowClipping(page, 320);
+
+    const dashboardAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(dashboardAxe.violations).toEqual([]);
+
+    // 6. Docs Workspace at 320x568 — both RAG Catalogs and Documentation RAG search/results reachable by vertical scroll
+    await page.getByRole("tab", { name: "Docs" }).click();
+    await expect(page.getByText(/RAG Catalogs \(1\)/i)).toBeVisible();
+    const docsHeading = page.getByRole("heading", { level: 1, name: "Documentation RAG" });
+    await docsHeading.scrollIntoViewIfNeeded();
+    await expect(docsHeading).toBeVisible();
+    const docsSearch = page.getByLabel("Search documentation");
+    await docsSearch.scrollIntoViewIfNeeded();
+    await expect(docsSearch).toBeVisible();
+    const chunkExpandBtn = page.getByRole("button", { name: /Expand docs\/ARCHITECTURE\.md/i });
+    await chunkExpandBtn.scrollIntoViewIfNeeded();
+    await expect(chunkExpandBtn).toBeVisible();
+    await assertNoReflowClipping(page, 320);
+
+    const docsAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(docsAxe.violations).toEqual([]);
+  });
+
+  test("preserves readability with zero clipping at 200% text resize on desktop (1280x800) and narrow (320x568) viewports", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 320, height: 568 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto("/");
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "200%";
+      });
+
+      // Map Room at 200% text resize
+      await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
+      await assertNoTextResizeClipping(page, viewport.width);
+
+      // Quality Gate Dashboard at 200% text resize
+      await page.getByRole("tab", { name: "Quality Gate" }).click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Unified AI Quality Gate" })
+      ).toBeVisible();
+      await assertNoTextResizeClipping(page, viewport.width);
+
+      // Docs Workspace at 200% text resize
+      await page.getByRole("tab", { name: "Docs" }).click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Documentation RAG" })
+      ).toBeVisible();
+      await assertNoTextResizeClipping(page, viewport.width);
+    }
+  });
+});

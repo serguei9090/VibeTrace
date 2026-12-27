@@ -253,17 +253,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
   return (
     <Panel
       position="top-left"
-      className="glass-panel"
-      style={{
-        marginTop: "88px",
-        marginLeft: isSidebarOpen ? "344px" : "16px",
-        padding: "10px 14px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-        zIndex: 9,
-        transition: "margin-left 0.25s ease",
-      }}
+      className={`glass-panel trace-path-panel ${isSidebarOpen ? "sidebar-open" : ""}`}
     >
       <form
         onSubmit={handleTrace}
@@ -293,14 +283,14 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
                   onChange={handleSelectSaved}
                   className="vibe-input"
                   style={{
-                    fontSize: "11px",
-                    padding: "0 8px",
-                    height: "var(--control-height-sm)",
+                    fontSize: "0.6875rem",
+                    padding: "0.1875rem 0.5rem",
+                    minHeight: "var(--control-height-sm)",
                     background: "rgba(16, 185, 129, 0.1)",
                     borderColor: "rgba(16, 185, 129, 0.3)",
                     color: "#6ee7b7",
                     cursor: "pointer",
-                    maxWidth: 160,
+                    maxWidth: "min(160px, 100%)",
                   }}
                   title="Saved Architectural Traces"
                 >
@@ -332,10 +322,12 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
               list="vibetrace-from-symbols"
               className="vibe-input"
               style={{
-                width: 155,
-                padding: "0 8px",
-                height: "var(--control-height-sm)",
-                fontSize: "12px",
+                width: "min(155px, 100%)",
+                flex: "1 1 110px",
+                minWidth: 0,
+                padding: "0.1875rem 0.5rem",
+                minHeight: "var(--control-height-sm)",
+                fontSize: "0.75rem",
               }}
               placeholder="From symbol..."
               value={fromSymbol}
@@ -343,7 +335,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
             />
           )}
         </LabeledField>
-        <ArrowRight size={13} style={{ opacity: 0.6 }} aria-hidden="true" />
+        <ArrowRight size={13} style={{ opacity: 0.6, flexShrink: 0 }} aria-hidden="true" />
         <LabeledField label="To symbol" visuallyHidden>
           {(fieldId) => (
             <input
@@ -351,10 +343,12 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
               list="vibetrace-to-symbols"
               className="vibe-input"
               style={{
-                width: 155,
-                padding: "0 8px",
-                height: "var(--control-height-sm)",
-                fontSize: "12px",
+                width: "min(155px, 100%)",
+                flex: "1 1 110px",
+                minWidth: 0,
+                padding: "0.1875rem 0.5rem",
+                minHeight: "var(--control-height-sm)",
+                fontSize: "0.75rem",
               }}
               placeholder="To symbol..."
               value={toSymbol}
@@ -415,8 +409,9 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
         style={{
           display: "flex",
           alignItems: "center",
-          gap: 14,
-          fontSize: "11px",
+          flexWrap: "wrap",
+          gap: "8px 14px",
+          fontSize: "0.6875rem",
           color: "var(--text-dim)",
           paddingTop: "2px",
           borderTop: "1px solid rgba(255, 255, 255, 0.06)",
@@ -486,6 +481,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
           style={{
             display: "flex",
             alignItems: "center",
+            flexWrap: "wrap",
             gap: 6,
             padding: "4px 8px",
             background: "rgba(245, 158, 11, 0.1)",
@@ -493,12 +489,15 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
             borderRadius: 6,
           }}
         >
-          <LabeledField label="Bookmark Name:" labelStyle={{ fontSize: "11px", color: "#fbbf24" }}>
+          <LabeledField
+            label="Bookmark Name:"
+            labelStyle={{ fontSize: "0.6875rem", color: "#fbbf24" }}
+          >
             {(fieldId) => (
               <input
                 id={fieldId}
                 className="vibe-input"
-                style={{ width: 180, fontSize: "11px", padding: "3px 8px" }}
+                style={{ width: "min(180px, 100%)", fontSize: "0.6875rem", padding: "3px 8px" }}
                 placeholder="e.g. AuthToDBFlow"
                 value={saveName}
                 onChange={(e) => setSaveName(e.target.value)}
@@ -548,6 +547,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
           style={{
             display: "flex",
             alignItems: "center",
+            flexWrap: "wrap",
             gap: 6,
             paddingTop: 4,
             borderTop: "1px solid rgba(255, 255, 255, 0.06)",

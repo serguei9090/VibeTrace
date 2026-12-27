@@ -187,14 +187,11 @@ export default function App() {
         {workspaceMode === "docs" && <DocsWorkspaceView apiUrl={API_URL} />}
 
         {workspaceMode === "map" && (
-          <main
-            aria-label="Architecture Map Room"
-            style={{ width: "100%", height: "100%", position: "relative" }}
-          >
+          <main aria-label="Architecture Map Room" className="map-room-main">
             <AccessibleTabPanel
               id={getTabPanelElementId("workspace", "map")}
               labelledBy={getTabElementId("workspace", "map")}
-              style={{ width: "100%", height: "100%", position: "relative" }}
+              className="map-room-tabpanel"
             >
               <TreeSidebar
                 id={sidebarId}

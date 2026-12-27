@@ -73,7 +73,7 @@ export function SearchInput({
             onChange={(e) => onChange(e.target.value)}
             style={{
               width: "100%",
-              paddingRight: showClear ? 28 : undefined,
+              paddingRight: showClear ? 32 : undefined,
               ...inputStyle,
             }}
           />
@@ -84,14 +84,16 @@ export function SearchInput({
               onClick={() => onChange("")}
               style={{
                 position: "absolute",
-                right: 6,
+                right: 4,
                 top: "50%",
                 transform: "translateY(-50%)",
                 background: "transparent",
                 border: "none",
                 color: "var(--text-dim)",
                 cursor: "pointer",
-                padding: 2,
+                minWidth: 24,
+                minHeight: 24,
+                padding: 4,
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",

@@ -12,6 +12,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from "lucide-react";
@@ -109,6 +110,18 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
 }) => {
   const [projectStatus, setProjectStatus] = useState<ProjectStatusUI | null>(null);
   const [showProjectDropdown, setShowProjectDropdown] = useState(false);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const onChange = (e: MediaQueryListEvent) => setIsNarrowViewport(e.matches);
+    setIsNarrowViewport(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -162,10 +175,71 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
 
     return chain;
   }, [selectedElement, rawNodes, rawEdges, revealedNodeIds]);
+  const secondaryMapTools = workspaceMode === "map" && (
+    <>
+      <SearchInput
+        label="Search symbols"
+        placeholder="Search symbols..."
+        clearLabel="Clear symbol search"
+        value={filter}
+        onChange={onFilterChange}
+        iconSize={15}
+        iconStyle={{ left: 11 }}
+        containerStyle={
+          isNarrowViewport
+            ? { flex: "1 1 100%", minWidth: 0, maxWidth: "100%" }
+            : { flexShrink: 1, minWidth: 160, maxWidth: 240 }
+        }
+      />
+
+      <div style={{ display: "flex", alignItems: "center", gap: 8, maxWidth: "100%" }}>
+        <button
+          type="button"
+          className="vibe-btn vibe-btn-primary"
+          onClick={onRefresh}
+          disabled={loading}
+          title="Re-fetch symbols and edges from database"
+        >
+          <RefreshCw size={15} className={loading ? "spin" : ""} aria-hidden="true" />
+          {loading ? "Syncing..." : "Sync Graph"}
+        </button>
+      </div>
+
+      <AgentRadarBadge
+        followAgent={followAgent}
+        onToggleFollow={onToggleFollowAgent}
+        lastAgentEvent={lastAgentEvent}
+      />
+
+      {/* GPU Hardware Acceleration Toggle (WebGL2 batch pipeline / Canvas2D fallback) */}
+      <ToggleButton
+        pressed={webGpuTurbo}
+        className={`vibe-btn ${webGpuTurbo ? "vibe-btn-primary" : "vibe-btn-ghost"}`}
+        onClick={() => onToggleWebGpuTurbo?.(!webGpuTurbo)}
+        title="Toggle WebGL2 / Hardware-Accelerated Batch Canvas (WebGPU experimental)"
+        style={{
+          padding: "0.25rem 0.625rem",
+          fontSize: "0.75rem",
+          borderColor: webGpuTurbo ? "rgba(99, 102, 241, 0.8)" : "var(--border-color)",
+          boxShadow: webGpuTurbo ? "0 0 10px rgba(99, 102, 241, 0.35)" : "none",
+        }}
+      >
+        <Sparkles
+          size={14}
+          aria-hidden="true"
+          style={{ color: webGpuTurbo ? "#818cf8" : "inherit" }}
+        />
+        <span>
+          {webGpuTurbo ? `⚡ GPU (${rendererMode.toUpperCase()}) ${liveFps} FPS` : "⚡ GPU Turbo"}
+        </span>
+      </ToggleButton>
+    </>
+  );
+
   return (
     <header className="vibe-header glass-panel">
       {/* Brand & Hierarchy Sidebar Toggle */}
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+      <div className="vibe-header-brand">
         {workspaceMode === "map" && (
           <IconButton
             ref={sidebarTriggerRef}
@@ -179,17 +253,18 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
           />
         )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
+        <div className="vibe-header-title-group">
           <Activity size={20} color="#6366f1" aria-hidden="true" />
           {workspaceMode === "map" ? (
             <h1
               style={{
                 margin: 0,
-                fontSize: "15px",
+                fontSize: "0.9375rem",
                 fontWeight: 700,
                 letterSpacing: "-0.02em",
                 display: "flex",
                 alignItems: "center",
+                flexWrap: "wrap",
                 gap: "8px",
               }}
             >
@@ -198,7 +273,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                 style={{
                   opacity: 0.5,
                   fontWeight: 400,
-                  fontSize: "12px",
+                  fontSize: "0.75rem",
                   borderLeft: "1px solid rgba(255,255,255,0.2)",
                   paddingLeft: "8px",
                 }}
@@ -210,11 +285,12 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
             <div
               style={{
                 margin: 0,
-                fontSize: "15px",
+                fontSize: "0.9375rem",
                 fontWeight: 700,
                 letterSpacing: "-0.02em",
                 display: "flex",
                 alignItems: "center",
+                flexWrap: "wrap",
                 gap: "8px",
               }}
             >
@@ -223,7 +299,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                 style={{
                   opacity: 0.5,
                   fontWeight: 400,
-                  fontSize: "12px",
+                  fontSize: "0.75rem",
                   borderLeft: "1px solid rgba(255,255,255,0.2)",
                   paddingLeft: "8px",
                 }}
@@ -282,22 +358,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                   </button>
 
                   {open && (
-                    <div
-                      {...panelProps}
-                      style={{
-                        position: "absolute",
-                        top: "100%",
-                        left: 0,
-                        marginTop: 6,
-                        background: "#0f172a",
-                        border: "1px solid rgba(255, 255, 255, 0.12)",
-                        borderRadius: 8,
-                        padding: "8px",
-                        width: 280,
-                        zIndex: 1000,
-                        boxShadow: "0 10px 25px rgba(0, 0, 0, 0.5)",
-                      }}
-                    >
+                    <div {...panelProps} className="vibe-header-project-dropdown">
                       <div
                         style={{
                           display: "flex",
@@ -413,7 +474,6 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
         activeId={workspaceMode}
         onChange={onWorkspaceModeChange}
         className="vibe-segmented-control"
-        style={{ flexShrink: 0 }}
         tabStyle={{ display: "flex", alignItems: "center", gap: 6 }}
         tabs={[
           {
@@ -449,7 +509,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
       {/* Map Room Specific Controls */}
       {workspaceMode === "map" && (
         <>
-          <ToggleGroup label="Map View Mode" style={{ flexShrink: 0 }}>
+          <ToggleGroup label="Map View Mode">
             <ToggleButton
               pressed={viewMode === "explorer"}
               className={`vibe-segment-btn ${viewMode === "explorer" ? "active" : ""}`}
@@ -474,9 +534,8 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
               className="vibe-btn"
               onClick={onResetToRoots}
               title="Reset canvas back to root entrypoints (main & endpoints)"
-              style={{ flexShrink: 0 }}
             >
-              <Sparkles size={14} color="#818cf8" />
+              <Sparkles size={14} color="#818cf8" aria-hidden="true" />
               Roots
             </button>
           )}
@@ -550,127 +609,98 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
         </div>
       )}
 
-      {/* Search Bar */}
-      {workspaceMode === "map" && (
-        <SearchInput
-          label="Search symbols"
-          placeholder="Search symbols..."
-          clearLabel="Clear symbol search"
-          value={filter}
-          onChange={onFilterChange}
-          iconSize={15}
-          iconStyle={{ left: 11 }}
-          containerStyle={{ flexShrink: 1, minWidth: 160, maxWidth: 240 }}
-        />
-      )}
+      {/* Secondary Map Room Tools: inline on desktop, grouped in Disclosure below 768px */}
+      {workspaceMode === "map" &&
+        (isNarrowViewport ? (
+          <Disclosure closeOnEscape>
+            {({ open, triggerProps, panelProps, containerProps }) => (
+              <div {...containerProps} className="vibe-header-tools-disclosure">
+                <button
+                  {...triggerProps}
+                  className={`vibe-btn ${open ? "vibe-btn-active" : ""}`}
+                  style={{ alignSelf: "flex-start" }}
+                >
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  <span>Map Tools</span>
+                  <ChevronDown
+                    size={13}
+                    aria-hidden="true"
+                    style={{
+                      transform: open ? "rotate(180deg)" : "none",
+                      transition: "transform 0.15s ease",
+                    }}
+                  />
+                </button>
+                {open && (
+                  <div {...panelProps} className="vibe-header-tools-panel">
+                    {secondaryMapTools}
+                  </div>
+                )}
+              </div>
+            )}
+          </Disclosure>
+        ) : (
+          secondaryMapTools
+        ))}
 
-      {/* Map Room Only: Sync Graph, Active Tracepath Pill & Follow AI Agent */}
-      {workspaceMode === "map" && (
-        <>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            <button
-              type="button"
-              className="vibe-btn vibe-btn-primary"
-              onClick={onRefresh}
-              disabled={loading}
-              title="Re-fetch symbols and edges from database"
-            >
-              <RefreshCw size={15} className={loading ? "spin" : ""} />
-              {loading ? "Syncing..." : "Sync Graph"}
-            </button>
-          </div>
-
-          {activeTrace?.found && (
-            <div
-              className="vibe-stat-chip"
+      {/* Active Tracepath Pill */}
+      {workspaceMode === "map" && activeTrace?.found && (
+        <div
+          className="vibe-stat-chip"
+          style={{
+            background: "rgba(99, 102, 241, 0.2)",
+            borderColor: "rgba(99, 102, 241, 0.45)",
+            color: "#e0e7ff",
+          }}
+        >
+          <span style={{ fontWeight: 600, color: "#818cf8" }}>Trace:</span>
+          {activeTrace.paths && activeTrace.paths.length > 1 && (
+            <span
+              className={
+                activeTrace.activeRouteIndex === 1
+                  ? "vibe-route-btn-active-2"
+                  : activeTrace.activeRouteIndex === 2
+                    ? "vibe-route-btn-active-3"
+                    : "vibe-route-btn-active-1"
+              }
               style={{
-                background: "rgba(99, 102, 241, 0.2)",
-                borderColor: "rgba(99, 102, 241, 0.45)",
-                color: "#e0e7ff",
-                flexShrink: 0,
+                fontSize: "0.625rem",
+                padding: "1px 5px",
+                borderRadius: 3,
               }}
             >
-              <span style={{ fontWeight: 600, color: "#818cf8" }}>Trace:</span>
-              {activeTrace.paths && activeTrace.paths.length > 1 && (
-                <span
-                  className={
-                    activeTrace.activeRouteIndex === 1
-                      ? "vibe-route-btn-active-2"
-                      : activeTrace.activeRouteIndex === 2
-                        ? "vibe-route-btn-active-3"
-                        : "vibe-route-btn-active-1"
-                  }
-                  style={{
-                    fontSize: "10px",
-                    padding: "1px 5px",
-                    borderRadius: 3,
-                  }}
-                >
-                  Route {(activeTrace.activeRouteIndex ?? 0) + 1}/{activeTrace.paths.length}
-                </span>
-              )}
-              <span>
-                {activeTrace.from_symbol} ➔ {activeTrace.to_symbol}
-              </span>
-              <span style={{ opacity: 0.7, fontSize: "11px" }}>
-                ({activeTrace.hops.length} hop{activeTrace.hops.length > 1 ? "s" : ""})
-              </span>
-              {onResetTrace && (
-                <IconButton
-                  label="Clear Trace (Return to Architecture Map)"
-                  onClick={onResetTrace}
-                  icon={<X size={12} />}
-                  style={{
-                    background: "rgba(255, 255, 255, 0.1)",
-                    border: "none",
-                    borderRadius: "var(--radius-sm)",
-                    color: "#fff",
-                    cursor: "pointer",
-                    padding: "2px 4px",
-                    display: "flex",
-                    alignItems: "center",
-                    marginLeft: 4,
-                  }}
-                />
-              )}
-            </div>
-          )}
-
-          <AgentRadarBadge
-            followAgent={followAgent}
-            onToggleFollow={onToggleFollowAgent}
-            lastAgentEvent={lastAgentEvent}
-          />
-
-          {/* GPU Hardware Acceleration Toggle (WebGL2 batch pipeline / Canvas2D fallback) */}
-          <ToggleButton
-            pressed={webGpuTurbo}
-            className={`vibe-btn ${webGpuTurbo ? "vibe-btn-primary" : "vibe-btn-ghost"}`}
-            onClick={() => onToggleWebGpuTurbo?.(!webGpuTurbo)}
-            title="Toggle WebGL2 / Hardware-Accelerated Batch Canvas (WebGPU experimental)"
-            style={{
-              padding: "4px 10px",
-              fontSize: "12px",
-              borderColor: webGpuTurbo ? "rgba(99, 102, 241, 0.8)" : "var(--border-color)",
-              boxShadow: webGpuTurbo ? "0 0 10px rgba(99, 102, 241, 0.35)" : "none",
-            }}
-          >
-            <Sparkles
-              size={14}
-              aria-hidden="true"
-              style={{ color: webGpuTurbo ? "#818cf8" : "inherit" }}
-            />
-            <span>
-              {webGpuTurbo
-                ? `⚡ GPU (${rendererMode.toUpperCase()}) ${liveFps} FPS`
-                : "⚡ GPU Turbo"}
+              Route {(activeTrace.activeRouteIndex ?? 0) + 1}/{activeTrace.paths.length}
             </span>
-          </ToggleButton>
-        </>
+          )}
+          <span style={{ overflowWrap: "anywhere" }}>
+            {activeTrace.from_symbol} ➔ {activeTrace.to_symbol}
+          </span>
+          <span style={{ opacity: 0.7, fontSize: "0.6875rem" }}>
+            ({activeTrace.hops.length} hop{activeTrace.hops.length > 1 ? "s" : ""})
+          </span>
+          {onResetTrace && (
+            <IconButton
+              label="Clear Trace (Return to Architecture Map)"
+              onClick={onResetTrace}
+              icon={<X size={12} />}
+              style={{
+                background: "rgba(255, 255, 255, 0.1)",
+                border: "none",
+                borderRadius: "var(--radius-sm)",
+                color: "#fff",
+                cursor: "pointer",
+                padding: "2px 4px",
+                display: "flex",
+                alignItems: "center",
+                marginLeft: 4,
+              }}
+            />
+          )}
+        </div>
       )}
 
       {/* Responsive Standardized Stats Chip */}
-      <div className="vibe-stat-chip" style={{ marginLeft: "auto", flexShrink: 0 }}>
+      <div className="vibe-stat-chip vibe-header-stats">
         <Layers size={14} style={{ color: "#6366f1" }} />
         <span>
           {visibleSymbols < totalSymbols && visibleSymbols > 0
