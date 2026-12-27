@@ -263,7 +263,7 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
                       fontSize: "11px",
                       borderRadius: 4,
                       background: "rgba(255, 255, 255, 0.08)",
-                      border: "1px solid rgba(255, 255, 255, 0.15)",
+                      border: "1px solid var(--border-control)",
                       color: "#f8fafc",
                     }}
                   />

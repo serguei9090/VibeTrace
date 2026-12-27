@@ -6,15 +6,27 @@
   --text-main: #f8fafc;
   --text-dim: #94a3b8;
   --text-muted: #8b9ab0;
+  --text-accent-indigo: #c7d2fe;
+  --text-accent-purple: #c084fc;
+  --accent-group-label: #a5b4fc;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-control: #708096;
+  --border-control-accent: #10b981;
   --border-color: var(--border-subtle);
   --border-hover: rgba(99, 102, 241, 0.4);
   --primary: #6366f1;
   --primary-hover: #4f46e5;
-  --accent-class: #a855f7;
-  --accent-interface: #10b981;
-  --accent-func: #6366f1;
+  --btn-primary-start: #4f46e5;
+  --btn-primary-end: #7e22ce;
+  --btn-inspect-hover-bg: #047857;
+  --btn-callees-hover-bg: #0369a1;
+  --node-dimmed-bg: #11131d;
+  --node-dimmed-border: #475569;
+  --node-dimmed-text: #cbd5e1;
+  --node-dimmed-subtext: #94a3b8;
+  --accent-class: #c084fc;
+  --accent-interface: #34d399;
+  --accent-func: #a5b4fc;
   --accent-module: #38bdf8;
   --glow-indigo: rgba(99, 102, 241, 0.3);
 
@@ -461,7 +473,7 @@ body {
 }
 
 .node-inspect-btn:hover {
-  background: #059669;
+  background: var(--btn-inspect-hover-bg);
   border-color: #34d399;
   color: #fff;
   transform: translateY(-1px);
@@ -493,7 +505,7 @@ body {
 .drawer-connection-toggle-btn {
   align-self: flex-start;
   background: transparent;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  border: 1px solid var(--border-control);
   color: #94a3b8;
   border-radius: 4px;
   padding: 2px 8px;
@@ -505,7 +517,7 @@ body {
 
 .drawer-connection-toggle-btn:hover {
   color: #e2e8f0;
-  border-color: rgba(148, 163, 184, 0.5);
+  border-color: var(--text-dim);
   background: rgba(255, 255, 255, 0.05);
 }
 
@@ -542,7 +554,7 @@ body {
 }
 
 .node-expand-callees:hover {
-  background: #0284c7;
+  background: var(--btn-callees-hover-bg);
   border-color: #38bdf8;
   color: #fff;
 }
@@ -813,7 +825,7 @@ body {
   left: 10px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--primary);
+  color: var(--accent-group-label);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   background: var(--bg-dark);

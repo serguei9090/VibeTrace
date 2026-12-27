@@ -21,6 +21,8 @@ import {
   Disclosure,
   IconButton,
   SearchInput,
+  StatusBadge,
+  SymbolKindBadge,
   ToggleButton,
   ToggleGroup,
 } from "../../../components/ui";
@@ -293,7 +295,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                         border: "1px solid rgba(255, 255, 255, 0.12)",
                         borderRadius: 8,
                         padding: "8px",
-                        width: 280,
+                        width: 310,
                         zIndex: 1000,
                         boxShadow: "0 10px 25px rgba(0, 0, 0, 0.5)",
                       }}
@@ -350,17 +352,10 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                                 alignItems: "center",
                                 gap: 6,
                                 overflow: "hidden",
+                                minWidth: 0,
                               }}
                             >
-                              <span
-                                style={{
-                                  width: 6,
-                                  height: 6,
-                                  borderRadius: "50%",
-                                  background: m.exists ? "#34d399" : "#f87171",
-                                  flexShrink: 0,
-                                }}
-                              />
+                              <StatusBadge status={m.exists ? "available" : "missing"} />
                               <span
                                 style={{
                                   fontWeight: 600,
@@ -502,15 +497,11 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
         >
           {breadcrumbs.map((crumb, idx) => {
             const isLast = idx === breadcrumbs.length - 1;
-            const dotColor =
-              crumb.kind === "endpoint"
-                ? "#f59e0b"
-                : crumb.kind === "class"
-                  ? "#c084fc"
-                  : "#818cf8";
             return (
               <React.Fragment key={crumb.id}>
-                {idx > 0 && <ChevronRight size={11} color="rgba(255, 255, 255, 0.3)" />}
+                {idx > 0 && (
+                  <ChevronRight size={11} color="rgba(255, 255, 255, 0.3)" aria-hidden="true" />
+                )}
                 <button
                   type="button"
                   onClick={() => onFocusNode?.(crumb.id)}
@@ -526,22 +517,14 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                     gap: "4px",
                     fontSize: "10.5px",
                     fontWeight: isLast ? 600 : 400,
-                    maxWidth: "110px",
+                    maxWidth: "130px",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
                   }}
                   title={`Focus ${crumb.qualified_name || crumb.name}`}
                 >
-                  <span
-                    style={{
-                      width: 5,
-                      height: 5,
-                      borderRadius: "50%",
-                      background: dotColor,
-                      flexShrink: 0,
-                    }}
-                  />
+                  <SymbolKindBadge kind={crumb.kind} size="xs" />
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{crumb.name}</span>
                 </button>
               </React.Fragment>

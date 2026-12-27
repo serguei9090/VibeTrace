@@ -43,9 +43,10 @@ export function ProgressBar({
       aria-valuetext={valueText}
       className={className}
       style={{
-        height: 6,
-        borderRadius: 3,
+        height: 8,
+        borderRadius: 4,
         background: "rgba(255, 255, 255, 0.08)",
+        border: "1px solid var(--border-control)",
         overflow: "hidden",
         ...trackStyle,
       }}

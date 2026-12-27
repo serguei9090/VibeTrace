@@ -551,7 +551,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                                 ? "rgba(255,255,255,0.06)"
                                 : "rgba(99, 102, 241, 0.25)",
                               border: "none",
-                              color: isRevealed ? "#94a3b8" : "#818cf8",
+                              color: isRevealed ? "#94a3b8" : "var(--text-accent-indigo, #c7d2fe)",
                               borderRadius: "3px",
                               padding: "2px 6px",
                               fontSize: "10px",

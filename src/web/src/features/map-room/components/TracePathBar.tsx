@@ -297,7 +297,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
                     padding: "0 8px",
                     height: "var(--control-height-sm)",
                     background: "rgba(16, 185, 129, 0.1)",
-                    borderColor: "rgba(16, 185, 129, 0.3)",
+                    borderColor: "var(--border-control-accent, #10b981)",
                     color: "#6ee7b7",
                     cursor: "pointer",
                     maxWidth: 160,

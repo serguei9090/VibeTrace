@@ -2,6 +2,7 @@ import { Handle, Position } from "@xyflow/react";
 import { ArrowDownRight, ArrowUpRight, Code2, Globe, Lock } from "lucide-react";
 import type React from "react";
 import { memo } from "react";
+import { getSymbolKindMeta } from "../../../../components/ui";
 import type { VibeNodeData } from "../../types";
 
 export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData }) => {
@@ -18,22 +19,7 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
         ? data.decorators
         : [];
 
-  const KIND_COLOR_MAP: Record<string, { accent: string; glow: string }> = {
-    endpoint: { accent: "#f59e0b", glow: "rgba(245, 158, 11, 0.4)" },
-    class: { accent: "#c084fc", glow: "rgba(192, 132, 252, 0.4)" },
-    interface: { accent: "#34d399", glow: "rgba(52, 211, 153, 0.4)" },
-    trait: { accent: "#34d399", glow: "rgba(52, 211, 153, 0.4)" },
-    struct: { accent: "#06b6d4", glow: "rgba(6, 182, 212, 0.4)" },
-    impl: { accent: "#a855f7", glow: "rgba(168, 85, 247, 0.4)" },
-    enum: { accent: "#fb923c", glow: "rgba(251, 146, 60, 0.4)" },
-    variable: { accent: "#94a3b8", glow: "rgba(148, 163, 184, 0.4)" },
-    module: { accent: "#38bdf8", glow: "rgba(56, 189, 248, 0.4)" },
-  };
-
-  const kindTheme = KIND_COLOR_MAP[data.kind || ""] || {
-    accent: "#818cf8",
-    glow: "rgba(129, 140, 248, 0.4)",
-  };
+  const kindTheme = getSymbolKindMeta(data.kind);
   let accentColor = kindTheme.accent;
   let glowColor = kindTheme.glow;
 
@@ -42,39 +28,56 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
     glowColor = "rgba(248, 113, 113, 0.4)";
   }
 
-  const bgGradient = isHighlighted
-    ? "linear-gradient(135deg, rgba(35, 39, 64, 0.98) 0%, rgba(22, 25, 42, 0.98) 100%)"
-    : "linear-gradient(135deg, rgba(23, 26, 40, 0.95) 0%, rgba(14, 16, 26, 0.95) 100%)";
+  const bgGradient = isDimmed
+    ? "var(--node-dimmed-bg, #11131d)"
+    : isHighlighted
+      ? "linear-gradient(135deg, rgba(35, 39, 64, 0.98) 0%, rgba(22, 25, 42, 0.98) 100%)"
+      : "linear-gradient(135deg, rgba(23, 26, 40, 0.95) 0%, rgba(14, 16, 26, 0.95) 100%)";
+
+  const borderSideColor = isDimmed
+    ? "var(--node-dimmed-border, #475569)"
+    : isHighlighted
+      ? accentColor
+      : "rgba(255, 255, 255, 0.08)";
+  const borderStyle = isDimmed ? "dashed" : "solid";
 
   const cardStyle: React.CSSProperties = {
     background: bgGradient,
-    borderLeft: `4px solid ${accentColor}`,
-    borderTop: isHighlighted ? `1px solid ${accentColor}` : "1px solid rgba(255, 255, 255, 0.08)",
-    borderRight: isHighlighted ? `1px solid ${accentColor}` : "1px solid rgba(255, 255, 255, 0.08)",
-    borderBottom: isHighlighted
-      ? `1px solid ${accentColor}`
-      : "1px solid rgba(255, 255, 255, 0.08)",
-    boxShadow: isHighlighted
-      ? `0 0 24px ${glowColor}, 0 8px 32px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.15)`
-      : "0 4px 16px -2px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06)",
-    opacity: isDimmed ? 0.45 : 1,
-    transition: "opacity 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease",
+    borderLeft: isDimmed
+      ? "4px solid var(--node-dimmed-border, #475569)"
+      : `4px solid ${accentColor}`,
+    borderTop: `1px ${borderStyle} ${borderSideColor}`,
+    borderRight: `1px ${borderStyle} ${borderSideColor}`,
+    borderBottom: `1px ${borderStyle} ${borderSideColor}`,
+    boxShadow: isDimmed
+      ? "none"
+      : isHighlighted
+        ? `0 0 24px ${glowColor}, 0 8px 32px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.15)`
+        : "0 4px 16px -2px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06)",
+    transition: "background 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease",
   };
 
   return (
-    <div className="vibe-node" style={cardStyle}>
+    <div
+      className={isDimmed ? "vibe-node is-dimmed" : "vibe-node"}
+      data-dimmed={isDimmed ? "true" : undefined}
+      style={cardStyle}
+    >
       <Handle
         type="target"
         position={isTraceMode ? Position.Left : Position.Top}
         style={{
-          background: accentColor,
+          background: isDimmed ? "var(--node-dimmed-border, #475569)" : accentColor,
           width: 8,
           height: 8,
           border: "2px solid #090a10",
         }}
       />
       <div className="node-header">
-        <div className="node-type" style={{ color: accentColor }}>
+        <div
+          className="node-type"
+          style={{ color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : accentColor }}
+        >
           {isPrivate ? (
             <Lock size={11} aria-hidden="true" style={{ marginRight: 4 }} />
           ) : (
@@ -143,7 +146,7 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
       </div>
       <div
         className="node-name"
-        style={{ color: "#f8fafc" }}
+        style={{ color: isDimmed ? "var(--node-dimmed-text, #cbd5e1)" : "#f8fafc" }}
         title={String(data.qualified_name || data.label)}
       >
         {data.qualified_name || data.label}
@@ -153,7 +156,7 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
           style={{
             marginTop: 6,
             fontSize: "10px",
-            color: "#94a3b8",
+            color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : "#94a3b8",
             fontFamily: "JetBrains Mono, monospace",
             background: "rgba(0, 0, 0, 0.25)",
             padding: "3px 6px",
@@ -224,7 +227,7 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
         type="source"
         position={isTraceMode ? Position.Right : Position.Bottom}
         style={{
-          background: accentColor,
+          background: isDimmed ? "var(--node-dimmed-border, #475569)" : accentColor,
           width: 8,
           height: 8,
           border: "2px solid #090a10",
