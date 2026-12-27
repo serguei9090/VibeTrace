@@ -16,7 +16,7 @@ pre-commit:
       run: uv run pyright
     web-lint:
       glob: "{src/web,extensions/vscode}/**/*.{ts,tsx,js,json,css}"
-      run: biome check --write {staged_files}
+      run: src/web/node_modules/.bin/biome check --write {staged_files}
       stage_fixed: true
     rust-format:
       glob: "crates/**/*.rs"
