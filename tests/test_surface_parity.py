@@ -218,6 +218,10 @@ CLI_ONLY_COMMANDS: set[str] = {
 REST_ONLY_ROUTES: set[str] = {
     # Map Room Web UI & WebSocket routes
     "GET /",
+    "GET /auth/bootstrap",
+    "GET /api/auth/session",
+    "POST /api/auth/session",
+    "DELETE /api/auth/session",
     "GET /api/graph",
     "GET /api/node/{node_id}/neighbors",
     "GET /api/reachable",
