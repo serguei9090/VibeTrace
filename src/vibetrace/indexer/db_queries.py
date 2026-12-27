@@ -296,52 +296,63 @@ class DBQueriesMixin(DBBatchQueriesMixin):
         max_depth: int = 6,
         allowed_relations: list[str] | tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]] | None:
-        """Find shortest execution path using native SQLite recursive CTE query."""
-        if start_id == target_id:
-            node = self.get_node(start_id)
-            return [node] if node else None
+        """Find shortest execution path via visited-set batched BFS (replaces recursive CTE)."""
+        with self.connection_scope():
+            if start_id == target_id:
+                node = self.get_node(start_id)
+                return [node] if node else None
 
-        # Orphan protection: verify start and target exist in nodes table
-        if not self.get_node(start_id) or not self.get_node(target_id):
-            return None
-
-        rel_filter = ""
-        params: list[Any] = [start_id, start_id]
-        if allowed_relations:
-            placeholders = ",".join("?" for _ in allowed_relations)
-            rel_filter = f" AND e.relation_type IN ({placeholders})"
-
-        sql = f"""
-        WITH RECURSIVE path_cte(current_id, depth, path_str) AS (
-            SELECT ? AS current_id, 0 AS depth, ? AS path_str
-            UNION ALL
-            SELECT e.to_node_id, p.depth + 1,
-                   p.path_str || char(31) || e.to_node_id
-            FROM edges e
-            JOIN path_cte p ON e.from_node_id = p.current_id
-            JOIN nodes n ON e.to_node_id = n.id
-            WHERE p.depth < ?
-              AND instr(
-                  char(31) || p.path_str || char(31),
-                  char(31) || e.to_node_id || char(31)
-              ) = 0{rel_filter}
-        )
-        SELECT path_str FROM path_cte
-        WHERE current_id = ?
-        ORDER BY depth ASC
-        LIMIT 1
-        """
-        params.append(max_depth)
-        if allowed_relations:
-            params.extend(allowed_relations)
-        params.append(target_id)
-
-        with self._get_conn() as conn:
-            cursor = conn.execute(sql, tuple(params))
-            row = cursor.fetchone()
-            if not row:
+            if max_depth <= 0:
                 return None
-            path_ids = str(row[0]).split("\x1f")
+
+            # Orphan protection: verify start and target exist in nodes table
+            endpoints = self.get_nodes_by_ids([start_id, target_id])
+            if start_id not in endpoints or target_id not in endpoints:
+                return None
+
+            visited: set[str] = {start_id}
+            parent: dict[str, str] = {}
+            frontier: list[str] = [start_id]
+            found = False
+
+            for _ in range(max_depth):
+                if not frontier:
+                    break
+                neighbors_by_src = self.get_neighbors_batch(
+                    frontier,
+                    direction="down",
+                    relation_types=allowed_relations,
+                )
+                next_frontier: list[str] = []
+                for src_id in frontier:
+                    for neighbor in neighbors_by_src.get(src_id, ()):
+                        nid = neighbor["neighbor_id"]
+                        if nid in visited:
+                            continue
+                        visited.add(nid)
+                        parent[nid] = src_id
+                        if nid == target_id:
+                            found = True
+                            break
+                        next_frontier.append(nid)
+                    if found:
+                        break
+                if found:
+                    break
+                frontier = next_frontier
+
+            if not found:
+                return None
+
+            path_ids: list[str] = []
+            curr: str | None = target_id
+            while curr is not None:
+                path_ids.append(curr)
+                if curr == start_id:
+                    break
+                curr = parent.get(curr)
+            path_ids.reverse()
+
             nodes_by_id = self.get_nodes_by_ids(path_ids)
             if len(nodes_by_id) != len(path_ids):
                 return None
