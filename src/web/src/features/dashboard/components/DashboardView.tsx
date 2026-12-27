@@ -1,9 +1,11 @@
 import axios from "axios";
 import {
-  CheckCircle2,
+  AlertCircle,
+  AlertTriangle,
   GitFork,
   PhoneCall,
   RefreshCw,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   TestTube2,
@@ -28,7 +30,38 @@ interface DashboardViewProps {
   onSwitchToMapAndFocus: (nodeId: string) => void;
 }
 
+type ReviewFetchStatus = "loading" | "ready" | "error" | "stale_error";
+
 const reviewCache = new Map<string, UnifiedReviewReportUI>();
+
+function formatReviewFetchError(err: unknown): string {
+  if (axios.isAxiosError(err)) {
+    if (err.response) {
+      const status = err.response.status;
+      const statusText = err.response.statusText?.trim();
+      const statusLabel = statusText ? `${status} ${statusText}` : `${status}`;
+      if (status >= 500) {
+        return `Could not reach the review API (${statusLabel}).`;
+      }
+      const rawDetail =
+        typeof err.response.data === "object" &&
+        err.response.data !== null &&
+        "detail" in err.response.data &&
+        typeof (err.response.data as { detail?: unknown }).detail === "string"
+          ? (err.response.data as { detail: string }).detail
+          : null;
+      const cleanDetail = rawDetail?.split(/\r?\n/)[0]?.trim().slice(0, 140);
+      if (cleanDetail && !cleanDetail.includes("Traceback")) {
+        return `Quality Gate review request failed (${statusLabel}): ${cleanDetail}`;
+      }
+      return `Quality Gate review request failed (${statusLabel}).`;
+    }
+    if (err.request) {
+      return "Could not reach the review API. Check that the VibeTrace backend is running and try again.";
+    }
+  }
+  return "Could not complete the Quality Gate scan. Please try again.";
+}
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   apiUrl,
@@ -42,6 +75,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [report, setReport] = useState<UnifiedReviewReportUI | null>(
     () => reviewCache.get("changed:false") || null
   );
+  const [fetchStatus, setFetchStatus] = useState<ReviewFetchStatus>(() =>
+    reviewCache.has("changed:false") ? "ready" : "loading"
+  );
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const reportRef = useRef<UnifiedReviewReportUI | null>(report);
   const fetchSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -51,13 +89,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       abortRef.current?.abort();
       const cacheKey = `${targetScope}:${includeDeps}`;
       if (!force && reviewCache.has(cacheKey)) {
-        setReport(reviewCache.get(cacheKey) || null);
+        const cached = reviewCache.get(cacheKey) || null;
+        reportRef.current = cached;
+        setReport(cached);
+        setFetchError(null);
+        setFetchStatus(cached ? "ready" : "loading");
         setLoading(false);
         return;
       }
       const controller = new AbortController();
       abortRef.current = controller;
       setLoading(true);
+      setFetchError(null);
+      if (!reportRef.current) {
+        setFetchStatus("loading");
+      } else {
+        setFetchStatus("ready");
+      }
       try {
         const revRes = await axios.get<UnifiedReviewReportUI>(`${apiUrl}/api/review`, {
           params: { scope: targetScope, check_dependencies: includeDeps },
@@ -65,10 +113,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         });
         if (seq !== fetchSeqRef.current) return;
         reviewCache.set(cacheKey, revRes.data);
+        reportRef.current = revRes.data;
         setReport(revRes.data);
+        setFetchError(null);
+        setFetchStatus("ready");
       } catch (err) {
         if (axios.isCancel(err) || seq !== fetchSeqRef.current) return;
-        // keep last report if offline
+        const message = formatReviewFetchError(err);
+        setFetchError(message);
+        setFetchStatus(reportRef.current ? "stale_error" : "error");
       } finally {
         if (seq === fetchSeqRef.current) {
           setLoading(false);
@@ -86,6 +139,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [scope, checkDeps, fetchReview]);
 
   const handleInspectOnMap = async (sym: string, filePath?: string) => {
+    setActionError(null);
     const match =
       rawNodes.find(
         (n) =>
@@ -113,7 +167,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         }
       }
     } catch {
-      // ignore if offline
+      setActionError(
+        `Could not look up "${sym}" on the architecture map. Please check your connection and try again.`
+      );
     }
   };
 
@@ -160,10 +216,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const isInitialLoading = !report && fetchStatus === "loading";
+  const isInitialError = !report && fetchStatus === "error";
+  const isStaleError = Boolean(report) && fetchStatus === "stale_error";
+
   const cg = report?.coverage_gate;
-  const covPct = cg?.effective_coverage_pct ?? 100;
   const covThreshold = cg?.threshold_pct ?? 80;
-  const covOk = covPct >= covThreshold;
+  const isCovNA =
+    Boolean(report) &&
+    (cg?.effective_coverage_pct === null ||
+      cg?.effective_coverage_pct === undefined ||
+      cg?.status === "N/A");
+  const covPct =
+    !isCovNA && typeof cg?.effective_coverage_pct === "number" ? cg.effective_coverage_pct : null;
+  const covOk = covPct !== null && covPct >= covThreshold;
   const secIssueCount =
     (report?.unapproved_security_count || 0) + (report?.modified_security_count || 0);
   const splitIssueCount = (report?.new_splits_count || 0) + (report?.modified_splits_count || 0);
@@ -172,6 +238,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     report?.all_security_findings || report?.security_findings || [];
   const totalSplits = report?.total_splits_count ?? allSplits.length;
   const approvedSplits = report?.approved_splits_count ?? totalSplits - splitIssueCount;
+  const coverageSourceLabel =
+    cg?.coverage_source === "ast_call_graph"
+      ? "AST Call-Graph Reachability"
+      : cg?.coverage_source || "AST Call-Graph";
 
   return (
     <main
@@ -229,34 +299,98 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            {report?.passed ? (
-              <ShieldCheck size={24} color="#34d399" />
+            {isInitialLoading ? (
+              <div
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 8,
+                  background: "rgba(148, 163, 184, 0.12)",
+                  border: "1px solid rgba(148, 163, 184, 0.25)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <RefreshCw size={16} color="#94a3b8" className="spin" aria-hidden="true" />
+              </div>
+            ) : isInitialError ? (
+              <div
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 8,
+                  background: "rgba(249, 115, 22, 0.12)",
+                  border: "1px solid rgba(249, 115, 22, 0.25)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <ShieldAlert size={18} color="#fb923c" aria-hidden="true" />
+              </div>
+            ) : report?.passed ? (
+              <ShieldCheck size={24} color="#34d399" aria-hidden="true" />
             ) : (
-              <ShieldAlert size={24} color="#f97316" />
+              <ShieldAlert size={24} color="#f97316" aria-hidden="true" />
             )}
             <div>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                 <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
                   Unified AI Quality Gate
                 </h1>
-                {report && (
+                {isInitialLoading ? (
                   <span
                     style={{
                       fontSize: 11,
                       fontWeight: 700,
                       padding: "2px 8px",
                       borderRadius: 4,
-                      background: report.passed
-                        ? "rgba(16, 185, 129, 0.2)"
-                        : "rgba(249, 115, 22, 0.2)",
-                      color: report.passed ? "#6ee7b7" : "#fdba74",
-                      border: `1px solid ${
-                        report.passed ? "rgba(16, 185, 129, 0.4)" : "rgba(249, 115, 22, 0.4)"
-                      }`,
+                      background: "rgba(148, 163, 184, 0.14)",
+                      color: "#cbd5e1",
+                      border: "1px solid rgba(148, 163, 184, 0.3)",
+                      letterSpacing: "0.04em",
                     }}
                   >
-                    {report.passed ? "PASS — READY TO COMMIT" : "ACTION REQUIRED"}
+                    SCANNING
                   </span>
+                ) : isInitialError ? (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: "2px 8px",
+                      borderRadius: 4,
+                      background: "rgba(244, 63, 94, 0.15)",
+                      color: "#fda4af",
+                      border: "1px solid rgba(244, 63, 94, 0.3)",
+                      letterSpacing: "0.04em",
+                    }}
+                  >
+                    SCAN FAILED
+                  </span>
+                ) : (
+                  report && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: "2px 8px",
+                        borderRadius: 4,
+                        background: report.passed
+                          ? "rgba(16, 185, 129, 0.2)"
+                          : "rgba(249, 115, 22, 0.2)",
+                        color: report.passed ? "#6ee7b7" : "#fdba74",
+                        border: `1px solid ${
+                          report.passed ? "rgba(16, 185, 129, 0.4)" : "rgba(249, 115, 22, 0.4)"
+                        }`,
+                      }}
+                    >
+                      {report.passed ? "PASS — READY TO COMMIT" : "ACTION REQUIRED"}
+                    </span>
+                  )
                 )}
               </div>
               <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2 }}>
@@ -313,11 +447,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => fetchReview(scope, checkDeps, true)}
               disabled={loading}
             >
-              <RefreshCw size={14} className={loading ? "spin" : ""} />
+              <RefreshCw size={14} className={loading ? "spin" : ""} aria-hidden="true" />
               {loading ? "Scanning..." : "Re-run Gate"}
             </button>
           </div>
         </div>
+
+        {/* Stale-data warning banner when a refresh fails after a previous scan succeeded */}
+        {isStaleError && (
+          <StatusRegion
+            politeness="assertive"
+            style={{
+              padding: "10px 14px",
+              borderRadius: 8,
+              background: "rgba(245, 158, 11, 0.14)",
+              border: "1px solid rgba(245, 158, 11, 0.4)",
+              color: "#fde68a",
+              fontSize: 12.5,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <AlertTriangle size={16} color="#fbbf24" aria-hidden="true" />
+              <span>
+                Showing previous scan results — refresh failed:{" "}
+                {fetchError || "Could not reach the review API."}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="vibe-btn vibe-btn-sm"
+              onClick={() => fetchReview(scope, checkDeps, true)}
+              disabled={loading}
+            >
+              <RefreshCw size={12} className={loading ? "spin" : ""} aria-hidden="true" />
+              Retry
+            </button>
+          </StatusRegion>
+        )}
 
         {/* 4 Executive KPI Cards */}
         <div
@@ -340,21 +511,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               }}
             >
               <span>SECURITY, IaC & GIT SECRETS</span>
-              <ShieldCheck size={15} color={secIssueCount === 0 ? "#34d399" : "#f87171"} />
+              {report ? (
+                <ShieldCheck
+                  size={15}
+                  color={secIssueCount === 0 ? "#34d399" : "#f87171"}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Shield size={15} color="#64748b" aria-hidden="true" />
+              )}
             </div>
-            <div
-              style={{
-                fontSize: 22,
-                fontWeight: 700,
-                color: secIssueCount === 0 ? "#6ee7b7" : "#f87171",
-              }}
-            >
-              {secIssueCount === 0 ? "0 Unapproved" : `${secIssueCount} Actionable`}
-            </div>
-            <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-              {report?.total_security_count ?? allSecurityFindings.length} total findings tracked in{" "}
-              <code>.vibetrace/security.toml</code>
-            </div>
+            {report ? (
+              <>
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 700,
+                    color: secIssueCount === 0 ? "#6ee7b7" : "#f87171",
+                  }}
+                >
+                  {secIssueCount === 0 ? "0 Unapproved" : `${secIssueCount} Actionable`}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
+                  {report.total_security_count ?? allSecurityFindings.length} total findings tracked
+                  in <code>.vibetrace/security.toml</code>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#94a3b8" }}>
+                  {isInitialError ? "Unavailable" : "—"}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
+                  {isInitialError ? "Waiting for a successful scan" : "Scanning repository..."}
+                </div>
+              </>
+            )}
           </div>
 
           {/* Card 2: Architectural Split Integrity */}
@@ -370,22 +562,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               }}
             >
               <span>ARCHITECTURAL SPLITS</span>
-              <GitFork size={15} color={splitIssueCount === 0 ? "#a78bfa" : "#fdba74"} />
+              <GitFork
+                size={15}
+                color={!report ? "#64748b" : splitIssueCount === 0 ? "#a78bfa" : "#fdba74"}
+                aria-hidden="true"
+              />
             </div>
-            <div
-              style={{
-                fontSize: 22,
-                fontWeight: 700,
-                color: splitIssueCount === 0 ? "#6ee7b7" : "#fdba74",
-              }}
-            >
-              {splitIssueCount === 0
-                ? `${approvedSplits} Verified`
-                : `${splitIssueCount} Tripwires`}
-            </div>
-            <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-              {totalSplits} multi-route bifurcations hashed in <code>.vibetrace/splits.toml</code>
-            </div>
+            {report ? (
+              <>
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 700,
+                    color: splitIssueCount === 0 ? "#6ee7b7" : "#fdba74",
+                  }}
+                >
+                  {splitIssueCount === 0
+                    ? `${approvedSplits} Verified`
+                    : `${splitIssueCount} Tripwires`}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
+                  {totalSplits} multi-route bifurcations hashed in{" "}
+                  <code>.vibetrace/splits.toml</code>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#94a3b8" }}>
+                  {isInitialError ? "Unavailable" : "—"}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
+                  {isInitialError ? "Waiting for a successful scan" : "Scanning repository..."}
+                </div>
+              </>
+            )}
           </div>
 
           {/* Card 3: Test Coverage Quality Gate (80%) */}
@@ -401,31 +611,81 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               }}
             >
               <span>TEST COVERAGE GATE ({covThreshold}%)</span>
-              <TestTube2 size={15} color={covOk ? "#34d399" : "#fbbf24"} />
+              <TestTube2
+                size={15}
+                color={!report || isCovNA ? "#64748b" : covOk ? "#34d399" : "#fbbf24"}
+                aria-hidden="true"
+              />
             </div>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-              <span
-                style={{
-                  fontSize: 22,
-                  fontWeight: 700,
-                  color: covOk ? "#6ee7b7" : "#fbbf24",
-                }}
-              >
-                {covPct}%
-              </span>
-              <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
-                ({cg?.tested_symbols_count ?? 0} / {cg?.total_target_symbols ?? 0} symbols tested)
-              </span>
-            </div>
-            <ProgressBar
-              value={covPct}
-              min={0}
-              max={100}
-              label={`Test coverage gate (threshold ${covThreshold}%)`}
-              valueText={`${covPct}% (${cg?.tested_symbols_count ?? 0} of ${cg?.total_target_symbols ?? 0} symbols tested)`}
-              fillColor={covOk ? "#10b981" : "#f59e0b"}
-              trackStyle={{ marginTop: 8 }}
-            />
+            {!report ? (
+              <>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+                  <span style={{ fontSize: 22, fontWeight: 700, color: "#94a3b8" }}>
+                    {isInitialError ? "N/A" : "—"}
+                  </span>
+                  <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
+                    {isInitialError ? "(No scan data)" : "(Scanning...)"}
+                  </span>
+                </div>
+                <ProgressBar
+                  value={0}
+                  min={0}
+                  max={100}
+                  label={`Test coverage gate (threshold ${covThreshold}%)`}
+                  valueText={
+                    isInitialError ? "Coverage unavailable (no scan data)" : "Scanning coverage"
+                  }
+                  fillColor="#475569"
+                  trackStyle={{ marginTop: 8 }}
+                />
+              </>
+            ) : isCovNA ? (
+              <>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+                  <span style={{ fontSize: 22, fontWeight: 700, color: "#94a3b8" }}>N/A</span>
+                  <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
+                    ({cg?.tested_symbols_count ?? 0} / {cg?.total_target_symbols ?? 0} symbols in
+                    scope)
+                  </span>
+                </div>
+                <ProgressBar
+                  value={0}
+                  min={0}
+                  max={100}
+                  label={`Test coverage gate (threshold ${covThreshold}%)`}
+                  valueText={`N/A (${cg?.tested_symbols_count ?? 0} / ${cg?.total_target_symbols ?? 0} symbols in scope)`}
+                  fillColor="#475569"
+                  trackStyle={{ marginTop: 8 }}
+                />
+              </>
+            ) : (
+              <>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+                  <span
+                    style={{
+                      fontSize: 22,
+                      fontWeight: 700,
+                      color: covOk ? "#6ee7b7" : "#fbbf24",
+                    }}
+                  >
+                    {covPct}%
+                  </span>
+                  <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
+                    ({cg?.tested_symbols_count ?? 0} / {cg?.total_target_symbols ?? 0} symbols
+                    tested)
+                  </span>
+                </div>
+                <ProgressBar
+                  value={covPct ?? 0}
+                  min={0}
+                  max={100}
+                  label={`Test coverage gate (threshold ${covThreshold}%)`}
+                  valueText={`${covPct}% (${cg?.tested_symbols_count ?? 0} of ${cg?.total_target_symbols ?? 0} symbols tested)`}
+                  fillColor={covOk ? "#10b981" : "#f59e0b"}
+                  trackStyle={{ marginTop: 8 }}
+                />
+              </>
+            )}
           </div>
 
           {/* Card 4: Caller Guard & Blast Radius */}
@@ -441,23 +701,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               }}
             >
               <span>CALLER GUARD & BLAST RADIUS</span>
-              <PhoneCall size={15} color="#38bdf8" />
+              <PhoneCall size={15} color={report ? "#38bdf8" : "#64748b"} aria-hidden="true" />
             </div>
-            <div style={{ fontSize: 22, fontWeight: 700, color: "#e0f2fe" }}>
-              {report?.modified_symbols_with_callers ?? 0} Active Callers
-            </div>
-            <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-              Source:{" "}
-              <code>
-                {cg?.coverage_source === "ast_call_graph"
-                  ? "AST Call-Graph Reachability"
-                  : cg?.coverage_source || "AST Call-Graph"}
-              </code>
-            </div>
+            {report ? (
+              <>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#e0f2fe" }}>
+                  {report.modified_symbols_with_callers ?? 0} Active Callers
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
+                  Source: <code>{coverageSourceLabel}</code>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#94a3b8" }}>
+                  {isInitialError ? "Unavailable" : "—"}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
+                  Source: <code>AST Call-Graph</code>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Interactive Triage Tables */}
+        {/* Interactive Triage Tables / Error Recovery / Initial Loading */}
         {report ? (
           <DashboardTriageTables
             report={report}
@@ -468,6 +736,89 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onApproveSecurity={handleApproveSecurity}
             onInspectSymbolOnMap={handleInspectOnMap}
           />
+        ) : isInitialError ? (
+          <StatusRegion
+            politeness="assertive"
+            className="glass-panel"
+            style={{
+              flex: 1,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 32,
+            }}
+          >
+            <div
+              style={{
+                maxWidth: 440,
+                width: "100%",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                textAlign: "center",
+                gap: 14,
+              }}
+            >
+              <div
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: "50%",
+                  background: "rgba(244, 63, 94, 0.1)",
+                  border: "1px solid rgba(244, 63, 94, 0.25)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <AlertCircle size={20} color="#fb7185" aria-hidden="true" />
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: "#f8fafc" }}>
+                  Quality Gate scan failed
+                </h2>
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: 12.5,
+                    color: "var(--text-dim)",
+                    lineHeight: 1.55,
+                  }}
+                >
+                  {fetchError || "Could not reach the review API."}
+                  <br />
+                  Previous scan results are not available for this scope.
+                </p>
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 10,
+                  marginTop: 4,
+                  flexWrap: "wrap",
+                }}
+              >
+                <button
+                  type="button"
+                  className="vibe-btn vibe-btn-primary"
+                  onClick={() => fetchReview(scope, checkDeps, true)}
+                  disabled={loading}
+                >
+                  Retry Scan
+                </button>
+                <button
+                  type="button"
+                  className="vibe-btn"
+                  onClick={() => setScope(scope === "changed" ? "full" : "changed")}
+                  disabled={loading}
+                >
+                  {scope === "changed" ? "Switch to Full Repository" : "Switch to Changed Code"}
+                </button>
+              </div>
+            </div>
+          </StatusRegion>
         ) : (
           <StatusRegion
             politeness="polite"
@@ -481,7 +832,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               fontSize: 13,
             }}
           >
-            <CheckCircle2 size={18} style={{ marginRight: 8 }} aria-hidden="true" />
+            <RefreshCw size={16} className="spin" style={{ marginRight: 8 }} aria-hidden="true" />
             Running Unified AI Quality Gate scan...
           </StatusRegion>
         )}
