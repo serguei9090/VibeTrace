@@ -366,6 +366,17 @@ def post_hooks_endpoint(payload: HooksActionPayload):
     return {"status": "ok", "action": payload.action, "message": msg}
 
 
+@app.get("/api/health")
+def get_health():
+    """Return lightweight daemon liveness status and total graph node/edge counts."""
+    total_nodes, total_edges = db.get_graph_counts()
+    return {
+        "status": "ok",
+        "total_nodes": total_nodes,
+        "total_edges": total_edges,
+    }
+
+
 @app.get("/api/graph")
 def get_graph(
     file_path: str | None = None,

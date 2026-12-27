@@ -81,6 +81,12 @@ export interface CrossRepoLink {
   server_handler: string;
 }
 
+export interface HealthResponse {
+  status: string;
+  total_nodes: number;
+  total_edges: number;
+}
+
 export interface ReindexResponse {
   status: string;
   nodes_indexed?: number;
@@ -220,9 +226,24 @@ export class VibeTraceApiClient {
     return headers;
   }
 
+  public async getHealth(): Promise<HealthResponse | null> {
+    try {
+      const resp = await fetch(`${this.baseUrl}/api/health`, {
+        headers: this.buildHeaders(),
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!resp.ok) {
+        return null;
+      }
+      return (await resp.json()) as HealthResponse;
+    } catch {
+      return null;
+    }
+  }
+
   public async isAvailable(): Promise<boolean> {
     try {
-      const resp = await fetch(`${this.baseUrl}/api/graph`, {
+      const resp = await fetch(`${this.baseUrl}/api/health`, {
         headers: this.buildHeaders(),
         signal: AbortSignal.timeout(2000),
       });
