@@ -10,6 +10,7 @@ from mcp.types import ToolAnnotations
 
 from vibetrace.docs.symbol_linker import SymbolDocLinker
 from vibetrace.indexer.db import IndexerDB
+from vibetrace.mcp.executor import offload_sync_tool
 from vibetrace.mcp.schemas import (
     AuditPRTaintInput,
     CheckDocsDriftInput,
@@ -334,9 +335,9 @@ _MUTATION = ToolAnnotations(
 
 def register_engineering_tools(mcp: FastMCP) -> None:
     """Register engineering, dependency, PR taint, and dead-code tools onto FastMCP."""
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_explain_dependency)
-    mcp.tool(annotations=_MUTATION)(vibetrace_patch_dependency)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_check_docs_drift)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_diagnose_symbol)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_dead_code)
-    mcp.tool(annotations=_MUTATION)(vibetrace_audit_pr_taint)
+    mcp.tool(annotations=_READ_ONLY)(offload_sync_tool(vibetrace_explain_dependency))
+    mcp.tool(annotations=_MUTATION)(offload_sync_tool(vibetrace_patch_dependency))
+    mcp.tool(annotations=_READ_ONLY)(offload_sync_tool(vibetrace_check_docs_drift))
+    mcp.tool(annotations=_READ_ONLY)(offload_sync_tool(vibetrace_diagnose_symbol))
+    mcp.tool(annotations=_READ_ONLY)(offload_sync_tool(vibetrace_dead_code))
+    mcp.tool(annotations=_MUTATION)(offload_sync_tool(vibetrace_audit_pr_taint))

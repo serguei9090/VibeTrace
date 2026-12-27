@@ -2,7 +2,7 @@ import hashlib
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import pathspec
 
@@ -33,11 +33,13 @@ def index_file(
     verbose: bool = True,
     force: bool = False,
     failed: list[str] | None = None,
+    output_stream: TextIO | None = None,
 ) -> bool:
     """Index a single file. Returns True if indexed, False if skipped or failed.
 
     Errors are appended to `failed` (when given) so callers can avoid committing sync state.
     """
+    out = sys.stderr if output_stream is None else output_stream
     try:
         abs_path = Path(file_path).resolve()
 
@@ -56,7 +58,7 @@ def index_file(
         parser = ParserFactory.get_parser(rel_path, resolver=resolver)
         if not parser:
             if verbose:
-                print(f"Skipping {file_path} (unsupported language)")
+                print(f"Skipping {file_path} (unsupported language)", file=out)
             return False
 
         # Read using abs_path
@@ -66,11 +68,11 @@ def index_file(
         content_hash = hashlib.sha256(source_code).hexdigest()
         if not force and db.get_file_hash(rel_path) == content_hash:
             if verbose:
-                print(f"Skipping {rel_path} (unchanged)")
+                print(f"Skipping {rel_path} (unchanged)", file=out)
             return False
 
         if verbose:
-            print(f"Indexing {rel_path}...")
+            print(f"Indexing {rel_path}...", file=out)
         parser.last_imported_symbols = {}
         parser.last_target_symbols = {}
         nodes, edges = parser.extract(rel_path, source_code)
@@ -86,14 +88,14 @@ def index_file(
         )
 
         if verbose:
-            print(f"  -> Extracted {len(nodes)} nodes, {len(edges)} edges.")
+            print(f"  -> Extracted {len(nodes)} nodes, {len(edges)} edges.", file=out)
         return True
 
     except Exception as e:
         if failed is not None:
             failed.append(file_path)
         if verbose:
-            print(f"Error indexing {file_path}: {e}")
+            print(f"Error indexing {file_path}: {e}", file=out)
         return False
 
 
@@ -109,7 +111,7 @@ def load_ignore_spec(
             with open(gitignore_path, encoding="utf-8") as f:
                 lines.extend(f.readlines())
         except Exception as e:
-            print(f"Warning: Failed to load .gitignore: {e}")
+            print(f"Warning: Failed to load .gitignore: {e}", file=sys.stderr)
 
     if extra_patterns:
         lines.extend(extra_patterns)
@@ -135,12 +137,14 @@ def reindex_all(
     project_root: Path | None = None,
     use_lsp: bool = True,
     trust_repo: bool = False,
+    output_stream: TextIO | None = None,
 ) -> dict[str, Any]:
     """Reindex a file or directory recursively.
 
     Returns telemetry dict containing:
     files_processed, elapsed_seconds, throughput_fps, and modified_files.
     """
+    out = sys.stderr if output_stream is None else output_stream
     t_start = time.perf_counter()
     from vibetrace.config import load_config
 
@@ -157,7 +161,7 @@ def reindex_all(
 
     if not target_path.exists():
         if verbose:
-            print(f"Path not found: {target_path}")
+            print(f"Path not found: {target_path}", file=out)
         return {
             "files_processed": 0,
             "elapsed_seconds": 0.0,
@@ -178,6 +182,7 @@ def reindex_all(
             verbose=verbose,
             force=force,
             failed=failed,
+            output_stream=out,
         )
         if success:
             try:
@@ -204,7 +209,8 @@ def reindex_all(
             changed, deleted = delta
             if verbose:
                 print(
-                    f"Git delta cache: {len(changed)} changed/added, {len(deleted)} deleted files."
+                    f"Git delta cache: {len(changed)} changed/added, {len(deleted)} deleted files.",
+                    file=out,
                 )
             indexed_any = False
             known_indexed = db.get_all_indexed_file_paths()
@@ -239,6 +245,7 @@ def reindex_all(
                     verbose=verbose,
                     force=force,
                     failed=failed,
+                    output_stream=out,
                 ):
                     indexed_any = True
                     processed_files.append(c)
@@ -261,6 +268,7 @@ def reindex_all(
                 force=force,
                 verbose=verbose,
                 failed=failed,
+                output_stream=out,
             )
             processed_files.extend(hybrid_processed)
             db.link_cross_file_edges()
@@ -299,7 +307,10 @@ def reindex_all(
                 for p in processed_files
             )
             if has_lsp_candidates:
-                print("💡 Tip: Run 'vibetrace tools install-lsp' for deep type resolution.")
+                print(
+                    "💡 Tip: Run 'vibetrace tools install-lsp' for deep type resolution.",
+                    file=out,
+                )
 
     from vibetrace.indexer.rust_bridge import is_native_available
 
@@ -321,7 +332,8 @@ def reindex_all(
         print(
             f"[OK] Indexed {file_count} files in {elapsed:.2f}s "
             f"({throughput:.1f} files/sec) [{engine_label}] * {node_c} nodes, {edge_c} edges "
-            f"({exact_pct:.1f}% exact, {inferred_c} inferred)."
+            f"({exact_pct:.1f}% exact, {inferred_c} inferred).",
+            file=out,
         )
 
     return {

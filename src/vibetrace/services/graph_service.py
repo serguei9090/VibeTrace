@@ -1,5 +1,6 @@
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
@@ -58,6 +59,7 @@ import time
 from vibetrace.indexer.git_utils import get_git_delta, get_git_sha
 
 _LAST_SYNC_CHECK: dict[str, float] = {}
+_SYNC_CHECK_LOCK = threading.Lock()
 
 
 def ensure_index_fresh(
@@ -74,10 +76,11 @@ def ensure_index_fresh(
     from vibetrace.indexer.main import is_ignored_path, load_gitignore, reindex_all
 
     key = str(project_root.resolve())
-    now = time.time()
-    if now - _LAST_SYNC_CHECK.get(key, 0.0) < debounce_seconds:
-        return False
-    _LAST_SYNC_CHECK[key] = now
+    with _SYNC_CHECK_LOCK:
+        now = time.time()
+        if now - _LAST_SYNC_CHECK.get(key, 0.0) < debounce_seconds:
+            return False
+        _LAST_SYNC_CHECK[key] = now
 
     current_sha = get_git_sha(project_root)
     last_sha = db.get_meta("last_indexed_git_sha")

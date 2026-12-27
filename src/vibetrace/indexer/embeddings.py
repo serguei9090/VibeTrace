@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import struct
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -327,10 +328,15 @@ class EmbeddingEngine:
             vectors = self.embed_documents(doc_items)
             if batch_idx == 1 and verbose:
                 active = self._active_provider or dev
-                print(f"  [Embeddings] Provider: {active} (requested={dev})", flush=True)
+                print(
+                    f"  [Embeddings] Provider: {active} (requested={dev})",
+                    file=sys.stderr,
+                    flush=True,
+                )
                 if active == "cpu":
                     print(
                         "  [Embeddings] Warning: Running on CPU (slower than GPU DirectML).",
+                        file=sys.stderr,
                         flush=True,
                     )
 
@@ -380,6 +386,7 @@ class EmbeddingEngine:
                     print(
                         f"  [Embeddings] {pct:3d}% ({total_indexed}/{total_nodes} symbols) "
                         f"on {active_label}...",
+                        file=sys.stderr,
                         flush=True,
                     )
 

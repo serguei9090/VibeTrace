@@ -91,6 +91,7 @@ class ReindexService:
             project_root=active_root,
             use_lsp=eff_lsp,
             trust_repo=trust_repo,
+            output_stream=sys.stdout if not is_json else sys.stderr,
         )
         tracker.record(
             "1/4 AST & LSP",
