@@ -204,3 +204,95 @@ def test_enterprise_spring_and_aspnet_route_enhancements() -> None:
     )
     assert len(nodes_csharp_standalone) == 1
     assert nodes_csharp_standalone[0].name == "ANY /api/orders/ping"
+
+
+def test_extract_python_router_prefixes_typed_and_case_insensitive() -> None:
+    """Verify typed assignments, qualified calls, and case-insensitive matching for str/bytes."""
+    from vibetrace.indexer.parsers.route_extractor import extract_python_router_prefixes
+
+    code = (
+        "import fastapi\n"
+        "import flask\n"
+        "userRouter: fastapi.APIRouter = fastapi.apirouter(tags=['u'], PREFIX='/api/v1/users')\n"
+        "admin_bp: flask.Blueprint = flask.BLUEPRINT('admin', __name__, URL_PREFIX='/admin')\n"
+    )
+    expected = {"userrouter": "/api/v1/users", "admin_bp": "/admin"}
+
+    assert extract_python_router_prefixes(code) == expected
+    assert extract_python_router_prefixes(code.encode("utf-8")) == expected
+
+
+def test_extract_python_router_prefixes_skips_files_without_routers() -> None:
+    """Verify files without APIRouter( or Blueprint( short-circuit for both str and bytes."""
+    from vibetrace.indexer.parsers.route_extractor import extract_python_router_prefixes
+
+    plain_code = "x: dict[str, list[int]] = {'a': [1, 2]}\n# mentions APIRouter and Blueprint\n"
+    assert extract_python_router_prefixes(plain_code) == {}
+    assert extract_python_router_prefixes(plain_code.encode("utf-8")) == {}
+    assert extract_python_router_prefixes(b"") == {}
+    assert extract_python_router_prefixes("") == {}
+    # Invalid UTF-8 without router calls should short-circuit before decoding
+    assert extract_python_router_prefixes(b"\xff\xfe\xfd x: int = 1\n") == {}
+
+
+def test_extract_python_router_prefixes_inline_strings_and_precedence() -> None:
+    """Verify inline declarations inside quoted strings and Blueprint-after-APIRouter precedence."""
+    from vibetrace.indexer.parsers.route_extractor import (
+        API_ROUTER_RE,
+        BLUEPRINT_RE,
+        extract_python_router_prefixes,
+    )
+
+    inline_code = (
+        "snippet = \"router = APIRouter(prefix='/api/v1')\"\n"
+        "other = \"bp = Blueprint('bp', __name__, url_prefix='/legacy')\"\n"
+    )
+    assert extract_python_router_prefixes(inline_code) == {
+        "router": "/api/v1",
+        "bp": "/legacy",
+    }
+
+    # Blueprint updates must still apply after APIRouter updates even when declared earlier
+    precedence_code = (
+        "shared = Blueprint('shared', __name__, url_prefix='/from-bp')\n"
+        "shared = APIRouter(prefix='/from-router')\n"
+    )
+    assert extract_python_router_prefixes(precedence_code) == {"shared": "/from-bp"}
+
+    # Direct regex invocation must not match across newline boundaries
+    multiline_non_match = "router\n = APIRouter(prefix='/api/v1')\n"
+    assert API_ROUTER_RE.findall(multiline_non_match) == []
+    multiline_bp_non_match = "bp\n = Blueprint('bp', __name__, url_prefix='/v1')\n"
+    assert BLUEPRINT_RE.findall(multiline_bp_non_match) == []
+
+
+def test_extract_python_router_prefixes_large_typed_fixture_fast() -> None:
+    """Verify large type-annotated Python files scan quickly without regex backtracking."""
+    import time
+
+    from vibetrace.indexer.parsers.route_extractor import extract_python_router_prefixes
+
+    typed_lines = [
+        f"field_{i}: dict[str, tuple[int, str, list[float]]] = {{'k_{i}': (1, 'v', [1.0])}}"
+        for i in range(4000)
+    ]
+    no_router_src = "\n".join(typed_lines).encode("utf-8")
+    with_router_src = (
+        "\n".join(typed_lines)
+        + "\nrouter: APIRouter = APIRouter(prefix='/api/v3')\n"
+        + "bp: Blueprint = Blueprint('bp', __name__, url_prefix='/bp')\n"
+    ).encode("utf-8")
+
+    t0 = time.perf_counter()
+    assert extract_python_router_prefixes(no_router_src) == {}
+    t_no_router = time.perf_counter() - t0
+
+    t1 = time.perf_counter()
+    assert extract_python_router_prefixes(with_router_src) == {
+        "router": "/api/v3",
+        "bp": "/bp",
+    }
+    t_with_router = time.perf_counter() - t1
+
+    assert t_no_router < 0.25, f"Unguarded scan regression: {t_no_router:.3f}s"
+    assert t_with_router < 0.25, f"Line-filtered scan regression: {t_with_router:.3f}s"

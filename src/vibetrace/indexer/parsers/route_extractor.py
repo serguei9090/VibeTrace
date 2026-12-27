@@ -25,11 +25,13 @@ FLASK_METHODS_RE = re.compile(r"methods\s*=\s*[\[\(](.*?)[\]\)]", re.IGNORECASE 
 
 # Matches APIRouter(prefix="/...") and Blueprint(..., url_prefix="/...")
 API_ROUTER_RE = re.compile(
-    r"(\w+)(?:\s*:[^=\n]+)?\s*=\s*(?:fastapi\.)?APIRouter\([^\n)]*prefix\s*=\s*[\"']([^\"']+)[\"']",  # nosec: S8786 ReDoS linear scan
+    r"\b(\w+)(?:[^\S\n]*:[^=\n]+)?[^\S\n]*=[^\S\n]*(?:fastapi\.)?"
+    r"APIRouter\([^\n)]*prefix[^\S\n]*=[^\S\n]*[\"']([^\"']+)[\"']",  # nosec: S8786 ReDoS linear scan
     re.IGNORECASE,
 )
 BLUEPRINT_RE = re.compile(
-    r"(\w+)(?:\s*:[^=\n]+)?\s*=\s*(?:flask\.)?Blueprint\([^\n)]*url_prefix\s*=\s*[\"']([^\"']+)[\"']",  # nosec: S8786 ReDoS linear scan
+    r"\b(\w+)(?:[^\S\n]*:[^=\n]+)?[^\S\n]*=[^\S\n]*(?:flask\.)?"
+    r"Blueprint\([^\n)]*url_prefix[^\S\n]*=[^\S\n]*[\"']([^\"']+)[\"']",  # nosec: S8786 ReDoS linear scan
     re.IGNORECASE,
 )
 
@@ -66,12 +68,33 @@ CSHARP_ROUTE_RE = re.compile(
 
 def extract_python_router_prefixes(source: str | bytes) -> dict[str, str]:
     """Extract router/blueprint variable prefixes from Python code (case-insensitive keys)."""
-    text = source.decode("utf-8", errors="replace") if isinstance(source, bytes) else source
+    if isinstance(source, bytes):
+        lowered_bytes = source.lower()
+        has_apirouter = b"apirouter(" in lowered_bytes
+        has_blueprint = b"blueprint(" in lowered_bytes
+        if not has_apirouter and not has_blueprint:
+            return {}
+        text = source.decode("utf-8", errors="replace")
+    else:
+        lowered_str = source.lower()
+        has_apirouter = "apirouter(" in lowered_str
+        has_blueprint = "blueprint(" in lowered_str
+        if not has_apirouter and not has_blueprint:
+            return {}
+        text = source
+
     prefixes: dict[str, str] = {}
-    for var, prefix in API_ROUTER_RE.findall(text):
-        prefixes[var.lower()] = prefix
-    for var, prefix in BLUEPRINT_RE.findall(text):
-        prefixes[var.lower()] = prefix
+    lines = text.splitlines()
+    if has_apirouter:
+        for line in lines:
+            if "apirouter(" in line.lower():
+                for var, prefix in API_ROUTER_RE.findall(line):
+                    prefixes[var.lower()] = prefix
+    if has_blueprint:
+        for line in lines:
+            if "blueprint(" in line.lower():
+                for var, prefix in BLUEPRINT_RE.findall(line):
+                    prefixes[var.lower()] = prefix
     return prefixes
 
 
