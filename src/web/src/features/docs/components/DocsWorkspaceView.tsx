@@ -12,6 +12,7 @@ import {
   ToggleGroup,
   useAnnouncer,
 } from "../../../components/ui";
+import { DOCS_COPY, type DocScopeKey } from "../../../lib/uiCopy";
 import type { DocCatalog, DocChunk } from "../types";
 import { CatalogCard } from "./CatalogCard";
 import { DocChunkCard } from "./DocChunkCard";
@@ -20,7 +21,7 @@ interface DocsWorkspaceViewProps {
   apiUrl: string;
 }
 
-type ScopeType = "local" | "global" | "all";
+type ScopeType = DocScopeKey;
 
 let cachedCatalogs: DocCatalog[] | null = null;
 const cachedSearches = new Map<string, DocChunk[]>();
@@ -69,10 +70,10 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
         setSearchResults(cached);
         setHasSearched(true);
         if (cached.length > 0) {
-          announce(
-            `${cached.length} documentation ${cached.length === 1 ? "chunk" : "chunks"} matched "${queryText.trim()}" in ${scopeVal.toUpperCase()} scope.`,
-            { politeness: "polite", debounceMs: 350 }
-          );
+          announce(DOCS_COPY.formatSearchAnnouncement(cached.length, queryText.trim(), scopeVal), {
+            politeness: "polite",
+            debounceMs: 350,
+          });
         }
         return;
       }
@@ -90,8 +91,11 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
         setSearchResults(res.data);
         if (res.data.length > 0) {
           announce(
-            `${res.data.length} documentation ${res.data.length === 1 ? "chunk" : "chunks"} matched "${queryText.trim()}" in ${scopeVal.toUpperCase()} scope.`,
-            { politeness: "polite", debounceMs: 350 }
+            DOCS_COPY.formatSearchAnnouncement(res.data.length, queryText.trim(), scopeVal),
+            {
+              politeness: "polite",
+              debounceMs: 350,
+            }
           );
         }
       } catch (err) {
@@ -133,14 +137,16 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
     }
   };
 
+  const resultScores = searchResults.map((chunk) => chunk.score);
+
   return (
-    <main aria-label="Documentation RAG Workspace" className="docs-workspace-main">
+    <main aria-label={DOCS_COPY.workspaceAriaLabel} className="docs-workspace-main">
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "docs")}
         labelledBy={getTabElementId("workspace", "docs")}
         className="docs-workspace-grid"
       >
-        {/* Left Pane: Catalogs & Sync Manager */}
+        {/* Left Pane: Doc Libraries & Refresh Manager */}
         <aside className="glass-panel docs-catalogs-pane">
           <div
             style={{
@@ -155,7 +161,9 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
               <Layers size={17} color="#a855f7" aria-hidden="true" style={{ flexShrink: 0 }} />
-              <strong style={{ fontSize: "0.84375rem" }}>RAG Catalogs ({catalogs.length})</strong>
+              <strong style={{ fontSize: "0.84375rem" }}>
+                {DOCS_COPY.librariesHeading} ({catalogs.length})
+              </strong>
             </div>
             <button
               type="button"
@@ -168,7 +176,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
                 className={indexingCatalog === "ALL" ? "spin" : ""}
                 aria-hidden="true"
               />
-              Sync All
+              {DOCS_COPY.refreshAll}
             </button>
           </div>
 
@@ -191,7 +199,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
                   : undefined
               }
             >
-              {loadingCatalogs ? "Loading catalogs..." : null}
+              {loadingCatalogs ? DOCS_COPY.loadingLibraries : null}
             </StatusRegion>
             {catalogs.map((cat) => (
               <CatalogCard
@@ -210,7 +218,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
             <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
               <BookOpen size={18} color="#6366f1" aria-hidden="true" style={{ flexShrink: 0 }} />
               <h1 style={{ margin: 0, fontSize: "0.875rem", fontWeight: 700 }}>
-                Documentation RAG
+                {DOCS_COPY.searchHeading}
               </h1>
             </div>
 
@@ -237,7 +245,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
                     executeSearch(searchQuery, sc);
                   }}
                 >
-                  {sc.toUpperCase()}
+                  {DOCS_COPY.scopeLabels[sc]}
                 </ToggleButton>
               ))}
             </ToggleGroup>
@@ -254,7 +262,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
 
           <div className="docs-chunks-grid">
             {searchResults.map((chunk) => (
-              <DocChunkCard key={chunk.id} chunk={chunk} />
+              <DocChunkCard key={chunk.id} chunk={chunk} allScores={resultScores} />
             ))}
 
             <StatusRegion
@@ -272,9 +280,14 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
                   : undefined
               }
             >
-              {hasSearched && searchResults.length === 0 && !searching
-                ? `No documentation chunks matched "${searchQuery}" in ${searchScope.toUpperCase()} scope.`
-                : null}
+              {hasSearched && searchResults.length === 0 && !searching ? (
+                <div>
+                  <div style={{ color: "var(--text-main)", fontWeight: 600, marginBottom: 4 }}>
+                    {DOCS_COPY.emptyStateTitle}
+                  </div>
+                  <div>{DOCS_COPY.emptyStateHint}</div>
+                </div>
+              ) : null}
             </StatusRegion>
           </div>
         </section>

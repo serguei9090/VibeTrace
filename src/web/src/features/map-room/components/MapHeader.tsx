@@ -27,6 +27,7 @@ import {
   ToggleButton,
   ToggleGroup,
 } from "../../../components/ui";
+import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import type {
   AgentFocusEvent,
   LayoutMode,
@@ -107,8 +108,6 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
   onFocusNode,
   webGpuTurbo = false,
   onToggleWebGpuTurbo,
-  rendererMode = "canvas2d",
-  liveFps = 60,
 }) => {
   const [projectStatus, setProjectStatus] = useState<ProjectStatusUI | null>(null);
   const [showProjectDropdown, setShowProjectDropdown] = useState(false);
@@ -213,12 +212,12 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
         lastAgentEvent={lastAgentEvent}
       />
 
-      {/* GPU Hardware Acceleration Toggle (WebGL2 batch pipeline / Canvas2D fallback) */}
+      {/* Fast rendering toggle */}
       <ToggleButton
         pressed={webGpuTurbo}
         className={`vibe-btn ${webGpuTurbo ? "vibe-btn-primary" : "vibe-btn-ghost"}`}
         onClick={() => onToggleWebGpuTurbo?.(!webGpuTurbo)}
-        title="Toggle WebGL2 / Hardware-Accelerated Batch Canvas (WebGPU experimental)"
+        title={MAP_ROOM_COPY.fastRenderingTooltip}
         style={{
           padding: "0.25rem 0.625rem",
           fontSize: "0.75rem",
@@ -231,9 +230,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
           aria-hidden="true"
           style={{ color: webGpuTurbo ? "#818cf8" : "inherit" }}
         />
-        <span>
-          {webGpuTurbo ? `⚡ GPU (${rendererMode.toUpperCase()}) ${liveFps} FPS` : "⚡ GPU Turbo"}
-        </span>
+        <span>{MAP_ROOM_COPY.fastRenderingLabel}</span>
       </ToggleButton>
     </>
   );

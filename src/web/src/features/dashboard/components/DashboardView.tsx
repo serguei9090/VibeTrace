@@ -21,6 +21,7 @@ import {
   ToggleButton,
   ToggleGroup,
 } from "../../../components/ui";
+import { QUALITY_GATE_COPY } from "../../../lib/uiCopy";
 import type { RawGraphNode, SecurityFindingUI, UnifiedReviewReportUI } from "../../map-room/types";
 import { DashboardTriageTables, type SplitItemUI } from "./DashboardTriageTables";
 
@@ -238,10 +239,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     report?.all_security_findings || report?.security_findings || [];
   const totalSplits = report?.total_splits_count ?? allSplits.length;
   const approvedSplits = report?.approved_splits_count ?? totalSplits - splitIssueCount;
-  const coverageSourceLabel =
-    cg?.coverage_source === "ast_call_graph"
-      ? "AST Call-Graph Reachability"
-      : cg?.coverage_source || "AST Call-Graph";
+  const coverageSourceLabel = QUALITY_GATE_COPY.formatCoverageSource(cg?.coverage_source);
 
   return (
     <main aria-label="Unified AI Quality Gate Dashboard" className="dashboard-main">
@@ -366,8 +364,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 )}
               </div>
               <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginTop: 2 }}>
-                Semgrep Community + Polyglot AST · Inter-Procedural Def-Use Taint · IaC Scanner ·
-                Gitleaks Entropy + DB-URI · Split Integrity · 80% Test Coverage Gate
+                {QUALITY_GATE_COPY.subtitle}
               </div>
             </div>
           </div>
@@ -397,7 +394,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 checked={checkDeps}
                 onChange={(e) => setCheckDeps(e.target.checked)}
               />
-              <span>OSV Lockfile CVEs</span>
+              <span>{QUALITY_GATE_COPY.checkDepsLabel}</span>
             </label>
 
             <button
@@ -486,8 +483,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {secIssueCount === 0 ? "0 Unapproved" : `${secIssueCount} Actionable`}
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-                  {report.total_security_count ?? allSecurityFindings.length} total findings tracked
-                  in <code>.vibetrace/security.toml</code>
+                  {QUALITY_GATE_COPY.formatSecurityFindingsSummary(
+                    report.total_security_count ?? allSecurityFindings.length
+                  )}
                 </div>
               </>
             ) : (
@@ -531,12 +529,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }}
                 >
                   {splitIssueCount === 0
-                    ? `${approvedSplits} Verified`
-                    : `${splitIssueCount} Tripwires`}
+                    ? QUALITY_GATE_COPY.formatVerifiedSplits(approvedSplits)
+                    : QUALITY_GATE_COPY.formatActionableSplits(splitIssueCount)}
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-                  {totalSplits} multi-route bifurcations hashed in{" "}
-                  <code>.vibetrace/splits.toml</code>
+                  {QUALITY_GATE_COPY.formatTotalSplitsSummary(totalSplits)}
                 </div>
               </>
             ) : (
@@ -662,7 +659,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {report.modified_symbols_with_callers ?? 0} Active Callers
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-                  Source: <code>{coverageSourceLabel}</code>
+                  {coverageSourceLabel}
                 </div>
               </>
             ) : (
@@ -671,7 +668,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {isInitialError ? "Unavailable" : "—"}
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-                  Source: <code>AST Call-Graph</code>
+                  {QUALITY_GATE_COPY.formatCoverageSource()}
                 </div>
               </>
             )}

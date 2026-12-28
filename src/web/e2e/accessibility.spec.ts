@@ -405,13 +405,15 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(docsTab).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("main")).toHaveCount(1);
     await expect(page.locator("h1")).toHaveCount(1);
-    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Documentation Search" })
+    ).toBeVisible();
     await expect(page.getByRole("tabpanel", { name: "Docs" })).toBeVisible();
 
     // Verify Docs search label, scope toggles, and DocChunkCard disclosure
     const docsSearch = page.getByLabel("Search documentation");
     await expect(docsSearch).toBeVisible();
-    const allScopeBtn = page.getByRole("button", { name: "ALL", exact: true });
+    const allScopeBtn = page.getByRole("button", { name: "All", exact: true });
     await expect(allScopeBtn).toHaveAttribute("aria-pressed", "true");
 
     const expandChunkBtn = page.getByRole("button", { name: /Expand docs\/ARCHITECTURE\.md/i });
@@ -457,7 +459,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "false");
     await followAgentBtn.click();
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "true");
-    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+    const gpuToggle = page.getByRole("button", { name: "Fast rendering" });
     await expect(gpuToggle).toHaveAttribute("aria-pressed", "false");
 
     // TreeSidebar: Open via IconButton, verify filter label, kind chips, tree disclosures, row IconButtons
@@ -522,9 +524,9 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.getByRole("button", { name: "Cancel bookmark" }).click();
     await page.getByRole("button", { name: "Clear tracepath" }).click();
 
-    // WebGPUCanvas: Enable GPU Turbo, verify role="img" + aria-label, keyboard-select node -> opens CodeInspectorDrawer
+    // WebGPUCanvas: Enable Fast rendering, verify role="img" + aria-label, keyboard-select node -> opens CodeInspectorDrawer
     await gpuToggle.click();
-    await expect(page.getByRole("button", { name: /GPU \(/i })).toHaveAttribute(
+    await expect(page.getByRole("button", { name: "Fast rendering" })).toHaveAttribute(
       "aria-pressed",
       "true"
     );
@@ -618,8 +620,8 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // Enable GPU Turbo to use keyboard symbol navigator trigger
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    // Enable Fast rendering to use keyboard symbol navigator trigger
+    await page.getByRole("button", { name: "Fast rendering" }).click();
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
@@ -909,8 +911,8 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // Enable WebGPU Turbo mode
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    // Enable Fast rendering mode
+    await page.getByRole("button", { name: "Fast rendering" }).click();
     const gpuCanvas = page.locator("canvas[role='img']");
     await expect(gpuCanvas).toBeVisible();
 
@@ -1134,7 +1136,7 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
     await page.getByRole("button", { name: "Clear tracepath" }).click();
 
     // 3. Code Inspector Drawer with Split, Security, and Quality audit cards
-    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+    const gpuToggle = page.getByRole("button", { name: "Fast rendering" });
     await gpuToggle.click();
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
@@ -1161,7 +1163,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
 
     // 5. Docs Workspace (Search Results + Catalogs)
     await page.getByRole("tab", { name: "Docs" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Documentation Search" })
+    ).toBeVisible();
     await expectNoColorContrastViolations(page, "Docs Workspace (Search)");
 
     const catalogsTab = page.getByRole("tab", { name: /Catalogs/i });
@@ -1260,7 +1264,7 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
       expect(inspectSize.height).toBeGreaterThanOrEqual(24);
       await inspectBtn.click();
     } else {
-      await page.getByRole("button", { name: /GPU Turbo/i }).click();
+      await page.getByRole("button", { name: "Fast rendering" }).click();
       const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
       await navigatorBtn.focus();
       await page.keyboard.press("Enter");
@@ -1287,7 +1291,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
 
     // 5. Docs Workspace with SearchInput clear button + DocChunkCard
     await page.getByRole("tab", { name: "Docs" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Documentation Search" })
+    ).toBeVisible();
     const docsSearch = page.getByLabel("Search documentation");
     await docsSearch.fill("architecture");
     await expect(page.getByRole("button", { name: "Clear documentation search" })).toBeVisible();
@@ -1317,9 +1323,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
       await expect(symbolSearch).toBeFocused();
       await expectVisibleFocusOutline(symbolSearch, `${modeLabel} symbol search input`);
 
-      // Open Code Inspector via GPU Turbo keyboard navigator and verify audit disclosure triggers
-      const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
-      if ((await gpuToggle.count()) > 0) {
+      // Open Code Inspector via Fast rendering keyboard navigator and verify audit disclosure triggers
+      const gpuToggle = page.getByRole("button", { name: "Fast rendering" });
+      if ((await gpuToggle.getAttribute("aria-pressed")) !== "true") {
         await gpuToggle.click();
       }
       const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
@@ -1415,7 +1421,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(radarStatus).toHaveAttribute("aria-atomic", "true");
 
     // WebGPUCanvas keyboard navigation announces via root polite announcer (no duplicate local live region)
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await expect(politeAnnouncer).toContainText("App, function, 1 of 3");
@@ -1635,7 +1641,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await page.goto("/");
 
     // Open CodeInspectorDrawer via WebGPU keyboard navigator
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
@@ -1756,17 +1762,17 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(dashboardAlert).toHaveAttribute("aria-live", "assertive");
     await expect(dashboardAlert).toHaveAttribute("aria-atomic", "true");
 
-    // Docs workspace: polite catalog loading status and empty search status
+    // Docs workspace: polite library loading status and empty search status
     await page.getByRole("tab", { name: "Docs" }).click();
     const catalogsLoading = page.locator('[role="status"]').filter({
-      hasText: "Loading catalogs...",
+      hasText: "Loading libraries...",
     });
     await expect(catalogsLoading).toBeVisible();
     await expect(catalogsLoading).toHaveAttribute("aria-live", "polite");
 
     releaseCatalogs();
     const emptyDocsStatus = page.locator('[role="status"]').filter({
-      hasText: 'No documentation chunks matched "architecture" in ALL scope.',
+      hasText: "No matching documents found",
     });
     await expect(emptyDocsStatus).toBeVisible();
     await expect(emptyDocsStatus).toHaveAttribute("aria-live", "polite");
@@ -1889,7 +1895,7 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
     await expect(page.getByLabel("Search symbols")).toBeVisible();
     await expect(page.getByRole("button", { name: /Sync Graph/i })).toBeVisible();
     await expect(page.getByRole("button", { name: "Follow AI Agent" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /GPU Turbo/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Fast rendering" })).toBeVisible();
     await assertNoReflowClipping(page, 320);
     await page.keyboard.press("Escape");
     await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "false");
@@ -1956,10 +1962,10 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
       .analyze();
     expect(dashboardAxe.violations).toEqual([]);
 
-    // 6. Docs Workspace at 320x568 — both RAG Catalogs and Documentation RAG search/results reachable by vertical scroll
+    // 6. Docs Workspace at 320x568 — both Doc Libraries and Documentation Search results reachable by vertical scroll
     await page.getByRole("tab", { name: "Docs" }).click();
-    await expect(page.getByText(/RAG Catalogs \(1\)/i)).toBeVisible();
-    const docsHeading = page.getByRole("heading", { level: 1, name: "Documentation RAG" });
+    await expect(page.getByText(/Doc Libraries \(1\)/i)).toBeVisible();
+    const docsHeading = page.getByRole("heading", { level: 1, name: "Documentation Search" });
     await docsHeading.scrollIntoViewIfNeeded();
     await expect(docsHeading).toBeVisible();
     const docsSearch = page.getByLabel("Search documentation");
@@ -2005,7 +2011,7 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
       // Docs Workspace at 200% text resize
       await page.getByRole("tab", { name: "Docs" }).click();
       await expect(
-        page.getByRole("heading", { level: 1, name: "Documentation RAG" })
+        page.getByRole("heading", { level: 1, name: "Documentation Search" })
       ).toBeVisible();
       await assertNoTextResizeClipping(page, viewport.width);
     }

@@ -2,16 +2,41 @@ import { ChevronDown, ChevronUp, FileText, Layers } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 import { Disclosure, IconButton } from "../../../components/ui";
+import { DOCS_COPY, getRelevanceBadge, type RelevanceTier } from "../../../lib/uiCopy";
 import type { DocChunk } from "../types";
 
 interface DocChunkCardProps {
   chunk: DocChunk;
+  allScores?: readonly number[];
 }
 
-export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
+const RELEVANCE_BADGE_STYLES: Record<
+  RelevanceTier,
+  { background: string; color: string; border: string }
+> = {
+  high: {
+    background: "rgba(16, 185, 129, 0.15)",
+    color: "#6ee7b7",
+    border: "1px solid rgba(16, 185, 129, 0.3)",
+  },
+  good: {
+    background: "rgba(99, 102, 241, 0.15)",
+    color: "#a5b4fc",
+    border: "1px solid rgba(99, 102, 241, 0.3)",
+  },
+  related: {
+    background: "rgba(148, 163, 184, 0.14)",
+    color: "#cbd5e1",
+    border: "1px solid rgba(148, 163, 184, 0.28)",
+  },
+};
+
+export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk, allScores }) => {
   const [expanded, setExpanded] = useState(false);
   const isGlobal = chunk.scope === "global";
-  const docLabel = chunk?.file_path || "document chunk";
+  const docLabel = chunk?.file_path || DOCS_COPY.docFallbackLabel;
+  const relevance = getRelevanceBadge(chunk.score, allScores ?? [chunk.score]);
+  const relevanceStyle = RELEVANCE_BADGE_STYLES[relevance.tier];
 
   return (
     <Disclosure open={expanded} onOpenChange={setExpanded} closeOnEscape>
@@ -50,7 +75,7 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
                   border: `1px solid ${isGlobal ? "rgba(168, 85, 247, 0.4)" : "rgba(16, 185, 129, 0.4)"}`,
                 }}
               >
-                {chunk.scope.toUpperCase()}
+                {DOCS_COPY.scopeLabels[chunk.scope]}
               </span>
               <span
                 style={{
@@ -64,8 +89,16 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
               >
                 {chunk.catalog}
               </span>
-              <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-                score: {chunk.score.toFixed(4)}
+              <span
+                style={{
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  padding: "2px 8px",
+                  borderRadius: "9999px",
+                  ...relevanceStyle,
+                }}
+              >
+                {relevance.label}
               </span>
             </div>
 
