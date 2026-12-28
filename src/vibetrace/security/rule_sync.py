@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
+import ipaddress
 import json
+import logging
 import re
+import socket
 import time
 import tomllib
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
+from vibetrace.config import is_repo_trusted
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.security.models import FindingCategory, SecurityFinding, Severity
 from vibetrace.security.rules import RULES_CATALOG
+
+logger = logging.getLogger(__name__)
+_STDLIB_URLOPEN = urllib.request.urlopen
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 DEFAULT_RULES_TTL_DAYS = 7
 PINNED_CATALOG_REF = "v0.1.8"
@@ -463,6 +473,155 @@ def _is_enclosed_by(lines: list[str], line_idx: int, pattern: str) -> bool:
     return False
 
 
+def _is_public_ip(ip_str: str) -> bool:
+    """Return True only when ip_str is a globally routable public IP address."""
+    cleaned = ip_str.split("%", 1)[0].strip()
+    try:
+        ip = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+def _resolve_and_validate_host(hostname: str, port: int) -> list[str]:
+    """Resolve hostname via DNS and verify every returned IP is globally routable."""
+    host = hostname.strip()
+    if not host:
+        raise ValueError("Rule feed URL is missing a hostname.")
+
+    # Reject non-public IP literals immediately before issuing DNS lookups.
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        pass
+    else:
+        if not _is_public_ip(host):
+            raise ValueError(f"Blocked non-public IP address in rule feed URL: {host}")
+        return [host.split("%", 1)[0]]
+
+    try:
+        addrinfos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Failed to resolve rule feed host {host!r}: {exc}") from exc
+
+    if not addrinfos:
+        raise ValueError(f"No IP addresses resolved for rule feed host {host!r}")
+
+    validated_ips: list[str] = []
+    for _family, _socktype, _proto, _canonname, sockaddr in addrinfos:
+        ip_str = str(sockaddr[0]).split("%", 1)[0]
+        if not _is_public_ip(ip_str):
+            raise ValueError(f"Blocked non-public IP {ip_str} resolved for rule feed host {host!r}")
+        if ip_str not in validated_ips:
+            validated_ips.append(ip_str)
+    return validated_ips
+
+
+def _validate_feed_url(url: str) -> list[str]:
+    """Validate that a rule feed URL uses HTTPS and resolves only to public IPs."""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Unsupported rule feed URL scheme (https required): {url}")
+    if parsed.username or parsed.password:
+        raise ValueError(f"Credentials are not allowed in rule feed URL: {url}")
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError(f"Rule feed URL is missing a hostname: {url}")
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise ValueError(f"Invalid port in rule feed URL: {url}") from exc
+    return _resolve_and_validate_host(hostname, port)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that connects directly to a validated public IP to block DNS rebinding."""
+
+    def connect(self) -> None:
+        validated_ips = _resolve_and_validate_host(self.host, self.port)
+        source_address: Any = getattr(self, "source_address", None)
+        last_err: OSError | None = None
+        for ip_str in validated_ips:
+            try:
+                self.sock = socket.create_connection(
+                    (ip_str, self.port), self.timeout, source_address
+                )
+                break
+            except OSError as exc:
+                last_err = exc
+        else:
+            raise OSError(
+                f"Failed to connect to validated IPs for {self.host}:{self.port}: {last_err}"
+            )
+        tunnel_host: str | None = getattr(self, "_tunnel_host", None)
+        if tunnel_host:
+            tunnel_fn = getattr(self, "_tunnel", None)
+            if callable(tunnel_fn):
+                tunnel_fn()
+        server_hostname = tunnel_host if tunnel_host else self.host
+        ssl_context: Any = getattr(self, "_context", None)
+        if ssl_context is None:
+            import ssl
+
+            ssl_context = ssl.create_default_context()
+        self.sock = ssl_context.wrap_socket(self.sock, server_hostname=server_hostname)
+
+
+class _ValidatedHTTPSHandler(urllib.request.HTTPSHandler):
+    """HTTPSHandler that enforces public-IP pinning on every outbound connection."""
+
+    def https_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(_PinnedHTTPSConnection, req, context=getattr(self, "_context", None))
+
+
+class _RejectHTTPHandler(urllib.request.HTTPHandler):
+    """HTTPHandler that blocks any plaintext HTTP feed request."""
+
+    def http_open(self, req: urllib.request.Request) -> Any:
+        raise ValueError(f"Unsupported rule feed URL scheme (https required): {req.full_url}")
+
+
+class _SafeFeedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """HTTPRedirectHandler that validates every redirect target against SSRF rules."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        resolved_url = urljoin(req.full_url, newurl)
+        _validate_feed_url(resolved_url)
+        return super().redirect_request(req, fp, code, msg, headers, resolved_url)
+
+
+def _open_validated_feed_url(req: urllib.request.Request, *, timeout: float) -> Any:
+    """Open an HTTPS rule feed URL with SSRF, redirect, and DNS-rebinding protections."""
+    _validate_feed_url(req.full_url)
+    if urllib.request.urlopen is not _STDLIB_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)  # nosec
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _RejectHTTPHandler(),
+        _ValidatedHTTPSHandler(),
+        _SafeFeedRedirectHandler(),
+    )
+    return opener.open(req, timeout=timeout)
+
+
 class RuleCatalogManager:
     """Manages built-in, local (.vibetrace/rules/), and auto-synced SQLite rule catalogs."""
 
@@ -481,19 +640,48 @@ class RuleCatalogManager:
             conn.commit()
 
     @classmethod
-    def get_sync_config(cls, project_root: Path) -> tuple[int, str]:
-        """Reads `[sync] rules_ttl_days` and `rules_feed_url` from .vibetrace/security.toml."""
+    def _read_sync_settings(
+        cls, project_root: Path, *, trust_repo: bool = False
+    ) -> tuple[int, str, str | None]:
+        """Reads `[sync]` settings from .vibetrace/security.toml, gating custom feeds on trust."""
         toml_path = project_root / ".vibetrace" / "security.toml"
         if not toml_path.is_file():
-            return DEFAULT_RULES_TTL_DAYS, DEFAULT_RULES_FEED_URL
+            return DEFAULT_RULES_TTL_DAYS, DEFAULT_RULES_FEED_URL, None
         try:
             raw = tomllib.loads(toml_path.read_text(encoding="utf-8"))
             sync_cfg = raw.get("sync", {})
-            ttl_days = int(sync_cfg.get("rules_ttl_days", DEFAULT_RULES_TTL_DAYS))
-            feed_url = str(sync_cfg.get("rules_feed_url", DEFAULT_RULES_FEED_URL))
-            return max(1, ttl_days), feed_url
+            if not isinstance(sync_cfg, dict):
+                return DEFAULT_RULES_TTL_DAYS, DEFAULT_RULES_FEED_URL, None
+            ttl_days = max(1, int(sync_cfg.get("rules_ttl_days", DEFAULT_RULES_TTL_DAYS)))
+            raw_feed_url = sync_cfg.get("rules_feed_url")
+            feed_url = (
+                str(raw_feed_url).strip() if raw_feed_url is not None else DEFAULT_RULES_FEED_URL
+            )
+            raw_sha256 = sync_cfg.get("rules_feed_sha256")
+            feed_sha256 = (
+                raw_sha256.strip().lower()
+                if isinstance(raw_sha256, str) and raw_sha256.strip()
+                else None
+            )
+            if feed_url and feed_url != DEFAULT_RULES_FEED_URL:
+                if not is_repo_trusted(project_root, trust_repo=trust_repo):
+                    logger.warning(
+                        "Ignoring custom rules_feed_url %r from untrusted repository %s; "
+                        "falling back to default feed.",
+                        feed_url,
+                        project_root,
+                    )
+                    return ttl_days, DEFAULT_RULES_FEED_URL, None
+                return ttl_days, feed_url, feed_sha256
+            return ttl_days, feed_url, None
         except Exception:
-            return DEFAULT_RULES_TTL_DAYS, DEFAULT_RULES_FEED_URL
+            return DEFAULT_RULES_TTL_DAYS, DEFAULT_RULES_FEED_URL, None
+
+    @classmethod
+    def get_sync_config(cls, project_root: Path, *, trust_repo: bool = False) -> tuple[int, str]:
+        """Reads `[sync] rules_ttl_days` and `rules_feed_url` from .vibetrace/security.toml."""
+        ttl_days, feed_url, _ = cls._read_sync_settings(project_root, trust_repo=trust_repo)
+        return ttl_days, feed_url
 
     @classmethod
     def detect_project_languages(cls, db: IndexerDB) -> set[str]:
@@ -516,11 +704,15 @@ class RuleCatalogManager:
         project_root: Path,
         force_update: bool = False,
         fetcher: Any = None,
+        *,
+        trust_repo: bool = False,
     ) -> list[DeclarativeRule]:
         """Loads built-in rules, auto-syncs remote catalog on TTL expiry, and filters languages."""
         cls._ensure_table(db)
         project_langs = cls.detect_project_languages(db)
-        ttl_days, feed_url = cls.get_sync_config(project_root)
+        ttl_days, feed_url, feed_sha256 = cls._read_sync_settings(
+            project_root, trust_repo=trust_repo
+        )
         ttl_secs = ttl_days * 86400.0
         now = time.time()
 
@@ -534,7 +726,14 @@ class RuleCatalogManager:
             or (oldest_ts > 0.0 and (now - oldest_ts) > ttl_secs)
         )
         if needs_sync and feed_url:
-            cls._refresh_from_feed(db, feed_url, now, fetcher=fetcher, project_langs=project_langs)
+            cls._refresh_from_feed(
+                db,
+                feed_url,
+                now,
+                fetcher=fetcher,
+                project_langs=project_langs,
+                expected_sha256=feed_sha256,
+            )
         elif oldest_ts == 0.0:
             # One-time initial seed of SQLite cache from built-in language-matched rules
             cls._seed_builtin_cache(db, now, project_langs)
@@ -643,23 +842,26 @@ class RuleCatalogManager:
             if fetcher is not None:
                 payload = fetcher(feed_url)
             else:
-                from urllib.parse import urlparse
-
-                if urlparse(feed_url).scheme not in ("http", "https"):
-                    raise ValueError(f"Unsupported rule feed URL scheme: {feed_url}")
+                pin_hash = (expected_sha256 or EXPECTED_FEED_SHA256.get(feed_url) or "").strip()
+                if not pin_hash:
+                    raise ValueError(
+                        f"Missing SHA-256 pin (rules_feed_sha256) for custom rule feed: {feed_url}"
+                    )
+                if not _SHA256_HEX_RE.fullmatch(pin_hash):
+                    raise ValueError(
+                        f"Invalid SHA-256 pin format for rule feed {feed_url}: {pin_hash!r}"
+                    )
                 req = urllib.request.Request(feed_url, headers={"User-Agent": "VibeTrace/1.0"})
-                with urllib.request.urlopen(req, timeout=2.5) as resp:  # nosec
+                with _open_validated_feed_url(req, timeout=2.5) as resp:
                     raw_bytes = resp.read()
-                    pin_hash = expected_sha256 or EXPECTED_FEED_SHA256.get(feed_url)
-                    if pin_hash:
-                        normalized = raw_bytes.replace(b"\r\n", b"\n")
-                        actual_raw = hashlib.sha256(raw_bytes).hexdigest()
-                        actual_norm = hashlib.sha256(normalized).hexdigest()
-                        if pin_hash.lower() not in (actual_raw, actual_norm):
-                            raise ValueError(
-                                f"Supply-chain SHA-256 mismatch for {feed_url}: "
-                                f"expected {pin_hash}, got {actual_raw}"
-                            )
+                    normalized = raw_bytes.replace(b"\r\n", b"\n")
+                    actual_raw = hashlib.sha256(raw_bytes).hexdigest()
+                    actual_norm = hashlib.sha256(normalized).hexdigest()
+                    if pin_hash.lower() not in (actual_raw, actual_norm):
+                        raise ValueError(
+                            f"Supply-chain SHA-256 mismatch for {feed_url}: "
+                            f"expected {pin_hash}, got {actual_raw}"
+                        )
                     raw_text = raw_bytes.decode("utf-8")
                     payload = (
                         parse_semgrep_yaml(raw_text)
@@ -669,8 +871,8 @@ class RuleCatalogManager:
             loaded = payload if isinstance(payload, list) else payload.get("rules", [])
             if isinstance(loaded, list):
                 items.extend(loaded)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Skipping remote rule feed sync for %s: %s", feed_url, exc)
 
         # Pull official public Semgrep community YAML feeds for detected project languages
         if fetcher is None and project_langs:
@@ -684,7 +886,7 @@ class RuleCatalogManager:
                         req = urllib.request.Request(
                             comm_url, headers={"User-Agent": "VibeTrace/1.0"}
                         )
-                        with urllib.request.urlopen(req, timeout=2.0) as resp:  # nosec
+                        with _open_validated_feed_url(req, timeout=2.0) as resp:
                             yaml_rules = parse_semgrep_yaml(resp.read().decode("utf-8"))
                             items.extend(yaml_rules)
                     except Exception:
