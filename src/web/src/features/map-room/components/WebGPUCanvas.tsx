@@ -261,6 +261,21 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     candidateNode && candidateNode.id !== dismissedNodeId ? candidateNode : null;
 
   useEffect(() => {
+    if (!hoveredNode) return;
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      const wrapper = wrapperRef.current;
+      if (!wrapper) return;
+      const target = e.target as Node | null;
+      if (target && !wrapper.contains(target)) {
+        isTooltipHoveredRef.current = false;
+        scheduleHideHover();
+      }
+    };
+    window.addEventListener("mousemove", handleWindowMouseMove);
+    return () => window.removeEventListener("mousemove", handleWindowMouseMove);
+  }, [hoveredNode, scheduleHideHover]);
+
+  useEffect(() => {
     if (!displayedNode) return;
     const handleWindowKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
