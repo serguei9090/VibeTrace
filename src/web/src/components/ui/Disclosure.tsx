@@ -1,5 +1,6 @@
 import type React from "react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface DisclosureTriggerProps {
   ref: React.RefObject<HTMLButtonElement | null>;
@@ -26,6 +27,11 @@ export interface DisclosureRenderProps {
     ref: React.RefObject<HTMLDivElement | null>;
     onKeyDown: (e: React.KeyboardEvent) => void;
   };
+  /**
+   * Renders the disclosure panel content. When `portal` is enabled on `Disclosure`,
+   * mounts the panel into `document.body` positioned beneath the trigger at `var(--z-dropdown)`.
+   */
+  renderPanel: (content: React.ReactNode) => React.ReactNode;
 }
 
 export interface DisclosureProps {
@@ -39,7 +45,16 @@ export interface DisclosureProps {
   closeOnEscape?: boolean;
   /** Optional aria-haspopup attribute on the trigger button. */
   haspopup?: React.AriaAttributes["aria-haspopup"];
+  /** Mount the panel in `document.body` via React portal to avoid clipping in overflow containers. */
+  portal?: boolean;
+  /** Vertical gap in pixels between trigger bottom and portaled panel top (default 6). */
+  portalOffset?: number;
   children: (props: DisclosureRenderProps) => React.ReactNode;
+}
+
+interface PortalPosition {
+  top: number;
+  left: number;
 }
 
 export function Disclosure({
@@ -48,6 +63,8 @@ export function Disclosure({
   onOpenChange,
   closeOnEscape = true,
   haspopup,
+  portal = false,
+  portalOffset = 6,
   children,
 }: DisclosureProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
@@ -57,6 +74,8 @@ export function Disclosure({
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const portalRef = useRef<HTMLDivElement | null>(null);
+  const [portalPos, setPortalPos] = useState<PortalPosition>({ top: 0, left: 8 });
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -71,6 +90,57 @@ export function Disclosure({
   const toggle = useCallback(() => {
     setOpen(!open);
   }, [open, setOpen]);
+
+  const updatePortalPosition = useCallback(() => {
+    if (!portal || !open || typeof window === "undefined") return;
+    const triggerEl = triggerRef.current;
+    if (!triggerEl) return;
+
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const panelWidth = portalRef.current?.offsetWidth ?? 280;
+    const margin = 8;
+    const maxLeft = Math.max(margin, window.innerWidth - panelWidth - margin);
+    const clampedLeft = Math.min(Math.max(margin, triggerRect.left), maxLeft);
+    const top = Math.max(margin, triggerRect.bottom + portalOffset);
+
+    setPortalPos((prev) =>
+      prev.top === top && prev.left === clampedLeft ? prev : { top, left: clampedLeft }
+    );
+  }, [portal, open, portalOffset]);
+
+  useLayoutEffect(() => {
+    if (!portal || !open) return;
+    updatePortalPosition();
+  }, [portal, open, updatePortalPosition]);
+
+  useEffect(() => {
+    if (!portal || !open || typeof window === "undefined") return;
+    updatePortalPosition();
+
+    const handleReposition = () => updatePortalPosition();
+    window.addEventListener("resize", handleReposition);
+    // Capture phase ensures horizontal scrolls inside ancestors like `.vibe-header` reposition the portal.
+    window.addEventListener("scroll", handleReposition, true);
+
+    return () => {
+      window.removeEventListener("resize", handleReposition);
+      window.removeEventListener("scroll", handleReposition, true);
+    };
+  }, [portal, open, updatePortalPosition]);
+
+  useEffect(() => {
+    if (!portal || !open || typeof document === "undefined") return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target) || portalRef.current?.contains(target)) {
+        return;
+      }
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown, true);
+    return () => document.removeEventListener("mousedown", handlePointerDown, true);
+  }, [portal, open, setOpen]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -90,8 +160,10 @@ export function Disclosure({
     if (!closeOnEscape || !open) return;
     const handleDocumentKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      const container = containerRef.current;
-      if (container && document.activeElement && container.contains(document.activeElement)) {
+      const active = document.activeElement;
+      const inContainer = Boolean(active && containerRef.current?.contains(active));
+      const inPortal = Boolean(active && portalRef.current?.contains(active));
+      if (inContainer || inPortal) {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
@@ -113,6 +185,31 @@ export function Disclosure({
     onClick: toggle,
   };
 
+  const renderPanel = useCallback(
+    (content: React.ReactNode): React.ReactNode => {
+      if (!open) return null;
+      if (!portal || typeof document === "undefined") {
+        return content;
+      }
+      return createPortal(
+        <div
+          ref={portalRef}
+          className="vibe-disclosure-portal"
+          style={{
+            position: "fixed",
+            top: portalPos.top,
+            left: portalPos.left,
+            zIndex: "var(--z-dropdown)",
+          }}
+        >
+          {content}
+        </div>,
+        document.body
+      );
+    },
+    [open, portal, portalPos.top, portalPos.left]
+  );
+
   return (
     <>
       {children({
@@ -127,6 +224,7 @@ export function Disclosure({
           ref: containerRef,
           onKeyDown: handleKeyDown,
         },
+        renderPanel,
       })}
     </>
   );

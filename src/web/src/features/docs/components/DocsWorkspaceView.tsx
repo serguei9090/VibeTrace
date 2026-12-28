@@ -134,7 +134,12 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
   };
 
   return (
-    <main aria-label="Documentation RAG Workspace" className="docs-workspace-main">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      aria-label="Documentation RAG Workspace"
+      className="docs-workspace-main"
+    >
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "docs")}
         labelledBy={getTabElementId("workspace", "docs")}

@@ -4,6 +4,7 @@ import { ArrowDownRight, ArrowUpRight, Code2, FileCode, Network, X } from "lucid
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 import { DrawerPanel, StatusRegion } from "../../../components/ui";
+import { useOptionalMapRoomLayout } from "../hooks/useMapRoomLayout";
 import type { NodeNeighborsResponse, RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
 import { getEdgeId } from "../utils/graphTraversal";
 import { CallerGuardBadge } from "./CallerGuardBadge";
@@ -53,6 +54,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   onShowTracePath,
   fallbackFocusRef,
 }) => {
+  const layout = useOptionalMapRoomLayout();
+  const isRightRailDocked = layout ? layout.canDockRightRail && layout.isFilterOpen : false;
   const [sourceData, setSourceData] = useState<SourceResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [errText, setErrText] = useState<string | null>(null);
@@ -267,7 +270,10 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
       className="glass-panel code-inspector-drawer"
       fallbackFocusRef={fallbackFocusRef}
       renderWrapper={(content) => (
-        <Panel position="top-right" className="code-inspector-panel">
+        <Panel
+          position="top-right"
+          className={`code-inspector-panel ${isRightRailDocked ? "is-right-rail-docked" : "is-right-rail-stacked"}`}
+        >
           {content}
         </Panel>
       )}
@@ -754,6 +760,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
               padding: "10px",
               overflowY: "auto",
               overflowX: "auto",
+              scrollPaddingTop: "12px",
+              scrollPaddingBottom: "12px",
               fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
               fontSize: "0.71875rem",
               lineHeight: 1.5,

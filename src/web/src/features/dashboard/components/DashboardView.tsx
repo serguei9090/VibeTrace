@@ -244,7 +244,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       : cg?.coverage_source || "AST Call-Graph";
 
   return (
-    <main aria-label="Unified AI Quality Gate Dashboard" className="dashboard-main">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      aria-label="Unified AI Quality Gate Dashboard"
+      className="dashboard-main"
+    >
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "dashboard")}
         labelledBy={getTabElementId("workspace", "dashboard")}

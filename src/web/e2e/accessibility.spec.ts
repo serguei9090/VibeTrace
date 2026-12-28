@@ -2010,4 +2010,237 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
       await assertNoTextResizeClipping(page, viewport.width);
     }
   });
+
+  test("reveals SkipLink on first Tab and moves focus to #main-content across Map Room, Quality Gate, and Docs", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    const verifySkipLinkForWorkspace = async (workspaceLabel: string) => {
+      // Click top-left corner outside interactive controls to reset sequential focus navigation to document start
+      await page.mouse.click(1, 1);
+
+      await page.keyboard.press("Tab");
+      const skipLink = page.getByRole("link", { name: "Skip to main content" });
+      await expect(skipLink).toBeFocused();
+      await expect(skipLink).toBeVisible();
+      const box = await skipLink.boundingBox();
+      expect(box, `${workspaceLabel}: SkipLink should be visible on focus`).not.toBeNull();
+      expect(box?.width ?? 0).toBeGreaterThan(80);
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
+
+      await page.keyboard.press("Enter");
+      const focusedId = await page.evaluate(() => document.activeElement?.id ?? "");
+      expect(focusedId, `${workspaceLabel}: Enter should move focus to #main-content`).toBe(
+        "main-content"
+      );
+    };
+
+    // Map Room
+    await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
+    await verifySkipLinkForWorkspace("Map Room");
+
+    // Quality Gate
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    await expect(
+      page.getByRole("main", { name: "Unified AI Quality Gate Dashboard" })
+    ).toBeVisible();
+    await verifySkipLinkForWorkspace("Quality Gate");
+
+    // Docs
+    await page.getByRole("tab", { name: "Docs" }).click();
+    await expect(page.getByRole("main", { name: "Documentation RAG Workspace" })).toBeVisible();
+    await verifySkipLinkForWorkspace("Docs");
+  });
+
+  test("shifts React Flow Controls and legend clear of TreeSidebar with unclipped two-color focus rings", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    // Open TreeSidebar
+    await page.getByRole("button", { name: /Open Code Hierarchy Sidebar/i }).click();
+    const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+    await expect(sidebar).toBeVisible();
+
+    // Wait for inset CSS transition
+    await page.waitForTimeout(300);
+
+    const sidebarBox = await sidebar.boundingBox();
+    const controls = page.locator(".react-flow__controls");
+    const controlsBox = await controls.boundingBox();
+    const legend = page.locator(".map-legend-panel");
+    const legendBox = await legend.boundingBox();
+
+    expect(sidebarBox).not.toBeNull();
+    expect(controlsBox).not.toBeNull();
+    expect(legendBox).not.toBeNull();
+
+    if (sidebarBox && controlsBox && legendBox) {
+      expect(controlsBox.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width);
+      expect(legendBox.x).toBeGreaterThanOrEqual(controlsBox.x + controlsBox.width);
+    }
+
+    // Verify .react-flow__controls does not clip focus rings with overflow: hidden
+    const controlsOverflow = await controls.evaluate((el) => getComputedStyle(el).overflow);
+    expect(controlsOverflow).not.toBe("hidden");
+
+    // Focus first React Flow control button via keyboard modality and verify two-color focus ring
+    const firstControlBtn = controls.locator(".react-flow__controls-button").first();
+    await firstControlBtn.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(firstControlBtn).toBeFocused();
+    await expectVisibleFocusOutline(firstControlBtn, "React Flow Controls button");
+
+    const ringStyles = await firstControlBtn.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        outlineWidth: style.outlineWidth,
+        outlineColor: style.outlineColor,
+        boxShadow: style.boxShadow,
+      };
+    });
+    expect(Number.parseFloat(ringStyles.outlineWidth)).toBeGreaterThanOrEqual(2);
+    expect(ringStyles.boxShadow).not.toBe("none");
+  });
+
+  test("coordinates FilterPanel and CodeInspectorDrawer with zero overlap at desktop and narrow viewports", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    // Expand FilterPanel
+    const filterChip = page.getByRole("button", { name: /Layout & Filters/i });
+    await filterChip.click();
+    const filterBody = page.locator(".filter-panel-body");
+    await expect(filterBody).toBeVisible();
+
+    // Open CodeInspectorDrawer via the first visible VibeNode inspect button
+    const inspectBtn = page.locator(".node-inspect-btn").first();
+    await expect(inspectBtn).toBeVisible();
+    await inspectBtn.click();
+    const inspector = page.getByRole("dialog");
+    await expect(inspector).toBeVisible();
+
+    // Wait for right-rail transition
+    await page.waitForTimeout(300);
+
+    // On desktop (1280px), both FilterPanel and CodeInspectorDrawer stay open side-by-side without overlap
+    await expect(filterBody).toBeVisible();
+    const filterBox = await filterBody.boundingBox();
+    const inspectorBox = await inspector.boundingBox();
+    expect(filterBox).not.toBeNull();
+    expect(inspectorBox).not.toBeNull();
+    if (filterBox && inspectorBox) {
+      expect(filterBox.x + filterBox.width).toBeLessThanOrEqual(inspectorBox.x);
+    }
+
+    // Resize to narrower viewport (800x800): FilterPanel automatically collapses to its chip above CodeInspectorDrawer
+    await page.setViewportSize({ width: 800, height: 800 });
+    await expect(filterBody).toBeHidden();
+    const collapsedChip = page.getByRole("button", { name: /Layout & Filters/i });
+    await expect(collapsedChip).toBeVisible();
+
+    const chipBox = await collapsedChip.boundingBox();
+    const stackedInspectorBox = await inspector.boundingBox();
+    expect(chipBox).not.toBeNull();
+    expect(stackedInspectorBox).not.toBeNull();
+    if (chipBox && stackedInspectorBox) {
+      expect(chipBox.y + chipBox.height).toBeLessThanOrEqual(stackedInspectorBox.y);
+    }
+  });
+
+  test("portals MapHeader workspace dropdown into document.body without clipping and restores focus on Escape", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    const workspaceTrigger = page.getByRole("button", { name: /VibeTrace/i });
+    await expect(workspaceTrigger).toBeVisible();
+    await workspaceTrigger.click();
+
+    const dropdown = page.locator(".vibe-header-project-dropdown");
+    await expect(dropdown).toBeVisible();
+
+    // Verify dropdown is portaled outside <header> into document.body
+    const portalMeta = await dropdown.evaluate((el) => {
+      const header = document.querySelector(".vibe-header");
+      const portalWrapper = el.closest(".vibe-disclosure-portal");
+      return {
+        insideHeader: Boolean(header?.contains(el)),
+        insideBodyPortal: Boolean(portalWrapper && portalWrapper.parentElement === document.body),
+        zIndex: portalWrapper ? getComputedStyle(portalWrapper).zIndex : "",
+      };
+    });
+    expect(portalMeta.insideHeader).toBe(false);
+    expect(portalMeta.insideBodyPortal).toBe(true);
+    expect(Number.parseInt(portalMeta.zIndex, 10)).toBeGreaterThanOrEqual(50);
+
+    // Verify dropdown sits cleanly below the trigger without vertical clipping
+    const triggerBox = await workspaceTrigger.boundingBox();
+    const dropdownBox = await dropdown.boundingBox();
+    expect(triggerBox).not.toBeNull();
+    expect(dropdownBox).not.toBeNull();
+    if (triggerBox && dropdownBox) {
+      expect(dropdownBox.y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
+      expect(dropdownBox.height).toBeGreaterThan(40);
+    }
+
+    // Pressing Escape closes the portaled dropdown and returns focus to trigger
+    await page.keyboard.press("Escape");
+    await expect(dropdown).toBeHidden();
+    await expect(workspaceTrigger).toBeFocused();
+  });
+
+  test("skips obscured React Flow DOM nodes when GPU Turbo is active and reaches keyboard graph navigator", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+    await gpuToggle.click();
+
+    // Underlying React Flow viewport must be marked inert while WebGPUCanvas overlays it
+    const isViewportInert = await page
+      .locator(".react-flow__viewport")
+      .evaluate((el) => el.hasAttribute("inert"));
+    expect(isViewportInert).toBe(true);
+
+    // Tab forward from active GPU toggle button and verify focus never enters .react-flow__viewport
+    // and reaches the visible keyboard graph navigator button
+    const activeGpuToggle = page.getByRole("button", { name: /GPU/i });
+    await activeGpuToggle.focus();
+    let reachedNavigator = false;
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press("Tab");
+      const focusState = await page.evaluate(() => {
+        const active = document.activeElement;
+        const viewport = document.querySelector(".react-flow__viewport");
+        return {
+          inObscuredViewport: Boolean(active && viewport?.contains(active)),
+          ariaLabel: active?.getAttribute("aria-label") ?? "",
+        };
+      });
+      expect(
+        focusState.inObscuredViewport,
+        "Focus must never land on obscured React Flow DOM nodes behind WebGPUCanvas"
+      ).toBe(false);
+      if (/graph symbol/i.test(focusState.ariaLabel)) {
+        reachedNavigator = true;
+        break;
+      }
+    }
+    expect(reachedNavigator).toBe(true);
+  });
 });
