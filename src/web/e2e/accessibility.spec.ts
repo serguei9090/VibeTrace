@@ -446,7 +446,11 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.keyboard.press("Escape");
     await expect(projectBtn).toHaveAttribute("aria-expanded", "false");
 
-    // MapHeader: View mode toggles, Follow AI Agent, GPU Turbo
+    // MapHeader: Tools popover houses view mode toggles, Follow AI Agent, GPU Turbo
+    const toolsBtn = page.getByRole("button", { name: "Tools", exact: true });
+    await expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
+    await toolsBtn.click();
+    await expect(toolsBtn).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByRole("button", { name: "Hierarchical Explorer" })).toHaveAttribute(
       "aria-pressed",
       "true"
@@ -459,6 +463,8 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "true");
     const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
     await expect(gpuToggle).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.press("Escape");
+    await expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
 
     // TreeSidebar: Open via IconButton, verify filter label, kind chips, tree disclosures, row IconButtons
     const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
@@ -495,7 +501,10 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     );
     await hideFilterBtn.click();
 
-    // TracePathBar: labeled select, From/To inputs, Trace, Save bookmark, cancel IconButton, route toggles
+    // TracePathBar: collapsed pill expands on click -> labeled select, From/To inputs, Trace, Save bookmark, cancel IconButton, route toggles
+    const tracepathTrigger = page.getByRole("button", { name: "Tracepath" });
+    await expect(tracepathTrigger).toHaveAttribute("aria-expanded", "false");
+    await tracepathTrigger.click();
     const savedSelect = page.getByLabel("Saved Architectural Traces");
     await expect(savedSelect).toBeVisible();
     await page.getByLabel("From symbol").fill("src.App");
@@ -522,12 +531,14 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.getByRole("button", { name: "Cancel bookmark" }).click();
     await page.getByRole("button", { name: "Clear tracepath" }).click();
 
-    // WebGPUCanvas: Enable GPU Turbo, verify role="img" + aria-label, keyboard-select node -> opens CodeInspectorDrawer
-    await gpuToggle.click();
+    // WebGPUCanvas: Enable GPU Turbo via Tools popover, verify role="img" + aria-label, keyboard-select node -> opens CodeInspectorDrawer
+    await toolsBtn.click();
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
     await expect(page.getByRole("button", { name: /GPU \(/i })).toHaveAttribute(
       "aria-pressed",
       "true"
     );
+    await page.keyboard.press("Escape");
     const gpuCanvas = page.locator("canvas[role='img']");
     await expect(gpuCanvas).toHaveAttribute("aria-label", /Interactive architecture graph canvas/i);
 
@@ -618,8 +629,10 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // Enable GPU Turbo to use keyboard symbol navigator trigger
+    // Enable GPU Turbo via Tools popover to use keyboard symbol navigator trigger
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
     await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
@@ -909,8 +922,10 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // Enable WebGPU Turbo mode
+    // Enable WebGPU Turbo mode via Tools popover
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
     await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.keyboard.press("Escape");
     const gpuCanvas = page.locator("canvas[role='img']");
     await expect(gpuCanvas).toBeVisible();
 
@@ -1123,6 +1138,7 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
     await expectNoColorContrastViolations(page, "Map Room");
 
     // 2. Map Room with active Trace (Route 1 & Route 2)
+    await page.getByRole("button", { name: "Tracepath" }).click();
     await page.getByLabel("From symbol").fill("src.App");
     await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
     await page.getByRole("button", { name: "Trace", exact: true }).click();
@@ -1134,8 +1150,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
     await page.getByRole("button", { name: "Clear tracepath" }).click();
 
     // 3. Code Inspector Drawer with Split, Security, and Quality audit cards
-    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
-    await gpuToggle.click();
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
@@ -1260,7 +1277,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
       expect(inspectSize.height).toBeGreaterThanOrEqual(24);
       await inspectBtn.click();
     } else {
+      await page.getByRole("button", { name: "Tools", exact: true }).click();
       await page.getByRole("button", { name: /GPU Turbo/i }).click();
+      await page.keyboard.press("Escape");
       const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
       await navigatorBtn.focus();
       await page.keyboard.press("Enter");
@@ -1318,10 +1337,13 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
       await expectVisibleFocusOutline(symbolSearch, `${modeLabel} symbol search input`);
 
       // Open Code Inspector via GPU Turbo keyboard navigator and verify audit disclosure triggers
+      const toolsBtn = page.getByRole("button", { name: "Tools", exact: true });
+      await toolsBtn.click();
       const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
       if ((await gpuToggle.count()) > 0) {
         await gpuToggle.click();
       }
+      await page.keyboard.press("Escape");
       const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
       await navigatorBtn.focus();
       await page.keyboard.press("Enter");
@@ -1407,7 +1429,8 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(assertiveAnnouncer).toHaveClass(/sr-only/);
     await expect(assertiveAnnouncer).toHaveText("");
 
-    // AgentRadarBadge mounts a pre-mounted polite status region next to Follow AI Agent
+    // AgentRadarBadge mounts a pre-mounted polite status region next to Follow AI Agent inside Tools popover
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
     const followAgentBtn = page.getByRole("button", { name: "Follow AI Agent" });
     const radarStatus = followAgentBtn.locator("xpath=following-sibling::span[@role='status']");
     await expect(radarStatus).toHaveCount(1);
@@ -1416,6 +1439,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
 
     // WebGPUCanvas keyboard navigation announces via root polite announcer (no duplicate local live region)
     await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await expect(politeAnnouncer).toContainText("App, function, 1 of 3");
@@ -1550,6 +1574,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await page.goto("/");
 
     const politeAnnouncer = page.locator('[data-announcer="polite"]');
+    await page.getByRole("button", { name: "Tracepath" }).click();
     await page.getByLabel("From symbol").fill("src.App");
     await expect(politeAnnouncer).toContainText("1 reachable symbol from src.App");
 
@@ -1635,7 +1660,9 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await page.goto("/");
 
     // Open CodeInspectorDrawer via WebGPU keyboard navigator
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
     await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
@@ -1880,14 +1907,13 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
     await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
     await assertNoReflowClipping(page, 320);
 
-    // Verify secondary Map Tools disclosure works at 320px without clipping
-    const mapToolsBtn = page.getByRole("button", { name: /Map Tools/i });
+    // Verify header Tools disclosure works at 320px without clipping
+    const mapToolsBtn = page.getByRole("button", { name: "Tools", exact: true });
     await expect(mapToolsBtn).toBeVisible();
     await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "false");
     await mapToolsBtn.click();
     await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByLabel("Search symbols")).toBeVisible();
-    await expect(page.getByRole("button", { name: /Sync Graph/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Hierarchical Explorer" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Follow AI Agent" })).toBeVisible();
     await expect(page.getByRole("button", { name: /GPU Turbo/i })).toBeVisible();
     await assertNoReflowClipping(page, 320);
