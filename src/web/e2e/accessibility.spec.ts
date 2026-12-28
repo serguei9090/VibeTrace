@@ -573,14 +573,15 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
 
     const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
     await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false");
-    const controlsId = await sidebarToggle.getAttribute("aria-controls");
-    expect(controlsId).toBeTruthy();
+    await expect(sidebarToggle).not.toHaveAttribute("aria-controls");
 
     // Open via keyboard (Enter)
     await sidebarToggle.focus();
     await page.keyboard.press("Enter");
 
     await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
+    const controlsId = await sidebarToggle.getAttribute("aria-controls");
+    expect(controlsId).toBeTruthy();
     const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
     await expect(sidebar).toBeVisible();
     await expect(sidebar).toHaveAttribute("id", controlsId!);
@@ -860,7 +861,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
       "true"
     );
     await expect(
-      dialog.getByRole("button", { name: "Inspect calls edge from Caller6 to App at line 20" })
+      dialog.getByRole("button", { name: "L20: Inspect calls edge from Caller6 to App" })
     ).toBeVisible();
 
     const showAllCalleesBtn = dialog.getByRole("button", { name: /Show all 8 callees/i });
@@ -874,7 +875,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
 
     // Activate outgoing call-site edge button via keyboard (Enter)
     const callee7EdgeBtn = dialog.getByRole("button", {
-      name: "Inspect calls edge from App to Callee7 at line 46",
+      name: "L46: Inspect calls edge from App to Callee7",
     });
     await expect(callee7EdgeBtn).toBeVisible();
     await callee7EdgeBtn.focus();
@@ -888,7 +889,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
 
     // Activate incoming caller edge button via keyboard (Space) -> switches to caller source and highlights line 22
     const incomingEdgeBtn = dialog.getByRole("button", {
-      name: "Inspect routes edge from get_graph to App at line 22",
+      name: "L22: Inspect routes edge from get_graph to App",
     });
     await incomingEdgeBtn.focus();
     await page.keyboard.press("Space");
@@ -2176,5 +2177,205 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
       ).toBeVisible();
       await assertNoTextResizeClipping(page, viewport.width);
     }
+  });
+});
+
+async function expectValidAriaReferences(page: Page, contextLabel: string) {
+  const dangling = await page.evaluate(() => {
+    const issues: Array<{ attr: string; id: string; html: string }> = [];
+    for (const attr of ["aria-controls", "aria-describedby"] as const) {
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`))) {
+        const raw = (el.getAttribute(attr) || "").trim();
+        if (!raw) continue;
+        for (const id of raw.split(/\s+/)) {
+          if (!document.getElementById(id)) {
+            issues.push({
+              attr,
+              id,
+              html: el.outerHTML.slice(0, 160),
+            });
+          }
+        }
+      }
+    }
+    return issues;
+  });
+
+  expect(
+    dangling,
+    `Expected zero dangling aria-controls/aria-describedby references in ${contextLabel}, found:\n${JSON.stringify(dangling, null, 2)}`
+  ).toEqual([]);
+}
+
+async function expectNoLabelContentNameMismatch(page: Page, contextLabel: string) {
+  const results = await new AxeBuilder({ page })
+    .withRules(["label-content-name-mismatch"])
+    .analyze();
+  expect(
+    results.violations,
+    `Expected zero label-content-name-mismatch violations in ${contextLabel}, found:\n${JSON.stringify(
+      results.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        nodes: v.nodes.map((n) => ({
+          target: n.target,
+          html: n.html,
+          failureSummary: n.failureSummary,
+        })),
+      })),
+      null,
+      2
+    )}`
+  ).toEqual([]);
+}
+
+test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => {
+  test("verifies zero label-content-name-mismatch, valid aria-controls/aria-describedby, no Project Workspace aria-haspopup, and visible-first button names across Map Room, Quality Gate, and Docs", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Map Room default: only active tab has aria-controls; Project Workspace has no aria-haspopup
+    const mapTab = page.getByRole("tab", { name: "Map Room" });
+    const gateTab = page.getByRole("tab", { name: "Quality Gate" });
+    const docsTab = page.getByRole("tab", { name: "Docs" });
+    await expect(mapTab).toHaveAttribute("aria-controls", "workspace-panel-map");
+    await expect(gateTab).not.toHaveAttribute("aria-controls");
+    await expect(docsTab).not.toHaveAttribute("aria-controls");
+
+    const projectBtn = page.getByRole("button", { name: /VibeTrace/i });
+    await expect(projectBtn).not.toHaveAttribute("aria-haspopup");
+    await expect(projectBtn).not.toHaveAttribute("aria-controls");
+    await expectValidAriaReferences(page, "Map Room (default)");
+    await expectNoLabelContentNameMismatch(page, "Map Room (default)");
+
+    // Open Project Workspace disclosure -> aria-controls resolves to mounted panel
+    await projectBtn.click();
+    await expect(projectBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(projectBtn).toHaveAttribute("aria-controls");
+    await expectValidAriaReferences(page, "Map Room (Project Workspace open)");
+    await page.keyboard.press("Escape");
+    await expect(projectBtn).not.toHaveAttribute("aria-controls");
+
+    // 2. WebGPUCanvas tooltip linkage via aria-describedby
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await expect(navigatorBtn).not.toHaveAttribute("aria-describedby");
+
+    await navigatorBtn.focus();
+    const tooltip = page.getByRole("tooltip");
+    await expect(tooltip).toBeVisible();
+    const tooltipId = await tooltip.getAttribute("id");
+    expect(tooltipId).toBeTruthy();
+    await expect(navigatorBtn).toHaveAttribute("aria-describedby", tooltipId!);
+    await expectValidAriaReferences(page, "Map Room (WebGPUCanvas tooltip visible)");
+
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+    await expect(navigatorBtn).not.toHaveAttribute("aria-describedby");
+
+    // 3. CodeInspectorDrawer open: zero label-content-name-mismatch, visible-first edge & Focus/Reveal labels
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+
+    await expect(
+      dialog.getByRole("button", {
+        name: "L22: Inspect routes edge from get_graph to App",
+        exact: true,
+      })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", {
+        name: "L80: Inspect calls edge from App to CodeInspectorDrawer",
+        exact: true,
+      })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /^(Focus|\+ Reveal) get_graph$/ })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /^(Focus|\+ Reveal) CodeInspectorDrawer$/ })
+    ).toBeVisible();
+
+    await expectValidAriaReferences(page, "Map Room (CodeInspectorDrawer open)");
+    await expectNoLabelContentNameMismatch(page, "Map Room (CodeInspectorDrawer open)");
+    await dialog.getByRole("button", { name: "Close code inspector" }).click();
+
+    // 4. Quality Gate workspace: active tab aria-controls + visible-first repeated button labels
+    await gateTab.click();
+    await expect(gateTab).toHaveAttribute("aria-controls", "workspace-panel-dashboard");
+    await expect(mapTab).not.toHaveAttribute("aria-controls");
+    await expect(docsTab).not.toHaveAttribute("aria-controls");
+
+    await expect(
+      page.getByRole("button", { name: "Inspect on Map: App", exact: true })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Inspect on Map: CodeInspectorDrawer", exact: true })
+    ).toBeVisible();
+    await expectValidAriaReferences(page, "Quality Gate (Coverage tab)");
+    await expectNoLabelContentNameMismatch(page, "Quality Gate (Coverage tab)");
+
+    await page.getByRole("tab", { name: /Architectural Splits/i }).click();
+    await expect(
+      page.getByRole("button", { name: "Approve Baseline: src.App", exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Map: App", exact: true })).toBeVisible();
+    await expectValidAriaReferences(page, "Quality Gate (Splits tab)");
+    await expectNoLabelContentNameMismatch(page, "Quality Gate (Splits tab)");
+
+    await page.getByRole("tab", { name: /Security, IaC & Secrets/i }).click();
+    await expect(
+      page.getByRole("button", { name: "Approve Exception: Example Vulnerability", exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Map: App", exact: true })).toBeVisible();
+    await expectValidAriaReferences(page, "Quality Gate (Security tab)");
+    await expectNoLabelContentNameMismatch(page, "Quality Gate (Security tab)");
+
+    // 5. Docs workspace: visible-first CatalogCard Re-Index label + valid ARIA references
+    await docsTab.click();
+    await expect(docsTab).toHaveAttribute("aria-controls", "workspace-panel-docs");
+    await expect(mapTab).not.toHaveAttribute("aria-controls");
+    await expect(gateTab).not.toHaveAttribute("aria-controls");
+
+    await expect(
+      page.getByRole("button", { name: "Re-Index architecture", exact: true })
+    ).toBeVisible();
+    await expectValidAriaReferences(page, "Docs workspace");
+    await expectNoLabelContentNameMismatch(page, "Docs workspace");
+  });
+
+  test("verifies CallerGuardBadge renders non-interactive status for 0 callers and interactive Disclosure for >0 callers", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.route("**/api/vibe/guard**", async (route) => {
+      await route.fulfill({
+        json: {
+          found: true,
+          symbol: "App",
+          total_callers: 0,
+          callers: [],
+          safety_advisory: "Safe",
+        },
+      });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await page.keyboard.press("Enter");
+
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("Caller Guard: 0 Callers (Safe)")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /Caller Guard:/i })).toHaveCount(0);
+    await expectValidAriaReferences(page, "CodeInspectorDrawer (0 callers)");
   });
 });

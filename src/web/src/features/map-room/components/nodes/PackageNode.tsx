@@ -35,7 +35,7 @@ export const PackageNode = memo(
         {/* Package Header */}
         <div className="package-node-header">
           <div className="package-node-title-group">
-            <Folder size={16} style={{ color: "#818cf8", flexShrink: 0 }} />
+            <Folder size={16} aria-hidden="true" style={{ color: "#818cf8", flexShrink: 0 }} />
             <span className="package-node-title" title={data.label}>
               {data.shortName}
             </span>
@@ -49,12 +49,12 @@ export const PackageNode = memo(
         {/* Metrics Row */}
         <div className="package-node-metrics">
           <span className="package-node-metric-chip">
-            <FileCode size={12} style={{ color: "#38bdf8" }} />
+            <FileCode size={12} aria-hidden="true" style={{ color: "#38bdf8" }} />
             {data.fileCount} {data.fileCount === 1 ? "file" : "files"}
           </span>
 
           <span className="package-node-metric-chip">
-            <Code size={12} style={{ color: "#a855f7" }} />
+            <Code size={12} aria-hidden="true" style={{ color: "#a855f7" }} />
             {data.symbolCount} symbols
           </span>
         </div>
@@ -76,11 +76,12 @@ export const PackageNode = memo(
         {/* Action Footer with nodrag nopan */}
         <button
           type="button"
+          aria-label={`Explore Package ${data.shortName}`}
           onClick={() => data.onExplorePackage(data.label)}
           className="vibe-btn vibe-btn-sm nodrag nopan package-node-explore-btn"
         >
           <span>Explore Package</span>
-          <ArrowUpRight size={12} />
+          <ArrowUpRight size={12} aria-hidden="true" />
         </button>
       </div>
     );
