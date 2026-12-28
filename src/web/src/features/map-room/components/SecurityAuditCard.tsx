@@ -10,6 +10,7 @@ import {
 import type React from "react";
 import { useEffect, useState } from "react";
 import { Disclosure, useActionFeedback } from "../../../components/ui";
+import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import type { SecurityAuditReportUI, SecurityFindingUI } from "../types";
 
 interface SecurityAuditCardProps {
@@ -199,7 +200,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                     {f.metadata?.tainted_variables &&
                       Object.keys(f.metadata.tainted_variables).length > 0 && (
                         <div style={{ fontSize: 10.5, color: "#cbd5e1" }}>
-                          Tainted Def-Use variables:{" "}
+                          {MAP_ROOM_COPY.untrustedDataVariables}:{" "}
                           {Object.entries(f.metadata.tainted_variables)
                             .map(([fn, vars]) => `${fn}(${vars.join(", ")})`)
                             .join(" → ")}

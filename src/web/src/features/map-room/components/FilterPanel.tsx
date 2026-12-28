@@ -13,6 +13,7 @@ import {
 import type React from "react";
 import { useState } from "react";
 import { Disclosure, ToggleButton, ToggleGroup } from "../../../components/ui";
+import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import type { LayoutMode } from "../types";
 
 const ALL_SYMBOLS = [
@@ -216,17 +217,17 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                                 [
                                   {
                                     id: "map",
-                                    label: "Architecture Map",
+                                    label: MAP_ROOM_COPY.layoutModes.map,
                                     icon: <MapIcon size={13} aria-hidden="true" />,
                                   },
                                   {
                                     id: "trace",
-                                    label: "Tracepath LR",
+                                    label: MAP_ROOM_COPY.layoutModes.trace,
                                     icon: <GitBranch size={13} aria-hidden="true" />,
                                   },
                                   {
                                     id: "impact",
-                                    label: "Blast Radius",
+                                    label: MAP_ROOM_COPY.layoutModes.impact,
                                     icon: <Activity size={13} aria-hidden="true" />,
                                   },
                                 ] as const
