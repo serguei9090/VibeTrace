@@ -275,6 +275,17 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   }, [displayedNode]);
 
   useEffect(() => {
+    if (!dismissedNodeId) return;
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        scheduleHideHover();
+      }
+    };
+    window.addEventListener("mousemove", handleWindowMouseMove);
+    return () => window.removeEventListener("mousemove", handleWindowMouseMove);
+  }, [dismissedNodeId, scheduleHideHover]);
+
+  useEffect(() => {
     if (!activeKeyboardNode) return;
     announce(
       `${activeKeyboardNode.label}, ${activeKeyboardNode.kind}, ${focusedIndex + 1} of ${gpuNodes.length}`,

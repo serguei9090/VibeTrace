@@ -2206,27 +2206,47 @@ body {
   border-color: rgba(165, 180, 252, 0.7);
 }
 
-.vibe-node-sig-btn {
-  width: 100%;
-  min-height: var(--target-min-size);
+.vibe-node-sig-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-top: 6px;
-  font-size: 10px;
-  font-family: "JetBrains Mono", monospace;
   background: rgba(0, 0, 0, 0.25);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 3px 6px;
   border-radius: 4px;
+  padding: 0 2px 0 6px;
+}
+
+.vibe-node-sig-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 10px;
+  font-family: "JetBrains Mono", monospace;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
+}
+
+.vibe-node-sig-btn {
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
+  font-size: 10px;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(165, 180, 252, 0.28);
+  padding: 0 5px;
+  border-radius: 4px;
   cursor: pointer;
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .vibe-node-sig-btn:hover {
-  background: rgba(99, 102, 241, 0.14);
-  border-color: rgba(165, 180, 252, 0.35);
+  background: rgba(99, 102, 241, 0.28);
+  border-color: rgba(165, 180, 252, 0.55);
 }
 
 /* Global Prefers-Reduced-Motion Fallback */

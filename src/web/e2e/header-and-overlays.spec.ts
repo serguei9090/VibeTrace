@@ -179,7 +179,7 @@ test.describe("Consolidated 60px VibeTrace header and collapsed idle overlays", 
     await expect(toolsPopover.getByRole("button", { name: "Full Map" })).toBeVisible();
     await expect(toolsPopover.getByRole("button", { name: "Roots" })).toBeVisible();
     await expect(toolsPopover.getByRole("button", { name: "Follow AI Agent" })).toBeVisible();
-    await expect(toolsPopover.getByRole("button", { name: /GPU Turbo/i })).toBeVisible();
+    await expect(toolsPopover.getByRole("button", { name: "Fast rendering" })).toBeVisible();
     await expect(toolsPopover.locator(".vibe-stat-chip")).toBeVisible();
 
     await page.screenshot({ path: "/tmp/vibetrace-1280-tools-popover.png" });

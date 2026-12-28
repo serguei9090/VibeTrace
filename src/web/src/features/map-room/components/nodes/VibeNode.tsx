@@ -200,33 +200,43 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
       </div>
       {data.signature &&
         (data.signature.length > 36 ? (
-          <Disclosure portal closeOnEscape>
-            {({ triggerProps, panelProps, containerProps, renderPanel }) => (
-              <div {...containerProps}>
-                <button
-                  {...triggerProps}
-                  className="nodrag nopan vibe-node-sig-btn"
-                  style={{
-                    color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : "#94a3b8",
-                  }}
-                  aria-label={`${data.signature!.substring(0, 36)}... — show full signature`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    triggerProps.onClick();
-                  }}
-                >
-                  {data.signature!.substring(0, 36)}...
-                </button>
-                {renderPanel(
-                  <div {...panelProps} className="vibe-metadata-popover">
-                    <div className="vibe-metadata-popover-title">Full Signature</div>
-                    <pre className="vibe-metadata-popover-code">{data.signature}</pre>
-                  </div>
-                )}
-              </div>
-            )}
-          </Disclosure>
+          <div className="vibe-node-sig-row">
+            <span
+              className="vibe-node-sig-text"
+              style={{
+                color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : "#94a3b8",
+              }}
+            >
+              {data.signature.substring(0, 36)}
+            </span>
+            <Disclosure portal closeOnEscape>
+              {({ triggerProps, panelProps, containerProps, renderPanel }) => (
+                <div {...containerProps} style={{ display: "inline-flex", flexShrink: 0 }}>
+                  <button
+                    {...triggerProps}
+                    className="nodrag nopan vibe-node-sig-btn"
+                    style={{
+                      color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : "#cbd5e1",
+                    }}
+                    aria-label={`${data.signature!.substring(0, 36)}... — show full signature`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerProps.onClick();
+                    }}
+                  >
+                    ...
+                  </button>
+                  {renderPanel(
+                    <div {...panelProps} className="vibe-metadata-popover">
+                      <div className="vibe-metadata-popover-title">Full Signature</div>
+                      <pre className="vibe-metadata-popover-code">{data.signature}</pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </Disclosure>
+          </div>
         ) : (
           <div
             style={{
