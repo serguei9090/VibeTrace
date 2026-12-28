@@ -1,6 +1,6 @@
 import { useViewport } from "@xyflow/react";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAnnouncer } from "../../../components/ui";
 import type { RawGraphEdge, RawGraphNode, TracePathResponse } from "../types";
 import {
@@ -46,6 +46,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   const [dismissedNodeId, setDismissedNodeId] = useState<string | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTooltipHoveredRef = useRef(false);
+  const tooltipId = useId();
   const { announce } = useAnnouncer();
 
   const cancelHideTimer = useCallback(() => {
@@ -337,6 +338,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
               ? `Graph symbol ${focusedIndex + 1} of ${gpuNodes.length}: ${activeKeyboardNode.label} (${activeKeyboardNode.kind}). Use arrow keys to browse symbols, press Enter to inspect.`
               : `Keyboard graph symbol navigator (${gpuNodes.length} symbols). Use arrow keys to browse, Enter to inspect.`
           }
+          aria-describedby={displayedNode ? tooltipId : undefined}
           onFocus={handleNavigatorFocus}
           onBlur={handleNavigatorBlur}
           onKeyDown={handleNavigatorKeyDown}
@@ -361,6 +363,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
       )}
       {displayedNode && (
         <div
+          id={tooltipId}
           role="tooltip"
           onMouseEnter={() => {
             isTooltipHoveredRef.current = true;

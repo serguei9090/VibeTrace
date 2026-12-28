@@ -70,6 +70,7 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
         <button
           type="button"
           disabled={indexing}
+          aria-label={indexing ? `Indexing... ${catalog.name}` : `Re-Index ${catalog.name}`}
           onClick={() => onIndex(catalog.name, isGlobal)}
           style={{
             display: "flex",

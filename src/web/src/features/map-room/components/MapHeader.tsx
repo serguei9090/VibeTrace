@@ -248,7 +248,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
             label={isSidebarOpen ? "Close Code Hierarchy Sidebar" : "Open Code Hierarchy Sidebar"}
             pressed={isSidebarOpen}
             expanded={isSidebarOpen}
-            controls={sidebarId}
+            controls={isSidebarOpen ? sidebarId : undefined}
             className={`vibe-btn vibe-btn-icon ${isSidebarOpen ? "vibe-btn-active" : ""}`}
             onClick={onToggleSidebar}
             icon={isSidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
@@ -315,7 +315,6 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
             <Disclosure
               open={showProjectDropdown}
               onOpenChange={setShowProjectDropdown}
-              haspopup="true"
               closeOnEscape
             >
               {({ open, triggerProps, panelProps, containerProps }) => (

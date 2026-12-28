@@ -292,10 +292,11 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                     <button
                       type="button"
                       className="vibe-btn vibe-btn-sm"
+                      aria-label={`Inspect on Map: ${u.symbol}`}
                       onClick={() => onInspectSymbolOnMap(u.symbol, u.file_path)}
                       title="Open in Map Room and focus symbol"
                     >
-                      <Compass size={12} color="#818cf8" />
+                      <Compass size={12} color="#818cf8" aria-hidden="true" />
                       Inspect on Map
                     </button>
                   </div>
@@ -353,7 +354,11 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       <code style={{ fontSize: 10.5, opacity: 0.6 }}>{sp.code_hash}</code>
                     </div>
                     <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 2 }}>
-                      <FileCode2 size={11} style={{ marginRight: 4, verticalAlign: "middle" }} />
+                      <FileCode2
+                        size={11}
+                        aria-hidden="true"
+                        style={{ marginRight: 4, verticalAlign: "middle" }}
+                      />
                       {sp.file_path}:L{sp.start_line}-{sp.end_line}
                       {sp.rationale && (
                         <span style={{ marginLeft: 10, color: "#a5b4fc" }}>— "{sp.rationale}"</span>
@@ -366,6 +371,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       <button
                         type="button"
                         className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                        aria-label={`Approve Baseline: ${sp.qualified_name}`}
                         disabled={busyKey === key}
                         onClick={async () => {
                           setBusyKey(key);
@@ -376,16 +382,19 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                           }
                         }}
                       >
-                        {busyKey === key ? <RefreshCw size={12} className="spin" /> : null}
+                        {busyKey === key ? (
+                          <RefreshCw size={12} className="spin" aria-hidden="true" />
+                        ) : null}
                         Approve Baseline
                       </button>
                     )}
                     <button
                       type="button"
                       className="vibe-btn vibe-btn-sm"
+                      aria-label={`Map: ${sp.symbol}`}
                       onClick={() => onInspectSymbolOnMap(sp.symbol, sp.file_path)}
                     >
-                      <ExternalLink size={12} />
+                      <ExternalLink size={12} aria-hidden="true" />
                       Map
                     </button>
                   </div>
@@ -406,7 +415,11 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                   fontSize: 13,
                 }}
               >
-                <ShieldCheck size={28} style={{ marginBottom: 8, opacity: 0.85 }} />
+                <ShieldCheck
+                  size={28}
+                  aria-hidden="true"
+                  style={{ marginBottom: 8, opacity: 0.85 }}
+                />
                 <div>Zero security, IaC, secret, or call-graph taint vulnerabilities detected.</div>
               </div>
             ) : (
@@ -473,6 +486,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                         <button
                           type="button"
                           className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                          aria-label={`Approve Exception: ${f.title}`}
                           disabled={busyKey === f.id}
                           onClick={async () => {
                             setBusyKey(f.id);
@@ -490,9 +504,10 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                         <button
                           type="button"
                           className="vibe-btn vibe-btn-sm"
+                          aria-label={`Map: ${f.symbol_name}`}
                           onClick={() => onInspectSymbolOnMap(f.symbol_name || "", f.file_path)}
                         >
-                          <Compass size={12} />
+                          <Compass size={12} aria-hidden="true" />
                           Map
                         </button>
                       )}
