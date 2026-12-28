@@ -141,6 +141,228 @@ def _parse_external_line_coverage(
     return None, None
 
 
+_SQLITE_CHUNK_SIZE = 400
+
+
+def _chunked(items: list[str], size: int = _SQLITE_CHUNK_SIZE) -> list[list[str]]:
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def _build_path_variants(changed_files: set[str]) -> list[str]:
+    variants: set[str] = set()
+    for path in changed_files:
+        variants.add(path)
+        if "/" in path:
+            variants.add(path.replace("/", "\\"))
+        if "\\" in path:
+            variants.add(path.replace("\\", "/"))
+    return sorted(variants)
+
+
+def _evaluate_full_graph(db: IndexerDB) -> tuple[int, int, list[UntestedSymbol]]:
+    """Evaluates AST symbol coverage across the full repository via 3-hop forward BFS."""
+    with db._get_conn() as conn:
+        node_rows = conn.execute(
+            "SELECT id, name, kind, file_path, start_line, end_line FROM nodes "
+            "WHERE kind IN ('function', 'method')"
+        ).fetchall()
+        edge_rows = conn.execute(
+            "SELECT from_node_id, to_node_id FROM edges WHERE relation_type = 'calls'"
+        ).fetchall()
+
+    node_by_id: dict[str, dict] = {}
+    test_node_ids: set[str] = set()
+    for r in node_rows:
+        nid, name, kind, fp, s_ln, e_ln = (
+            r[0],
+            r[1],
+            r[2],
+            (r[3] or "").replace("\\", "/"),
+            r[4] or 1,
+            r[5] or 1,
+        )
+        info = {
+            "id": nid,
+            "name": name or "",
+            "kind": kind,
+            "file_path": fp,
+            "start_line": s_ln,
+            "end_line": e_ln,
+        }
+        node_by_id[nid] = info
+        if _is_test_symbol_or_file(info["name"], fp):
+            test_node_ids.add(nid)
+
+    # Forward call graph from all test functions (up to 3 hops)
+    callees_by_src: dict[str, set[str]] = {}
+    for src_id, tgt_id in edge_rows:
+        callees_by_src.setdefault(src_id, set()).add(tgt_id)
+
+    covered_ids: set[str] = set(test_node_ids)
+    frontier: set[str] = set(test_node_ids)
+    for _ in range(3):
+        next_frontier: set[str] = set()
+        for u in frontier:
+            for v in callees_by_src.get(u, ()):
+                if v not in covered_ids:
+                    covered_ids.add(v)
+                    next_frontier.add(v)
+        if not next_frontier:
+            break
+        frontier = next_frontier
+
+    # Also check if any test file references the function name directly
+    covered_names: set[str] = {node_by_id[nid]["name"] for nid in covered_ids if nid in node_by_id}
+
+    target_nodes: list[dict] = []
+    for info in node_by_id.values():
+        fp = info["file_path"]
+        name = info["name"]
+        if not fp or _is_test_symbol_or_file(name, fp) or name.startswith("_"):
+            continue
+        target_nodes.append(info)
+
+    tested_count = 0
+    untested: list[UntestedSymbol] = []
+    for info in target_nodes:
+        if info["id"] in covered_ids or info["name"] in covered_names:
+            tested_count += 1
+        else:
+            untested.append(
+                UntestedSymbol(
+                    symbol=info["name"],
+                    file_path=info["file_path"],
+                    start_line=info["start_line"],
+                )
+            )
+
+    return len(target_nodes), tested_count, untested
+
+
+def _evaluate_scoped_reverse(
+    db: IndexerDB,
+    changed_files: set[str],
+    file_ranges: dict[str, list[tuple[int, int]]],
+) -> tuple[int, int, list[UntestedSymbol]]:
+    """Evaluates AST symbol coverage for changed files via bounded 3-hop reverse SQLite CTE."""
+    path_variants = _build_path_variants(changed_files)
+    if not path_variants:
+        return 0, 0, []
+
+    with db._get_conn() as conn:
+        raw_rows: list[tuple] = []
+        for chunk in _chunked(path_variants):
+            placeholders = ",".join("?" for _ in chunk)
+            raw_rows.extend(
+                conn.execute(
+                    "SELECT rowid, id, name, kind, file_path, start_line, end_line "
+                    "FROM nodes "
+                    f"WHERE kind IN ('function', 'method') AND file_path IN ({placeholders})",
+                    chunk,
+                ).fetchall()
+            )
+
+        raw_rows.sort(key=lambda r: r[0])
+
+        target_nodes: list[dict] = []
+        for r in raw_rows:
+            nid = r[1]
+            name = r[2] or ""
+            kind = r[3]
+            fp = (r[4] or "").replace("\\", "/")
+            s_ln = r[5] or 1
+            e_ln = r[6] or 1
+            if not fp or _is_test_symbol_or_file(name, fp) or name.startswith("_"):
+                continue
+            if fp not in changed_files:
+                continue
+            ranges = file_ranges.get(fp)
+            if ranges and not any(s_ln <= r_e and e_ln >= r_s for r_s, r_e in ranges):
+                continue
+            target_nodes.append(
+                {
+                    "id": nid,
+                    "name": name,
+                    "kind": kind,
+                    "file_path": fp,
+                    "start_line": s_ln,
+                    "end_line": e_ln,
+                }
+            )
+
+        if not target_nodes:
+            return 0, 0, []
+
+        # Preserve exact covered_names equivalence by seeding all same-name sibling nodes
+        seed_name_by_id: dict[str, str] = {info["id"]: info["name"] for info in target_nodes}
+        target_names = sorted({info["name"] for info in target_nodes})
+        for chunk in _chunked(target_names):
+            placeholders = ",".join("?" for _ in chunk)
+            for sid, sname in conn.execute(
+                "SELECT id, name FROM nodes "
+                f"WHERE kind IN ('function', 'method') AND name IN ({placeholders})",
+                chunk,
+            ).fetchall():
+                seed_name_by_id[sid] = sname or ""
+
+        # Bounded 3-hop reverse traversal over 'calls' edges using idx_edges_to
+        covered_ids: set[str] = set()
+        covered_names: set[str] = set()
+        test_node_cache: dict[str, bool] = {}
+        seed_ids = list(seed_name_by_id.keys())
+        for chunk in _chunked(seed_ids):
+            values_sql = ",".join("(?)" for _ in chunk)
+            rows = conn.execute(
+                f"""
+                WITH RECURSIVE seeds(seed_id) AS (
+                    VALUES {values_sql}
+                ),
+                ancestors(seed_id, node_id, depth) AS (
+                    SELECT seed_id, seed_id, 0 FROM seeds
+                    UNION
+                    SELECT a.seed_id, e.from_node_id, a.depth + 1
+                    FROM ancestors a
+                    JOIN edges e ON e.to_node_id = a.node_id
+                    WHERE e.relation_type = 'calls' AND a.depth < 3
+                ),
+                reached(seed_id, node_id) AS (
+                    SELECT DISTINCT seed_id, node_id FROM ancestors
+                )
+                SELECT r.seed_id, n.id, n.name, n.file_path
+                FROM reached r
+                JOIN nodes n ON n.id = r.node_id
+                WHERE n.kind IN ('function', 'method')
+                """,
+                chunk,
+            ).fetchall()
+            for seed_id, anc_id, anc_name, anc_fp in rows:
+                is_test = test_node_cache.get(anc_id)
+                if is_test is None:
+                    is_test = _is_test_symbol_or_file(
+                        anc_name or "", (anc_fp or "").replace("\\", "/")
+                    )
+                    test_node_cache[anc_id] = is_test
+                if is_test:
+                    covered_ids.add(seed_id)
+                    covered_names.add(seed_name_by_id[seed_id])
+
+    tested_count = 0
+    untested: list[UntestedSymbol] = []
+    for info in target_nodes:
+        if info["id"] in covered_ids or info["name"] in covered_names:
+            tested_count += 1
+        else:
+            untested.append(
+                UntestedSymbol(
+                    symbol=info["name"],
+                    file_path=info["file_path"],
+                    start_line=info["start_line"],
+                )
+            )
+
+    return len(target_nodes), tested_count, untested
+
+
 class CoverageService:
     """Computes instant AST test-caller reachability + optional Cobertura/LCOV line coverage."""
 
@@ -159,94 +381,15 @@ class CoverageService:
         threshold = min_coverage if min_coverage is not None else cfg_min
         enforced = enforce or cfg_enforce
 
-        with db._get_conn() as conn:
-            node_rows = conn.execute(
-                "SELECT id, name, kind, file_path, start_line, end_line FROM nodes "
-                "WHERE kind IN ('function', 'method')"
-            ).fetchall()
-            edge_rows = conn.execute(
-                "SELECT from_node_id, to_node_id FROM edges WHERE relation_type = 'calls'"
-            ).fetchall()
-
-        node_by_id: dict[str, dict] = {}
-        test_node_ids: set[str] = set()
-        for r in node_rows:
-            nid, name, kind, fp, s_ln, e_ln = (
-                r[0],
-                r[1],
-                r[2],
-                (r[3] or "").replace("\\", "/"),
-                r[4] or 1,
-                r[5] or 1,
+        if scope == "full":
+            total_targets, tested_count, untested = _evaluate_full_graph(db)
+        elif not changed_files:
+            total_targets, tested_count, untested = 0, 0, []
+        else:
+            total_targets, tested_count, untested = _evaluate_scoped_reverse(
+                db, changed_files, file_ranges
             )
-            info = {
-                "id": nid,
-                "name": name or "",
-                "kind": kind,
-                "file_path": fp,
-                "start_line": s_ln,
-                "end_line": e_ln,
-            }
-            node_by_id[nid] = info
-            if _is_test_symbol_or_file(info["name"], fp):
-                test_node_ids.add(nid)
 
-        # Forward call graph from all test functions (up to 3 hops)
-        callees_by_src: dict[str, set[str]] = {}
-        for src_id, tgt_id in edge_rows:
-            callees_by_src.setdefault(src_id, set()).add(tgt_id)
-
-        covered_ids: set[str] = set(test_node_ids)
-        frontier: set[str] = set(test_node_ids)
-        for _ in range(3):
-            next_frontier: set[str] = set()
-            for u in frontier:
-                for v in callees_by_src.get(u, ()):
-                    if v not in covered_ids:
-                        covered_ids.add(v)
-                        next_frontier.append(v) if isinstance(
-                            next_frontier, list
-                        ) else next_frontier.add(v)
-            if not next_frontier:
-                break
-            frontier = next_frontier
-
-        # Also check if any test file references the function name directly
-        covered_names: set[str] = {
-            node_by_id[nid]["name"] for nid in covered_ids if nid in node_by_id
-        }
-
-        target_nodes: list[dict] = []
-        for info in node_by_id.values():
-            fp = info["file_path"]
-            name = info["name"]
-            if not fp or _is_test_symbol_or_file(name, fp) or name.startswith("_"):
-                continue
-            if scope != "full":
-                if not changed_files or fp not in changed_files:
-                    continue
-                ranges = file_ranges.get(fp)
-                if ranges and not any(
-                    info["start_line"] <= r_e and info["end_line"] >= r_s for r_s, r_e in ranges
-                ):
-                    continue
-            target_nodes.append(info)
-
-        tested_count = 0
-        untested: list[UntestedSymbol] = []
-        for info in target_nodes:
-            if info["id"] in covered_ids or info["name"] in covered_names:
-                tested_count += 1
-            else:
-                untested.append(
-                    UntestedSymbol(
-                        symbol=info["name"],
-                        file_path=info["file_path"],
-                        start_line=info["start_line"],
-                    )
-                )
-
-        total_targets = len(target_nodes)
         ast_pct: float | None = (
             round((tested_count / total_targets) * 100.0, 1) if total_targets > 0 else None
         )
