@@ -101,6 +101,43 @@ async function mockMapRoomApis(page: Page) {
       },
     });
   });
+
+  await page.route("**/api/source**", async (route) => {
+    await route.fulfill({
+      json: {
+        file_path: "src/vibetrace/service.py",
+        start_line: 5,
+        end_line: 10,
+        source_code: "5: class GraphService:\n6:     pass",
+      },
+    });
+  });
+
+  await page.route("**/api/splits**", async (route) => {
+    await route.fulfill({ json: { splits: [] } });
+  });
+
+  await page.route("**/api/quality/audit**", async (route) => {
+    await route.fulfill({
+      json: {
+        total_functions_audited: 1,
+        findings: [],
+        complexities: [],
+      },
+    });
+  });
+
+  await page.route("**/api/vibe/guard**", async (route) => {
+    await route.fulfill({
+      json: {
+        found: true,
+        symbol: "GraphService",
+        total_callers: 1,
+        callers: [],
+        safety_advisory: "Caution",
+      },
+    });
+  });
 }
 
 test.describe("Unified Map Room search, active filter summary, and layout mode controls", () => {
@@ -150,14 +187,14 @@ test.describe("Unified Map Room search, active filter summary, and layout mode c
 
     // Narrow Symbols to Function + Endpoint (2/10) by unchecking the other 8 kinds
     for (const label of [
-      "Class",
-      "Interface",
-      "Struct",
-      "Trait",
-      "Impl",
-      "Enum",
-      "Variable",
-      "Module",
+      "class",
+      "interface",
+      "struct",
+      "trait",
+      "impl",
+      "enum",
+      "variable",
+      "module",
     ]) {
       await filterBody.getByLabel(label, { exact: true }).uncheck();
     }
@@ -204,7 +241,7 @@ test.describe("Unified Map Room search, active filter summary, and layout mode c
 
     // Test Select All and Reset buttons inside Symbols & Connections sections
     await filterTrigger.click();
-    await filterBody.getByLabel("Class", { exact: true }).uncheck();
+    await filterBody.getByLabel("class", { exact: true }).uncheck();
     await expect(filterBody).toContainText("Symbols (9/10)");
     await filterBody.getByRole("button", { name: "Select all symbol kinds" }).click();
     await expect(filterBody).toContainText("Symbols (10/10)");
@@ -214,12 +251,19 @@ test.describe("Unified Map Room search, active filter summary, and layout mode c
     await filterBody.getByRole("button", { name: "Reset connection types" }).click();
     await expect(filterBody).toContainText("Connections (5/5)");
 
-    // Close sidebar before testing Blast Radius impact mode transitions
+    // Close sidebar and collapse FilterPanel before selecting GraphService on canvas
     await sidebar.getByRole("button", { name: "Close Hierarchy Sidebar" }).click();
+    await filterBody.getByRole("button", { name: "Hide" }).click();
+    await expect(filterBody).toBeHidden();
+    await page.getByRole("button", { name: "Fit View" }).click();
 
     // Select a node with upstream caller (node-service called by node-app)
     const serviceNode = page.locator(".vibe-node", { hasText: "GraphService" });
     await serviceNode.click();
+
+    // Reopen FilterPanel and test Blast Radius impact mode transitions
+    await filterTrigger.click();
+    await expect(filterBody).toBeVisible();
 
     // Switching to Blast Radius activates impact highlighting
     await filterBody.getByRole("button", { name: "Blast Radius" }).click();

@@ -104,6 +104,7 @@ export function useMapRoomState() {
     nodes: Node[];
     edges: Edge[];
   } | null>(null);
+  const layoutRequestIdRef = useRef<number>(0);
 
   const revealedNodeIdsRef = useRef<Set<string>>(revealedNodeIds);
   revealedNodeIdsRef.current = revealedNodeIds;
@@ -509,6 +510,7 @@ export function useMapRoomState() {
   );
 
   const applyLayoutAndFilters = useCallback(async () => {
+    const requestId = ++layoutRequestIdRef.current;
     const { nodes: rawNodes, edges: rawEdges } = rawData.current;
     if (rawNodes.length === 0) {
       setNodes([]);
@@ -535,6 +537,9 @@ export function useMapRoomState() {
           packageNodes,
           packageEdges
         );
+        if (layoutRequestIdRef.current !== requestId) {
+          return;
+        }
         if (layoutNodes && layoutNodes.length > 0) {
           cachedLayout.current = {
             key: layoutKey,
@@ -703,6 +708,9 @@ export function useMapRoomState() {
           impactDepthMap: highlights.impactDepthMap,
         }
       );
+      if (layoutRequestIdRef.current !== requestId) {
+        return;
+      }
       if (layoutNodes && layoutNodes.length > 0) {
         cachedLayout.current = {
           key: layoutKey,

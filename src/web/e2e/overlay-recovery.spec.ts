@@ -228,7 +228,7 @@ test.describe("Dedicated overlay layer, centered recovery cards, and ErrorBounda
     await page.screenshot({ path: "/tmp/overlay-filter-empty.png" });
 
     // One click restores nodes without closing the filter panel first
-    await page.getByRole("button", { name: "Reset Filters" }).click();
+    await card.getByRole("button", { name: "Reset Filters" }).click();
     await expect(card).toHaveCount(0);
     await expect(page.locator(".vibe-node").first()).toBeVisible({ timeout: 10000 });
   });

@@ -72,7 +72,11 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
           type="button"
           className="vibe-btn vibe-btn-sm"
           disabled={indexing}
-          aria-label={indexing ? `Indexing... ${catalog.name}` : `Re-Index ${catalog.name}`}
+          aria-label={
+            indexing
+              ? `${DOCS_COPY.refreshing} ${catalog.name}`
+              : `${DOCS_COPY.refresh} ${catalog.name}`
+          }
           onClick={() => onIndex(catalog.name, isGlobal)}
         >
           <RefreshCw size={12} className={indexing ? "spin" : ""} aria-hidden="true" />

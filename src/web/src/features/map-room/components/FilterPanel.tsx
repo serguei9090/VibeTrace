@@ -552,7 +552,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                                   checked={activeFilters.has(kind)}
                                   onChange={() => onToggleFilter(kind)}
                                 />
-                                <span>{SYMBOL_SINGULAR_LABELS[kind] ?? kind}</span>
+                                <span style={{ textTransform: "capitalize" }}>{kind}</span>
                               </label>
                             ))}
                           </div>
