@@ -1749,12 +1749,17 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     releaseReview();
     await page.getByRole("tab", { name: /Architectural Splits/i }).click();
     await page.getByRole("button", { name: "Approve Baseline" }).click();
+    await page.getByLabel("Approval rationale").fill("Verified split baseline");
+    await page.getByRole("button", { name: "Confirm Baseline" }).click();
     const dashboardAlert = page.locator('[role="alert"]').filter({
       hasText: "Request failed with status code 500",
     });
     await expect(dashboardAlert).toBeVisible();
     await expect(dashboardAlert).toHaveAttribute("aria-live", "assertive");
     await expect(dashboardAlert).toHaveAttribute("aria-atomic", "true");
+    await expect(
+      page.locator('[role="alert"]').filter({ hasText: "Approval backend error" })
+    ).toBeVisible();
 
     // Docs workspace: polite catalog loading status and empty search status
     await page.getByRole("tab", { name: "Docs" }).click();

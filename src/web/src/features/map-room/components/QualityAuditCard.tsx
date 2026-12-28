@@ -2,7 +2,7 @@ import axios from "axios";
 import { Check, ChevronDown, ChevronUp, ClipboardCopy, Gauge, Sparkles } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Disclosure } from "../../../components/ui";
+import { ApprovalComposer, Disclosure, QUALITY_DISPOSITION_OPTIONS } from "../../../components/ui";
 import type { FunctionComplexityUI, QualityAuditReportUI, QualityFindingUI } from "../types";
 
 interface QualityAuditCardProps {
@@ -64,12 +64,11 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
 }) => {
   const [report, setReport] = useState<QualityAuditReportUI | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [rationale, setRationale] = useState("Code quality review verified");
-  const [tag, setTag] = useState("intentional");
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [composingId, setComposingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
+    setComposingId(null);
     if (!filePath || filePath === "external") {
       setReport(null);
       return;
@@ -106,33 +105,31 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
       startLine == null || endLine == null || (f.start_line <= endLine && f.end_line >= startLine)
   );
 
-  const approve = async (f: QualityFindingUI) => {
-    setBusyId(f.id);
-    try {
-      await axios.post(`${apiUrl}/api/quality/approve`, {
-        finding_id: f.id,
-        rule_id: f.rule_id,
-        file_path: f.file_path,
-        code_hash: f.code_hash,
-        severity: f.severity,
-        rationale: rationale || "Code quality review verified",
-        status: "APPROVED",
-        tag,
-        reviewed_by: "developer",
-      });
-      setReport((prev) =>
-        prev
-          ? {
-              ...prev,
-              findings: prev.findings.map((x) =>
-                x.id === f.id ? { ...x, status: "APPROVED", tag, rationale } : x
-              ),
-            }
-          : null
-      );
-    } finally {
-      setBusyId(null);
-    }
+  const approve = async (f: QualityFindingUI, nextRationale: string, nextTag: string) => {
+    await axios.post(`${apiUrl}/api/quality/approve`, {
+      finding_id: f.id,
+      rule_id: f.rule_id,
+      file_path: f.file_path,
+      code_hash: f.code_hash,
+      severity: f.severity,
+      rationale: nextRationale,
+      status: "APPROVED",
+      tag: nextTag,
+      reviewed_by: "developer",
+    });
+    setReport((prev) =>
+      prev
+        ? {
+            ...prev,
+            findings: prev.findings.map((x) =>
+              x.id === f.id
+                ? { ...x, status: "APPROVED", tag: nextTag, rationale: nextRationale }
+                : x
+            ),
+          }
+        : null
+    );
+    setComposingId(null);
   };
 
   const copyPrompt = async (f: QualityFindingUI) => {
@@ -248,12 +245,18 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
           {relevantFindings.map((f) => {
             const open = openId === f.id;
             const approved = f.status === "APPROVED";
+            const isComposing = composingId === f.id;
             const color = SEVERITY_COLOR[f.severity] ?? "#94a3b8";
             return (
               <Disclosure
                 key={f.id}
                 open={open}
-                onOpenChange={(next) => setOpenId(next ? f.id : null)}
+                onOpenChange={(next) => {
+                  setOpenId(next ? f.id : null);
+                  if (!next && composingId === f.id) {
+                    setComposingId(null);
+                  }
+                }}
                 closeOnEscape
               >
                 {({ triggerProps, panelProps, containerProps }) => (
@@ -349,6 +352,7 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
                         <div
                           style={{
                             display: "flex",
+                            flexWrap: "wrap",
                             gap: 6,
                             alignItems: "center",
                             marginTop: 2,
@@ -356,47 +360,41 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
                         >
                           <button
                             type="button"
+                            className="vibe-btn vibe-btn-sm"
                             onClick={() => copyPrompt(f)}
-                            style={{
-                              fontSize: 10,
-                              padding: "2px 6px",
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 4,
-                            }}
                           >
-                            {copiedId === f.id ? <Check size={11} /> : <ClipboardCopy size={11} />}{" "}
+                            {copiedId === f.id ? (
+                              <Check size={11} aria-hidden="true" />
+                            ) : (
+                              <ClipboardCopy size={11} aria-hidden="true" />
+                            )}{" "}
                             Copy Prompt
                           </button>
-                          {!approved && (
-                            <>
-                              <select
-                                aria-label="Disposition tag"
-                                value={tag}
-                                onChange={(e) => setTag(e.target.value)}
-                                style={{ fontSize: 10, padding: "2px 4px" }}
-                              >
-                                <option value="intentional">intentional</option>
-                                <option value="legacy">legacy</option>
-                                <option value="perf-critical">perf-critical</option>
-                              </select>
-                              <input
-                                aria-label="Approval rationale"
-                                value={rationale}
-                                onChange={(e) => setRationale(e.target.value)}
-                                style={{ flex: 1, fontSize: 10, padding: "2px 4px" }}
-                              />
-                              <button
-                                type="button"
-                                disabled={busyId === f.id}
-                                onClick={() => approve(f)}
-                                style={{ fontSize: 10, padding: "2px 6px" }}
-                              >
-                                Approve
-                              </button>
-                            </>
+                          {!approved && !isComposing && (
+                            <button
+                              type="button"
+                              className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                              onClick={() => setComposingId(f.id)}
+                            >
+                              Approve Finding
+                            </button>
                           )}
                         </div>
+                        {!approved && isComposing && (
+                          <ApprovalComposer
+                            compact
+                            dispositionOptions={QUALITY_DISPOSITION_OPTIONS}
+                            defaultDisposition="intentional"
+                            dispositionLabel="Disposition tag"
+                            rationaleLabel="Approval rationale"
+                            rationalePlaceholder="Explain why this quality finding is approved..."
+                            confirmLabel="Confirm Approval"
+                            onCancel={() => setComposingId(null)}
+                            onConfirm={({ rationale, tag }) =>
+                              approve(f, rationale, tag || "intentional")
+                            }
+                          />
+                        )}
                       </div>
                     )}
                   </div>

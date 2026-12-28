@@ -7,6 +7,14 @@ export {
   getTabPanelElementId,
   type TabItem,
 } from "./AccessibleTabs";
+export {
+  ApprovalComposer,
+  type ApprovalComposerProps,
+  type ApprovalComposerSubmit,
+  type ApprovalDispositionOption,
+  QUALITY_DISPOSITION_OPTIONS,
+  SECURITY_DISPOSITION_OPTIONS,
+} from "./ApprovalComposer";
 export { AuthDialog, type AuthDialogProps } from "./AuthDialog";
 export {
   Disclosure,

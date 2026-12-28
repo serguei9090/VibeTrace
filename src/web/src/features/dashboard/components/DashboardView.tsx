@@ -173,7 +173,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  const handleApproveSplit = async (split: SplitItemUI, status: "approved" | "risk") => {
+  const handleApproveSplit = async (
+    split: SplitItemUI,
+    status: "approved" | "risk",
+    rationale: string
+  ) => {
     setActionError(null);
     try {
       await axios.post(`${apiUrl}/api/splits/approve`, {
@@ -183,17 +187,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         code_hash: split.code_hash,
         branches: split.branches || [],
         status,
-        rationale: "Verified via Quality Gate Dashboard",
+        rationale,
       });
       reviewCache.clear();
       await fetchReview(scope, checkDeps, true);
     } catch (err) {
       console.error("Failed to approve split:", err);
       setActionError(err instanceof Error ? err.message : "Failed to update split status.");
+      throw err;
     }
   };
 
-  const handleApproveSecurity = async (finding: SecurityFindingUI, tag: string) => {
+  const handleApproveSecurity = async (
+    finding: SecurityFindingUI,
+    tag: string,
+    rationale: string
+  ) => {
     setActionError(null);
     try {
       await axios.post(`${apiUrl}/api/security/approve`, {
@@ -206,13 +215,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         symbol_name: finding.symbol_name,
         status: "APPROVED",
         tag,
-        rationale: "Accepted via Quality Gate Dashboard",
+        rationale,
       });
       reviewCache.clear();
       await fetchReview(scope, checkDeps, true);
     } catch (err) {
       console.error("Failed to approve security finding:", err);
       setActionError(err instanceof Error ? err.message : "Failed to approve security finding.");
+      throw err;
     }
   };
 
