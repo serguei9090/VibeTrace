@@ -54,4 +54,19 @@ export {
   ToggleGroup,
   type ToggleGroupProps,
 } from "./ToggleButton";
+export {
+  type ClipboardCopyController,
+  type CopyTextOptions,
+  createClipboardCopyController,
+  createFilterAnnouncementTracker,
+  DEFAULT_COPY_RESET_MS,
+  DEFAULT_FILTER_DEBOUNCE_MS,
+  executeFeedbackAction,
+  extractErrorMessage,
+  type RunActionOptions,
+  type UseActionFeedbackResult,
+  type UseFilterAnnouncementOptions,
+  useActionFeedback,
+  useFilterAnnouncement,
+} from "./useActionFeedback";
 export { type UseDrawerFocusOptions, useDrawerFocus } from "./useDrawerFocus";

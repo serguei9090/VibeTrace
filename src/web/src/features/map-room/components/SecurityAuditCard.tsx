@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Disclosure } from "../../../components/ui";
+import { Disclosure, useActionFeedback } from "../../../components/ui";
 import type { SecurityAuditReportUI, SecurityFindingUI } from "../types";
 
 interface SecurityAuditCardProps {
@@ -50,7 +50,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
   const [rationale, setRationale] = useState("Security review verified");
   const [tag, setTag] = useState("risk-accepted");
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { runAction, copyText, isCopied } = useActionFeedback();
 
   useEffect(() => {
     if (!filePath || filePath === "external") {
@@ -83,19 +83,28 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
   const approve = async (f: SecurityFindingUI) => {
     setBusyId(f.id);
     try {
-      await axios.post(`${apiUrl}/api/security/approve`, {
-        finding_id: f.id,
-        rule_id: f.rule_id,
-        file_path: f.file_path,
-        code_hash: f.code_hash,
-        severity: f.severity,
-        rationale: rationale || "Security review verified",
-        status: "APPROVED",
-        tag,
-        reviewed_by: "developer",
-      });
-      setFindings((prev) =>
-        prev.map((x) => (x.id === f.id ? { ...x, status: "APPROVED", tag, rationale } : x))
+      await runAction(
+        async () => {
+          await axios.post(`${apiUrl}/api/security/approve`, {
+            finding_id: f.id,
+            rule_id: f.rule_id,
+            file_path: f.file_path,
+            code_hash: f.code_hash,
+            severity: f.severity,
+            rationale: rationale || "Security review verified",
+            status: "APPROVED",
+            tag,
+            reviewed_by: "developer",
+          });
+          setFindings((prev) =>
+            prev.map((x) => (x.id === f.id ? { ...x, status: "APPROVED", tag, rationale } : x))
+          );
+        },
+        {
+          pending: `Approving security exception for ${f.cwe_id}...`,
+          success: `Approved security exception for ${f.cwe_id}.`,
+          error: (_err, msg) => `Failed to approve security exception: ${msg}`,
+        }
       );
     } finally {
       setBusyId(null);
@@ -103,9 +112,12 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
   };
 
   const copyPrompt = async (f: SecurityFindingUI) => {
-    await navigator.clipboard.writeText(buildFixPrompt(f));
-    setCopiedId(f.id);
-    setTimeout(() => setCopiedId(null), 1500);
+    await copyText(buildFixPrompt(f), {
+      key: f.id,
+      successMessage: `Copied fix prompt for ${f.cwe_id}.`,
+      errorMessage: "Failed to copy fix prompt to clipboard.",
+      resetDelayMs: 1500,
+    });
   };
 
   if (findings.length === 0) return null;
@@ -211,8 +223,12 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                     )}
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                       <button type="button" onClick={() => copyPrompt(f)}>
-                        {copiedId === f.id ? <Check size={11} /> : <ClipboardCopy size={11} />} Copy
-                        AI fix prompt
+                        {isCopied(f.id) ? (
+                          <Check size={11} aria-hidden="true" />
+                        ) : (
+                          <ClipboardCopy size={11} aria-hidden="true" />
+                        )}{" "}
+                        Copy AI fix prompt
                       </button>
                       {!approved && (
                         <>

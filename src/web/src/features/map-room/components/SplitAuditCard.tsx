@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Disclosure, LabeledField } from "../../../components/ui";
+import { Disclosure, LabeledField, useActionFeedback } from "../../../components/ui";
 
 interface BranchDetail {
   target_name: string;
@@ -63,6 +63,7 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
   const [showPrompt, setShowPrompt] = useState(false);
   const [rationale, setRationale] = useState("Architectural review verified");
   const [approving, setApproving] = useState(false);
+  const { runAction } = useActionFeedback();
 
   useEffect(() => {
     if (!symbolName) return;
@@ -100,28 +101,35 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
     if (!split) return;
     setApproving(true);
     try {
-      await axios.post(`${apiUrl}/api/splits/approve`, {
-        symbol: split.symbol,
-        qualified_name: split.qualified_name,
-        file_path: split.file_path || filePath || "",
-        code_hash: split.code_hash,
-        branches: split.branches.map((b) => b.target_name),
-        status: "approved",
-        rationale: rationale || "Architectural review verified",
-        reviewed_by: "developer",
-      });
+      await runAction(
+        async () => {
+          await axios.post(`${apiUrl}/api/splits/approve`, {
+            symbol: split.symbol,
+            qualified_name: split.qualified_name,
+            file_path: split.file_path || filePath || "",
+            code_hash: split.code_hash,
+            branches: split.branches.map((b) => b.target_name),
+            status: "approved",
+            rationale: rationale || "Architectural review verified",
+            reviewed_by: "developer",
+          });
 
-      setSplit({
-        ...split,
-        status: "APPROVED",
-        baseline_hash: split.code_hash,
-        rationale: rationale || "Architectural review verified",
-        reviewed_by: "developer",
-        reviewed_at: new Date().toISOString(),
-      });
-      setShowPrompt(false);
-    } catch {
-      // Keep state on failure
+          setSplit({
+            ...split,
+            status: "APPROVED",
+            baseline_hash: split.code_hash,
+            rationale: rationale || "Architectural review verified",
+            reviewed_by: "developer",
+            reviewed_at: new Date().toISOString(),
+          });
+          setShowPrompt(false);
+        },
+        {
+          pending: `Saving split baseline for ${split.symbol}...`,
+          success: `Approved split baseline for ${split.symbol}.`,
+          error: (_err, msg) => `Failed to approve split baseline: ${msg}`,
+        }
+      );
     } finally {
       setApproving(false);
     }

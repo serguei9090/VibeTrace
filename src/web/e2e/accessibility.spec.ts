@@ -1772,6 +1772,173 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(emptyDocsStatus).toHaveAttribute("aria-live", "polite");
     await expect(emptyDocsStatus).toHaveAttribute("aria-atomic", "true");
   });
+
+  test("announces Dashboard scan completion, triage filter counts, and Docs sync/search errors without fake zero-match", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    let indexCalls = 0;
+    await page.route("**/api/docs/index**", async (route) => {
+      indexCalls += 1;
+      await route.fulfill({ json: { ok: true } });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const politeAnnouncer = page.locator('[data-announcer="polite"]');
+
+    // Switch to Quality Gate -> scan completes and politely announces verdict summary
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    await expect(politeAnnouncer).toContainText("Quality Gate scan complete: action required");
+
+    // Re-run Gate -> announces scan start then completion
+    await page.getByRole("button", { name: "Re-run Gate" }).click();
+    await expect(politeAnnouncer).toContainText("Quality Gate scan complete: action required");
+
+    // Filter triage table -> debounced polite announcement
+    const triageFilter = page.getByLabel("Filter symbols or files");
+    await triageFilter.fill("App");
+    await expect(politeAnnouncer).toHaveText("Showing 1 untested symbol.", { timeout: 2500 });
+
+    // Switch to Security tab and toggle Unapproved & CVEs
+    await page.getByRole("tab", { name: /Security, IaC & Secrets/i }).click();
+    await triageFilter.fill("");
+    await expect(politeAnnouncer).toHaveText("Showing 1 security finding.", { timeout: 2500 });
+    await page.getByRole("button", { name: /CVEs \(1\)/i }).click();
+    await expect(politeAnnouncer).toHaveText("Showing 1 CVE security finding.", { timeout: 2500 });
+
+    // Switch to Docs Workspace and trigger Sync All
+    await page.getByRole("tab", { name: "Docs" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Sync All" }).click();
+    await expect(politeAnnouncer).toHaveText("Synced all documentation catalogs.");
+    expect(indexCalls).toBe(1);
+
+    // Fail /api/docs/search -> assertive error alert renders and zero-match status is NOT shown
+    await page.route("**/api/docs/search**", async (route) => {
+      await route.fulfill({
+        status: 500,
+        json: { detail: "Embedding service offline" },
+      });
+    });
+
+    const docsSearch = page.getByLabel("Search documentation");
+    await docsSearch.fill("security");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+
+    const searchErrorAlert = page.locator('[role="alert"]').filter({
+      hasText: "Embedding service offline",
+    });
+    await expect(searchErrorAlert).toBeVisible();
+    await expect(searchErrorAlert).toHaveAttribute("aria-live", "assertive");
+    await expect(
+      page.locator('[role="status"]').filter({ hasText: "No documentation chunks matched" })
+    ).toBeHidden();
+  });
+
+  test("announces Map Room audit approvals, prompt copies, bookmark mutations, and VibeBundle failures", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    await page.route("**/api/quality/audit**", async (route) => {
+      await route.fulfill({
+        json: {
+          total_functions_audited: 1,
+          high_complexity_functions: 1,
+          unapproved_count: 1,
+          complexities: [{ name: "App", start_line: 31, end_line: 120, cognitive_complexity: 26 }],
+          findings: [
+            {
+              id: "QUAL-1",
+              rule_id: "ts:cognitive-complexity",
+              severity: "HIGH",
+              title: "High cognitive complexity",
+              message: "Split nested conditionals.",
+              file_path: "src/web/src/App.tsx",
+              start_line: 31,
+              end_line: 120,
+              code_hash: "abc123",
+              status: "UNAPPROVED",
+            },
+          ],
+        },
+      });
+    });
+
+    await page.route("**/api/quality/approve**", async (route) => {
+      await route.fulfill({ json: { ok: true } });
+    });
+
+    await page.route("**/api/splits/approve**", async (route) => {
+      await route.fulfill({ json: { ok: true } });
+    });
+
+    await page.route("**/api/vibe/bundle**", async (route) => {
+      await route.fulfill({ status: 503, json: { detail: "Bundle packer unavailable" } });
+    });
+
+    await page.route("**/api/saved-traces/**", async (route) => {
+      if (route.request().method() === "DELETE") {
+        await route.fulfill({ status: 500, json: { detail: "Cannot delete bookmark" } });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const politeAnnouncer = page.locator('[data-announcer="polite"]');
+    const assertiveAnnouncer = page.locator('[data-announcer="assertive"]');
+
+    // TracePathBar: save bookmark announces politely, delete failure surfaces in assertive StatusRegion
+    await page.getByLabel("From symbol").fill("src.App");
+    await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByLabel("Bookmark Name:").fill("CoreFlow");
+    await page
+      .locator("form")
+      .filter({ hasText: "Bookmark Name:" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(politeAnnouncer).toHaveText("Saved trace bookmark CoreFlow.");
+
+    await page.getByLabel("Saved Architectural Traces").selectOption("1");
+    await page.getByRole("button", { name: "Delete saved bookmark" }).click();
+    const deleteError = page.locator('[role="alert"]').filter({
+      hasText: "Cannot delete bookmark",
+    });
+    await expect(deleteError).toBeVisible();
+    await expect(deleteError).toHaveAttribute("aria-live", "assertive");
+
+    // Open CodeInspectorDrawer for src.App
+    await page.getByRole("button", { name: "Inspect src.App (function)" }).click();
+
+    // VibeBundleButton API failure announces assertively
+    await page.getByRole("button", { name: /Copy Vibe Bundle/i }).click();
+    await expect(assertiveAnnouncer).toHaveText(
+      "Failed to pack Vibe Bundle: Bundle packer unavailable"
+    );
+
+    // SplitAuditCard approval announces politely
+    await page.getByRole("button", { name: "Approve Split" }).click();
+    await page.getByRole("button", { name: "Confirm Baseline" }).click();
+    await expect(politeAnnouncer).toHaveText("Approved split baseline for App.");
+
+    // QualityAuditCard copy prompt & approve announce politely
+    await page.getByRole("button", { name: /High cognitive complexity/i }).click();
+    await page.getByRole("button", { name: /Copy Prompt/i }).click();
+    await expect(politeAnnouncer).toHaveText("Copied fix prompt for High cognitive complexity.");
+
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(politeAnnouncer).toHaveText("Approved quality finding High cognitive complexity.");
+  });
 });
 
 async function assertNoReflowClipping(page: Page, viewportWidth: number) {

@@ -1,8 +1,8 @@
 import axios from "axios";
 import { Check, Copy, Sparkles } from "lucide-react";
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
-import { useAnnouncer } from "../../../components/ui";
+import { useState } from "react";
+import { useActionFeedback } from "../../../components/ui";
 
 interface VibeBundleResponse {
   intent: string;
@@ -22,54 +22,57 @@ const VIBE_BUNDLE_BUDGET = 1500;
 export const VibeBundleButton: React.FC<VibeBundleButtonProps> = ({ apiUrl, symbolName }) => {
   const [loading, setLoading] = useState(false);
   const [copiedTokens, setCopiedTokens] = useState<number | null>(null);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { announce } = useAnnouncer();
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
+  const { runAction, copyText, isCopied, announceAssertive } = useActionFeedback();
 
   const handleCopyBundle = async () => {
     if (!symbolName || loading) return;
     setLoading(true);
-    announce("Packing Vibe Bundle...", { politeness: "polite" });
-
     try {
-      const res = await axios.get<VibeBundleResponse>(`${apiUrl}/api/vibe/bundle`, {
-        params: {
-          intent: symbolName,
-          symbol: symbolName,
-          budget: VIBE_BUNDLE_BUDGET,
+      const data = await runAction(
+        async () => {
+          const res = await axios.get<VibeBundleResponse>(`${apiUrl}/api/vibe/bundle`, {
+            params: {
+              intent: symbolName,
+              symbol: symbolName,
+              budget: VIBE_BUNDLE_BUDGET,
+            },
+          });
+          return res.data;
+        },
+        {
+          pending: "Packing Vibe Bundle...",
+          error: (_err, msg) => `Failed to pack Vibe Bundle: ${msg}`,
+          onError: (err) => {
+            console.error("Vibe bundle API error:", err);
+          },
+        }
+      );
+
+      if (!data) return;
+
+      if (!data.formatted_prompt) {
+        announceAssertive("Vibe Bundle returned an empty prompt.");
+        return;
+      }
+
+      const tokens = data.estimated_tokens || 1000;
+      const copied = await copyText(data.formatted_prompt, {
+        successMessage: `Copied Vibe Bundle (${tokens} tokens)`,
+        errorMessage: "Failed to copy Vibe Bundle to clipboard.",
+        resetDelayMs: 2500,
+        onError: (clipboardErr) => {
+          console.warn("Failed to copy bundle prompt to clipboard:", clipboardErr);
         },
       });
-
-      if (res.data?.formatted_prompt) {
-        try {
-          await navigator.clipboard.writeText(res.data.formatted_prompt);
-          const tokens = res.data.estimated_tokens || 1000;
-          setCopiedTokens(tokens);
-          announce(`Copied Vibe Bundle (${tokens} tokens)`, { politeness: "polite" });
-          if (copyTimerRef.current !== null) {
-            clearTimeout(copyTimerRef.current);
-          }
-          copyTimerRef.current = setTimeout(() => {
-            copyTimerRef.current = null;
-            setCopiedTokens(null);
-          }, 2500);
-        } catch (clipboardErr) {
-          console.warn("Failed to copy bundle prompt to clipboard:", clipboardErr);
-        }
+      if (copied) {
+        setCopiedTokens(tokens);
       }
-    } catch (err) {
-      console.error("Vibe bundle API error:", err);
     } finally {
       setLoading(false);
     }
   };
+
+  const showCopied = isCopied() && copiedTokens !== null;
 
   return (
     <button
@@ -83,28 +86,28 @@ export const VibeBundleButton: React.FC<VibeBundleButtonProps> = ({ apiUrl, symb
         gap: 6,
         padding: "5px 10px",
         borderRadius: 6,
-        background: copiedTokens !== null ? "rgba(16, 185, 129, 0.2)" : "rgba(99, 102, 241, 0.15)",
-        border: `1px solid ${copiedTokens !== null ? "rgba(16, 185, 129, 0.4)" : "rgba(99, 102, 241, 0.35)"}`,
-        color: copiedTokens !== null ? "#34d399" : "#a5b4fc",
+        background: showCopied ? "rgba(16, 185, 129, 0.2)" : "rgba(99, 102, 241, 0.15)",
+        border: `1px solid ${showCopied ? "rgba(16, 185, 129, 0.4)" : "rgba(99, 102, 241, 0.35)"}`,
+        color: showCopied ? "#34d399" : "#a5b4fc",
         fontSize: "11px",
         fontWeight: 600,
         cursor: loading ? "wait" : "pointer",
         transition: "all 0.15s ease",
       }}
     >
-      {copiedTokens !== null ? (
+      {showCopied ? (
         <>
-          <Check size={13} />
+          <Check size={13} aria-hidden="true" />
           <span>Copied Bundle ({copiedTokens} tokens)</span>
         </>
       ) : loading ? (
         <>
-          <Sparkles size={13} className="spin" />
+          <Sparkles size={13} className="spin" aria-hidden="true" />
           <span>Packing Bundle...</span>
         </>
       ) : (
         <>
-          <Copy size={13} />
+          <Copy size={13} aria-hidden="true" />
           <span>Copy Vibe Bundle</span>
         </>
       )}
