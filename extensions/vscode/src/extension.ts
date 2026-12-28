@@ -165,24 +165,41 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   // Auto-start daemon in background with dynamic port fallback
-  if (autoStart) {
+  const startDaemon = async () => {
+    if (!daemonManager) {
+      return;
+    }
     try {
       const res = await daemonManager.ensureDaemonRunning(configuredPort);
       if (res.success) {
         if (res.token) {
           apiClient.updateApiToken(res.token);
-          wsClient.updateApiToken(res.token);
+          wsClient?.updateApiToken(res.token);
         }
         if (res.port !== configuredPort) {
           const newUrl = `http://127.0.0.1:${res.port}`;
           const newWs = `ws://127.0.0.1:${res.port}/ws`;
           apiClient.updateBaseUrl(newUrl);
           mapRoomProvider.updateDaemonUrl(newUrl);
-          wsClient.updateUrl(newWs);
+          wsClient?.updateUrl(newWs);
         }
       }
     } catch {
       // Safe fallback
+    }
+  };
+
+  if (autoStart) {
+    if (vscode.workspace.isTrusted === true) {
+      await startDaemon();
+    } else if (typeof vscode.workspace.onDidGrantWorkspaceTrust === "function") {
+      context.subscriptions.push(
+        vscode.workspace.onDidGrantWorkspaceTrust(async () => {
+          await startDaemon();
+          wsClient?.connect();
+          await updateStatus();
+        })
+      );
     }
   }
 

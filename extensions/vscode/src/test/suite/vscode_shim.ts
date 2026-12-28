@@ -65,11 +65,17 @@ mock.module("vscode", () => {
         };
       },
     },
+    ProgressLocation: {
+      Window: 10,
+      Notification: 15,
+    },
     workspace: {
+      isTrusted: false,
       getConfiguration: () => ({
         get: (_key: string, defVal: any) => defVal,
       }),
       onDidSaveTextDocument: () => ({ dispose: () => {} }),
+      onDidGrantWorkspaceTrust: () => ({ dispose: () => {} }),
       workspaceFolders: [],
     },
     languages: {
@@ -83,6 +89,12 @@ mock.module("vscode", () => {
     window: {
       onDidChangeActiveTextEditor: () => ({ dispose: () => {} }),
       activeTextEditor: undefined,
+      createOutputChannel: () => ({
+        append: () => {},
+        appendLine: () => {},
+        dispose: () => {},
+      }),
+      withProgress: async (_options: any, task: () => Promise<any>) => task(),
     },
   };
 });
