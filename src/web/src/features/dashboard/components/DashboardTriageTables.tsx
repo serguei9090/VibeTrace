@@ -292,7 +292,8 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
       <AccessibleTabPanel
         id={getTabPanelElementId(tabPrefix, activeTab)}
         labelledBy={getTabElementId(tabPrefix, activeTab)}
-        style={{ flex: 1, padding: "14px 18px", minWidth: 0 }}
+        scrollable
+        style={{ flex: 1, padding: "14px 18px", minWidth: 0, overflowY: "auto" }}
       >
         {activeTab === "coverage" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

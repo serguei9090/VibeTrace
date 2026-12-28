@@ -108,11 +108,35 @@ export function AccessibleTabs<T extends string>({
 export interface AccessibleTabPanelProps extends React.HTMLAttributes<HTMLDivElement> {
   id: string;
   labelledBy: string;
+  /** When true, makes the tabpanel keyboard-focusable (`tabIndex={0}`) for keyboard scrolling without nesting a redundant region landmark. */
+  scrollable?: boolean;
 }
 
-export function AccessibleTabPanel({ id, labelledBy, children, ...rest }: AccessibleTabPanelProps) {
+export function AccessibleTabPanel({
+  id,
+  labelledBy,
+  scrollable = false,
+  className,
+  tabIndex,
+  children,
+  ...rest
+}: AccessibleTabPanelProps) {
+  const resolvedTabIndex = scrollable ? (tabIndex ?? 0) : tabIndex;
+  const combinedClassName = scrollable
+    ? className
+      ? `vibe-scroll-region ${className}`
+      : "vibe-scroll-region"
+    : className;
+
   return (
-    <div role="tabpanel" id={id} aria-labelledby={labelledBy} {...rest}>
+    <div
+      role="tabpanel"
+      id={id}
+      aria-labelledby={labelledBy}
+      tabIndex={resolvedTabIndex}
+      className={combinedClassName}
+      {...rest}
+    >
       {children}
     </div>
   );

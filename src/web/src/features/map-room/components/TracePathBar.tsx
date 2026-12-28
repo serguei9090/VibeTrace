@@ -7,6 +7,7 @@ import {
   Disclosure,
   IconButton,
   LabeledField,
+  ScrollRegion,
   StatusRegion,
   ToggleButton,
   ToggleGroup,
@@ -669,20 +670,42 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
                       ⑂ {activeTrace.split_points.length} Branching Split(s):
                     </span>
                     {activeTrace.split_points.map((sp) => (
-                      <span
-                        key={sp.node_id}
-                        style={{
-                          background: "rgba(245, 158, 11, 0.15)",
-                          border: "1px solid rgba(245, 158, 11, 0.3)",
-                          padding: "1px 6px",
-                          borderRadius: 4,
-                          fontFamily: "JetBrains Mono, monospace",
-                          fontSize: "10px",
-                        }}
-                        title={`Alternate branches out of ${sp.symbol_name}:\n${sp.branch_names.join("\n")}`}
-                      >
-                        {sp.symbol_name} ({sp.total_outgoing_branches} calls)
-                      </span>
+                      <Disclosure key={sp.node_id} portal closeOnEscape>
+                        {({ triggerProps, panelProps, containerProps, renderPanel }) => (
+                          <div {...containerProps} style={{ display: "inline-flex" }}>
+                            <button
+                              {...triggerProps}
+                              className="vibe-split-pill-btn"
+                              aria-label={`${sp.symbol_name} (${sp.total_outgoing_branches} calls) — show alternate branches`}
+                            >
+                              {sp.symbol_name} ({sp.total_outgoing_branches} calls)
+                            </button>
+                            {renderPanel(
+                              <div {...panelProps} className="vibe-metadata-popover">
+                                <div className="vibe-metadata-popover-title">
+                                  Alternate branches out of {sp.symbol_name}
+                                </div>
+                                {sp.branch_names.length > 0 ? (
+                                  <ScrollRegion
+                                    aria-label={`Alternate branches for ${sp.symbol_name}`}
+                                    style={{ maxHeight: 180, overflowY: "auto" }}
+                                  >
+                                    <ul className="vibe-metadata-popover-list">
+                                      {sp.branch_names.map((branchName) => (
+                                        <li key={branchName}>{branchName}</li>
+                                      ))}
+                                    </ul>
+                                  </ScrollRegion>
+                                ) : (
+                                  <div style={{ color: "var(--text-dim)" }}>
+                                    Splits into {sp.total_outgoing_branches} outgoing calls.
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </Disclosure>
                     ))}
                   </div>
                 )}

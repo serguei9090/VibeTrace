@@ -21,6 +21,7 @@ import {
   AccessibleTabs,
   Disclosure,
   IconButton,
+  ScrollRegion,
   SearchInput,
   StatusBadge,
   SymbolKindBadge,
@@ -319,7 +320,12 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                               {projectStatus.storage}
                             </span>
                           </div>
-                          <div
+                          <ScrollRegion
+                            aria-label={
+                              projectStatus.is_federated
+                                ? "Federated member repositories"
+                                : "Project workspace repositories"
+                            }
                             style={{
                               display: "flex",
                               flexDirection: "column",
@@ -368,7 +374,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                                 </span>
                               </div>
                             ))}
-                          </div>
+                          </ScrollRegion>
                           {projectStatus.is_federated && (
                             <div
                               style={{

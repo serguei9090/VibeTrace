@@ -10,7 +10,12 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { ApprovalComposer, Disclosure, useActionFeedback } from "../../../components/ui";
+import {
+  ApprovalComposer,
+  Disclosure,
+  ScrollRegion,
+  useActionFeedback,
+} from "../../../components/ui";
 
 interface BranchDetail {
   target_name: string;
@@ -257,8 +262,9 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
           )}
 
           {open && (
-            <div
+            <ScrollRegion
               {...panelProps}
+              aria-label={`Dispatch targets for ${split.symbol}`}
               style={{
                 maxHeight: "130px",
                 overflowY: "auto",
@@ -308,7 +314,7 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
                   </span>
                 </div>
               ))}
-            </div>
+            </ScrollRegion>
           )}
         </div>
       )}
