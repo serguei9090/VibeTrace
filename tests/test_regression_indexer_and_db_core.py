@@ -374,23 +374,35 @@ def test_embeddings_vector_unpack_and_dimension_validation():
         unpack_vector(blob[:8], dimensions=4)
 
 
-def test_git_hooks_dir_resolution_and_submodule_support(tmp_path: Path):
-    """Verify _get_git_hooks_dir resolves correctly for standard repo and gitdir pointer."""
+def test_git_hooks_dir_resolution_and_submodule_support(tmp_path: Path, monkeypatch):
+    """Verify _get_git_hooks_dir resolves correctly for standard repo and trusted gitdir pointer."""
+    from vibetrace.config import trust_repo_path
     from vibetrace.indexer.hooks import _get_git_hooks_dir
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
 
     # 1. Standard repo
     git_dir = tmp_path / ".git"
     git_dir.mkdir()
-    assert _get_git_hooks_dir(tmp_path) == git_dir / "hooks"
+    assert _get_git_hooks_dir(tmp_path) == git_dir.resolve() / "hooks"
 
     # 2. Submodule or worktree with gitdir: pointer
     sub_root = tmp_path / "submodule"
     sub_root.mkdir()
     target_git = tmp_path / "main_repo_git" / "modules" / "sub"
     target_git.mkdir(parents=True)
+    (target_git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (target_git / "config").write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
     (sub_root / ".git").write_text(f"gitdir: {target_git}\n", encoding="utf-8")
 
-    assert _get_git_hooks_dir(sub_root) == target_git / "hooks"
+    # Untrusted external gitdir must be rejected
+    assert _get_git_hooks_dir(sub_root) is None
+
+    # Once trusted with valid Git metadata, external submodule gitdir resolves
+    trust_repo_path(sub_root)
+    assert _get_git_hooks_dir(sub_root) == target_git.resolve() / "hooks"
 
 
 def test_python_parser_findings_regression(tmp_path: Path):

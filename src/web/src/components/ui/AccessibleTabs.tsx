@@ -17,6 +17,8 @@ export interface AccessibleTabsProps<T extends string> {
   onChange: (id: T) => void;
   /** Optional deterministic prefix for tab and tabpanel IDs so panels in parent components can link via aria-controls/aria-labelledby. */
   idPrefix?: string;
+  /** Set to true when all tab panels remain mounted in the DOM so inactive tabs may also emit aria-controls. Defaults to false for lazily mounted panels. */
+  mountAllPanels?: boolean;
   className?: string;
   style?: React.CSSProperties;
   tabClassName?: string;
@@ -38,6 +40,7 @@ export function AccessibleTabs<T extends string>({
   activeId,
   onChange,
   idPrefix,
+  mountAllPanels = false,
   className,
   style,
   tabClassName = "vibe-segment-btn",
@@ -85,7 +88,9 @@ export function AccessibleTabs<T extends string>({
             role="tab"
             id={getTabElementId(prefix, tab.id)}
             aria-selected={isSelected}
-            aria-controls={getTabPanelElementId(prefix, tab.id)}
+            aria-controls={
+              isSelected || mountAllPanels ? getTabPanelElementId(prefix, tab.id) : undefined
+            }
             tabIndex={isSelected ? 0 : -1}
             className={combinedClass}
             style={{ ...tabStyle, ...tab.style }}

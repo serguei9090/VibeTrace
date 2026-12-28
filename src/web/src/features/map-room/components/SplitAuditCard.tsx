@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Disclosure, LabeledField } from "../../../components/ui";
+import { ApprovalComposer, Disclosure, useActionFeedback } from "../../../components/ui";
 
 interface BranchDetail {
   target_name: string;
@@ -61,10 +61,10 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
-  const [rationale, setRationale] = useState("Architectural review verified");
-  const [approving, setApproving] = useState(false);
+  const { runAction } = useActionFeedback();
 
   useEffect(() => {
+    setShowPrompt(false);
     if (!symbolName) return;
 
     let cancelled = false;
@@ -96,34 +96,43 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
     };
   }, [apiUrl, symbolName, qualifiedName]);
 
-  const handleApprove = async () => {
+  const handleApprove = async (nextRationale: string) => {
     if (!split) return;
-    setApproving(true);
-    try {
-      await axios.post(`${apiUrl}/api/splits/approve`, {
-        symbol: split.symbol,
-        qualified_name: split.qualified_name,
-        file_path: split.file_path || filePath || "",
-        code_hash: split.code_hash,
-        branches: split.branches.map((b) => b.target_name),
-        status: "approved",
-        rationale: rationale || "Architectural review verified",
-        reviewed_by: "developer",
-      });
+    let actionErr: unknown;
+    await runAction(
+      async () => {
+        await axios.post(`${apiUrl}/api/splits/approve`, {
+          symbol: split.symbol,
+          qualified_name: split.qualified_name,
+          file_path: split.file_path || filePath || "",
+          code_hash: split.code_hash,
+          branches: split.branches.map((b) => b.target_name),
+          status: "approved",
+          rationale: nextRationale,
+          reviewed_by: "developer",
+        });
 
-      setSplit({
-        ...split,
-        status: "APPROVED",
-        baseline_hash: split.code_hash,
-        rationale: rationale || "Architectural review verified",
-        reviewed_by: "developer",
-        reviewed_at: new Date().toISOString(),
-      });
-      setShowPrompt(false);
-    } catch {
-      // Keep state on failure
-    } finally {
-      setApproving(false);
+        setSplit({
+          ...split,
+          status: "APPROVED",
+          baseline_hash: split.code_hash,
+          rationale: nextRationale,
+          reviewed_by: "developer",
+          reviewed_at: new Date().toISOString(),
+        });
+        setShowPrompt(false);
+      },
+      {
+        pending: `Saving split baseline for ${split.symbol}...`,
+        success: `Approved split baseline for ${split.symbol}.`,
+        error: (_err, msg) => `Failed to approve split baseline: ${msg}`,
+        onError: (err) => {
+          actionErr = err;
+        },
+      }
+    );
+    if (actionErr) {
+      throw actionErr;
     }
   };
 
@@ -179,18 +188,12 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
           >
             <button
               {...triggerProps}
+              className="vibe-btn vibe-btn-sm"
               style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
                 background: badgeBg,
-                border: `1px solid ${badgeBorder}`,
+                borderColor: badgeBorder,
                 color: badgeColor,
-                padding: "4px 8px",
-                borderRadius: 6,
-                fontSize: "11px",
                 fontWeight: 600,
-                cursor: "pointer",
               }}
             >
               {isApproved ? (
@@ -213,20 +216,8 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
             {!isApproved && !showPrompt && (
               <button
                 type="button"
+                className="vibe-btn vibe-btn-sm vibe-btn-primary"
                 onClick={() => setShowPrompt(true)}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 4,
-                  fontSize: "11px",
-                  padding: "4px 8px",
-                  borderRadius: 6,
-                  background: "#4f46e5",
-                  color: "#fff",
-                  border: "none",
-                  cursor: "pointer",
-                  fontWeight: 500,
-                }}
               >
                 <Check size={12} aria-hidden="true" />
                 <span>{isModified ? "Re-Approve" : "Approve Split"}</span>
@@ -235,78 +226,19 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
           </div>
 
           {showPrompt && (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 6,
-                padding: "8px",
-                borderRadius: 6,
-                background: "rgba(0, 0, 0, 0.5)",
-                border: "1px solid rgba(255, 255, 255, 0.1)",
-              }}
-            >
-              <div style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-                Approve SHA-256 baseline (<code>{split.code_hash.slice(0, 8)}</code>
-                ):
-              </div>
-              <LabeledField label="Review rationale" visuallyHidden>
-                {(fieldId) => (
-                  <input
-                    id={fieldId}
-                    type="text"
-                    value={rationale}
-                    onChange={(e) => setRationale(e.target.value)}
-                    placeholder="Review rationale..."
-                    style={{
-                      padding: "4px 8px",
-                      fontSize: "11px",
-                      borderRadius: 4,
-                      background: "rgba(255, 255, 255, 0.08)",
-                      border: "1px solid var(--border-control)",
-                      color: "#f8fafc",
-                    }}
-                  />
-                )}
-              </LabeledField>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "flex-end",
-                  gap: 6,
-                  marginTop: 2,
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setShowPrompt(false)}
-                  style={{
-                    background: "transparent",
-                    border: "none",
-                    color: "var(--text-dim)",
-                    fontSize: "11px",
-                    cursor: "pointer",
-                    padding: "2px 6px",
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={approving}
-                  onClick={handleApprove}
-                  className="vibe-btn-success"
-                  style={{
-                    borderRadius: 4,
-                    fontSize: "11px",
-                    padding: "3px 8px",
-                    cursor: approving ? "wait" : "pointer",
-                  }}
-                >
-                  {approving ? "Saving..." : "Confirm Baseline"}
-                </button>
-              </div>
-            </div>
+            <ApprovalComposer
+              compact
+              header={
+                <>
+                  Approve SHA-256 baseline (<code>{split.code_hash.slice(0, 8)}</code>):
+                </>
+              }
+              rationaleLabel="Review rationale"
+              rationalePlaceholder="Review rationale..."
+              confirmLabel="Confirm Baseline"
+              onCancel={() => setShowPrompt(false)}
+              onConfirm={({ rationale }) => handleApprove(rationale)}
+            />
           )}
 
           {isApproved && split.rationale && (

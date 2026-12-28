@@ -20,6 +20,7 @@ import {
   StatusRegion,
   ToggleButton,
   ToggleGroup,
+  useActionFeedback,
 } from "../../../components/ui";
 import { QUALITY_GATE_COPY } from "../../../lib/uiCopy";
 import type { RawGraphNode, SecurityFindingUI, UnifiedReviewReportUI } from "../../map-room/types";
@@ -64,6 +65,21 @@ function formatReviewFetchError(err: unknown): string {
   return "Could not complete the Quality Gate scan. Please try again.";
 }
 
+function formatScanVerdict(data: UnifiedReviewReportUI): string {
+  if (data.passed) {
+    return "Quality Gate scan complete: passed.";
+  }
+  const secCount = (data.unapproved_security_count || 0) + (data.modified_security_count || 0);
+  const splitCount = (data.new_splits_count || 0) + (data.modified_splits_count || 0);
+  const parts: string[] = [];
+  if (secCount > 0) parts.push(`${secCount} security`);
+  if (splitCount > 0) parts.push(`${splitCount} split`);
+  if (parts.length > 0) {
+    return `Quality Gate scan complete: action required (${parts.join(", ")}).`;
+  }
+  return "Quality Gate scan complete: action required.";
+}
+
 export const DashboardView: React.FC<DashboardViewProps> = ({
   apiUrl,
   rawNodes,
@@ -83,9 +99,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const reportRef = useRef<UnifiedReviewReportUI | null>(report);
   const fetchSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const hasCompletedInitialLoadRef = useRef(Boolean(report));
+  const { announcePolite, runAction } = useActionFeedback();
 
   const fetchReview = useCallback(
-    async (targetScope: "changed" | "full", includeDeps: boolean, force = false) => {
+    async (
+      targetScope: "changed" | "full",
+      includeDeps: boolean,
+      force = false,
+      announceLifecycle = true
+    ) => {
       const seq = ++fetchSeqRef.current;
       abortRef.current?.abort();
       const cacheKey = `${targetScope}:${includeDeps}`;
@@ -96,6 +119,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         setFetchError(null);
         setFetchStatus(cached ? "ready" : "loading");
         setLoading(false);
+        if (cached && announceLifecycle && hasCompletedInitialLoadRef.current) {
+          announcePolite(formatScanVerdict(cached));
+        }
+        hasCompletedInitialLoadRef.current = true;
         return;
       }
       const controller = new AbortController();
@@ -106,6 +133,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         setFetchStatus("loading");
       } else {
         setFetchStatus("ready");
+        if (announceLifecycle) {
+          announcePolite("Running Quality Gate scan...");
+        }
       }
       try {
         const revRes = await axios.get<UnifiedReviewReportUI>(`${apiUrl}/api/review`, {
@@ -118,6 +148,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         setReport(revRes.data);
         setFetchError(null);
         setFetchStatus("ready");
+        hasCompletedInitialLoadRef.current = true;
+        if (announceLifecycle) {
+          announcePolite(formatScanVerdict(revRes.data));
+        }
       } catch (err) {
         if (axios.isCancel(err) || seq !== fetchSeqRef.current) return;
         const message = formatReviewFetchError(err);
@@ -129,7 +163,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         }
       }
     },
-    [apiUrl]
+    [apiUrl, announcePolite]
   );
 
   useEffect(() => {
@@ -174,46 +208,82 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  const handleApproveSplit = async (split: SplitItemUI, status: "approved" | "risk") => {
+  const handleApproveSplit = async (
+    split: SplitItemUI,
+    status: "approved" | "risk",
+    rationale: string
+  ) => {
     setActionError(null);
-    try {
-      await axios.post(`${apiUrl}/api/splits/approve`, {
-        symbol: split.symbol,
-        qualified_name: split.qualified_name,
-        file_path: split.file_path,
-        code_hash: split.code_hash,
-        branches: split.branches || [],
-        status,
-        rationale: "Verified via Quality Gate Dashboard",
-      });
-      reviewCache.clear();
-      await fetchReview(scope, checkDeps, true);
-    } catch (err) {
-      console.error("Failed to approve split:", err);
-      setActionError(err instanceof Error ? err.message : "Failed to update split status.");
+    let actionErr: unknown;
+    await runAction(
+      async () => {
+        await axios.post(`${apiUrl}/api/splits/approve`, {
+          symbol: split.symbol,
+          qualified_name: split.qualified_name,
+          file_path: split.file_path,
+          code_hash: split.code_hash,
+          branches: split.branches || [],
+          status,
+          rationale,
+        });
+        reviewCache.clear();
+        await fetchReview(scope, checkDeps, true, false);
+      },
+      {
+        pending: `Approving split for ${split.symbol}...`,
+        success: `Approved split baseline for ${split.symbol}.`,
+        announceError: false,
+        onError: (err) => {
+          actionErr = err;
+          console.error("Failed to approve split:", err);
+          setActionError(err instanceof Error ? err.message : "Failed to update split status.");
+        },
+      }
+    );
+    if (actionErr) {
+      throw actionErr;
     }
   };
 
-  const handleApproveSecurity = async (finding: SecurityFindingUI, tag: string) => {
+  const handleApproveSecurity = async (
+    finding: SecurityFindingUI,
+    tag: string,
+    rationale: string
+  ) => {
     setActionError(null);
-    try {
-      await axios.post(`${apiUrl}/api/security/approve`, {
-        finding_id: finding.id,
-        rule_id: finding.rule_id,
-        file_path: finding.file_path,
-        code_hash: finding.code_hash,
-        severity: finding.severity,
-        category: finding.category,
-        symbol_name: finding.symbol_name,
-        status: "APPROVED",
-        tag,
-        rationale: "Accepted via Quality Gate Dashboard",
-      });
-      reviewCache.clear();
-      await fetchReview(scope, checkDeps, true);
-    } catch (err) {
-      console.error("Failed to approve security finding:", err);
-      setActionError(err instanceof Error ? err.message : "Failed to approve security finding.");
+    let actionErr: unknown;
+    await runAction(
+      async () => {
+        await axios.post(`${apiUrl}/api/security/approve`, {
+          finding_id: finding.id,
+          rule_id: finding.rule_id,
+          file_path: finding.file_path,
+          code_hash: finding.code_hash,
+          severity: finding.severity,
+          category: finding.category,
+          symbol_name: finding.symbol_name,
+          status: "APPROVED",
+          tag,
+          rationale,
+        });
+        reviewCache.clear();
+        await fetchReview(scope, checkDeps, true, false);
+      },
+      {
+        pending: `Approving security exception for ${finding.cwe_id}...`,
+        success: `Approved security exception for ${finding.cwe_id}.`,
+        announceError: false,
+        onError: (err) => {
+          actionErr = err;
+          console.error("Failed to approve security finding:", err);
+          setActionError(
+            err instanceof Error ? err.message : "Failed to approve security finding."
+          );
+        },
+      }
+    );
+    if (actionErr) {
+      throw actionErr;
     }
   };
 
@@ -242,7 +312,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const coverageSourceLabel = QUALITY_GATE_COPY.formatCoverageSource(cg?.coverage_source);
 
   return (
-    <main aria-label="Unified AI Quality Gate Dashboard" className="dashboard-main">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      aria-label="Unified AI Quality Gate Dashboard"
+      className="dashboard-main"
+    >
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "dashboard")}
         labelledBy={getTabElementId("workspace", "dashboard")}

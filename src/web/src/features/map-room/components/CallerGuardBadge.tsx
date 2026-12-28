@@ -93,103 +93,122 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
         )}
       </StatusRegion>
 
-      {!loading && report?.found && (
-        <Disclosure open={expanded} onOpenChange={setExpanded} closeOnEscape>
-          {({ open, triggerProps, panelProps, containerProps }) => (
-            <div {...containerProps} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <button
-                {...triggerProps}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "5px 9px",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  border: `1px solid ${isSafe ? "rgba(16, 185, 129, 0.35)" : "rgba(244, 63, 94, 0.35)"}`,
-                  background: isSafe ? "rgba(16, 185, 129, 0.12)" : "rgba(244, 63, 94, 0.12)",
-                  color: isSafe ? "#6ee7b7" : "#fda4af",
-                  fontSize: "11px",
-                  fontWeight: 600,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  {isSafe ? (
-                    <ShieldCheck size={14} aria-hidden="true" />
-                  ) : (
+      {!loading &&
+        report?.found &&
+        (isSafe ? (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "5px 9px",
+              borderRadius: 6,
+              border: "1px solid rgba(16, 185, 129, 0.35)",
+              background: "rgba(16, 185, 129, 0.12)",
+              color: "#6ee7b7",
+              fontSize: "11px",
+              fontWeight: 600,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>Caller Guard: 0 Callers (Safe)</span>
+            </div>
+          </div>
+        ) : (
+          <Disclosure open={expanded} onOpenChange={setExpanded} closeOnEscape>
+            {({ open, triggerProps, panelProps, containerProps }) => (
+              <div {...containerProps} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <button
+                  {...triggerProps}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "5px 9px",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    border: "1px solid rgba(244, 63, 94, 0.35)",
+                    background: "rgba(244, 63, 94, 0.12)",
+                    color: "#fda4af",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <ShieldAlert size={14} aria-hidden="true" />
-                  )}
-                  <span>
-                    {isSafe
-                      ? "Caller Guard: 0 Callers (Safe)"
-                      : `Caller Guard: ${report.total_callers} Callers`}
-                  </span>
-                </div>
-                {report.total_callers > 0 &&
-                  (open ? (
+                    <span>{`Caller Guard: ${report.total_callers} Callers`}</span>
+                  </div>
+                  {open ? (
                     <ChevronUp size={13} aria-hidden="true" />
                   ) : (
                     <ChevronDown size={13} aria-hidden="true" />
-                  ))}
-              </button>
+                  )}
+                </button>
 
-              {open && report.callers.length > 0 && (
-                <div
-                  {...panelProps}
-                  style={{
-                    maxHeight: "130px",
-                    overflowY: "auto",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                    padding: "6px",
-                    background: "rgba(0, 0, 0, 0.4)",
-                    borderRadius: 6,
-                    border: "1px solid rgba(255, 255, 255, 0.06)",
-                    fontSize: "10.5px",
-                  }}
-                >
-                  {report.callers.map((c) => (
-                    <div
-                      key={`${c.caller_file}:${c.caller_name}:${c.call_line ?? 0}`}
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 2,
-                        padding: "3px 5px",
-                        borderBottom: "1px solid rgba(255, 255, 255, 0.04)",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between" }}>
-                        <span style={{ fontWeight: 600, color: "var(--text-main)" }}>
-                          {c.caller_name}
-                        </span>
-                        <span style={{ color: "var(--text-dim)", fontSize: "10px" }}>
-                          {c.caller_file}:{c.call_line || "?"}
-                        </span>
-                      </div>
-                      {c.call_snippet && (
+                {open && (
+                  <div
+                    {...panelProps}
+                    style={{
+                      maxHeight: "130px",
+                      overflowY: "auto",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                      padding: "6px",
+                      background: "rgba(0, 0, 0, 0.4)",
+                      borderRadius: 6,
+                      border: "1px solid rgba(255, 255, 255, 0.06)",
+                      fontSize: "10.5px",
+                    }}
+                  >
+                    {report.callers.length > 0 ? (
+                      report.callers.map((c) => (
                         <div
+                          key={`${c.caller_file}:${c.caller_name}:${c.call_line ?? 0}`}
                           style={{
-                            color: "#94a3b8",
-                            fontFamily: "monospace",
-                            fontSize: "10px",
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 2,
+                            padding: "3px 5px",
+                            borderBottom: "1px solid rgba(255, 255, 255, 0.04)",
                           }}
                         >
-                          {c.call_snippet}
+                          <div style={{ display: "flex", justifyContent: "space-between" }}>
+                            <span style={{ fontWeight: 600, color: "var(--text-main)" }}>
+                              {c.caller_name}
+                            </span>
+                            <span style={{ color: "var(--text-dim)", fontSize: "10px" }}>
+                              {c.caller_file}:{c.call_line || "?"}
+                            </span>
+                          </div>
+                          {c.call_snippet && (
+                            <div
+                              style={{
+                                color: "#94a3b8",
+                                fontFamily: "monospace",
+                                fontSize: "10px",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {c.call_snippet}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </Disclosure>
-      )}
+                      ))
+                    ) : (
+                      <div style={{ color: "var(--text-dim)", padding: "2px 4px" }}>
+                        No caller site details available.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </Disclosure>
+        ))}
     </>
   );
 };

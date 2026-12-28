@@ -170,6 +170,7 @@ def test_explain_query_plan_no_full_table_scans(tmp_path: Path) -> None:
         )
         assert "SCAN function_taint_contracts" not in range_plan
         assert "SEARCH function_taint_contracts" in range_plan
+        assert "idx_ftc_symbol_id" in range_plan
 
         exact_plan = " | ".join(
             row["detail"]
@@ -357,5 +358,138 @@ def test_git_delta_sync_uses_single_workspace_batch(
     assert len(db.find_nodes_by_name("a_v2")) == 1
     assert len(db.find_nodes_by_name("d_v1")) == 1
     assert len(db.find_nodes_by_name("b_v1")) == 0
+    _assert_fts_integrity(db)
+    db.close()
+
+
+def test_git_delta_partial_parse_failure_persists_valid_batch_and_preserves_sha(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Partial parse failure persists valid delta + taint cleanup in one batch and keeps SHA."""
+    from vibetrace.indexer.git_utils import get_git_sha
+    from vibetrace.indexer.parsers import ParserFactory
+
+    repo_dir = tmp_path / "repo_partial"
+    repo_dir.mkdir()
+    subprocess.run(["git", "init"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=repo_dir, check=True)
+
+    (repo_dir / "a.py").write_text("def a_v1():\n    return 1\n", encoding="utf-8")
+    (repo_dir / "b.py").write_text("def b_v1():\n    return 2\n", encoding="utf-8")
+    (repo_dir / "ignored.py").write_text("def ign_v1():\n    return 3\n", encoding="utf-8")
+    (repo_dir / "bad.py").write_text("def bad_v1():\n    return 4\n", encoding="utf-8")
+    (repo_dir / "keep.py").write_text("def keep_v1():\n    return 5\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo_dir, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=repo_dir, check=True)
+
+    db = IndexerDB(str(tmp_path / "partial_delta.db"))
+    reindex_all(db, str(repo_dir), verbose=False, project_root=repo_dir, use_lsp=False)
+    initial_sha = db.get_meta("last_indexed_git_sha")
+    assert initial_sha == get_git_sha(repo_dir)
+
+    # Seed taint contracts including a sibling prefix ("a.py2::sib") that must not be touched
+    with db._get_conn() as conn:
+        conn.executemany(
+            """
+            INSERT INTO function_taint_contracts (symbol_id, contract_json, file_hash, updated_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            [
+                ("a.py::a_v1", "{}", "h1", 1),
+                ("b.py::b_v1", "{}", "h2", 1),
+                ("ignored.py::ign_v1", "{}", "h3", 1),
+                ("keep.py::keep_v1", "{}", "h4", 1),
+                ("a.py2::sib", "{}", "h5", 1),
+            ],
+        )
+        conn.commit()
+
+    # Multi-file delta: modify a.py, add d.py, delete b.py, ignore+modify ignored.py, modify bad.py
+    (repo_dir / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    (repo_dir / "a.py").write_text("def a_v2():\n    return 10\n", encoding="utf-8")
+    (repo_dir / "d.py").write_text("def d_v1():\n    return 20\n", encoding="utf-8")
+    (repo_dir / "b.py").unlink()
+    (repo_dir / "ignored.py").write_text("def ign_v2():\n    return 30\n", encoding="utf-8")
+    (repo_dir / "bad.py").write_text("def bad_v2():\n    return 40\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "commit", "-qm", "partial fail delta"], cwd=repo_dir, check=True)
+    second_sha = get_git_sha(repo_dir)
+    assert second_sha != initial_sha
+
+    should_fail = True
+    real_get_parser = ParserFactory.get_parser
+
+    class _FailingParser:
+        def __init__(self) -> None:
+            self.last_imported_symbols: dict[str, tuple[str, str]] = {}
+            self.last_target_symbols: dict[str, tuple[str, str]] = {}
+
+        def extract(self, _rel_path: str, _source: bytes):
+            raise RuntimeError("simulated parse failure")
+
+    def fake_get_parser(rel_path: str, resolver=None):
+        if should_fail and rel_path == "bad.py":
+            return _FailingParser()
+        return real_get_parser(rel_path, resolver=resolver)
+
+    batch_calls = 0
+    file_save_calls = 0
+    clear_calls = 0
+    real_batch = db.batch_save_workspace_index
+    real_file_save = db.batch_save_file_index
+    real_clear = db.clear_file
+
+    def spy_batch(*args, **kwargs):
+        nonlocal batch_calls
+        batch_calls += 1
+        return real_batch(*args, **kwargs)
+
+    def spy_file_save(*args, **kwargs):
+        nonlocal file_save_calls
+        file_save_calls += 1
+        return real_file_save(*args, **kwargs)
+
+    def spy_clear(*args, **kwargs):
+        nonlocal clear_calls
+        clear_calls += 1
+        return real_clear(*args, **kwargs)
+
+    monkeypatch.setattr(ParserFactory, "get_parser", staticmethod(fake_get_parser))
+    monkeypatch.setattr(db, "batch_save_workspace_index", spy_batch)
+    monkeypatch.setattr(db, "batch_save_file_index", spy_file_save)
+    monkeypatch.setattr(db, "clear_file", spy_clear)
+
+    stats = reindex_all(db, str(repo_dir), verbose=False, project_root=repo_dir, use_lsp=False)
+
+    assert batch_calls == 1
+    assert file_save_calls == 0
+    assert clear_calls == 0
+    assert stats["files_processed"] == 2
+    assert set(stats["modified_files"]) == {"a.py", "d.py"}
+    # Valid edits and deletions persisted despite bad.py failing
+    assert len(db.find_nodes_by_name("a_v2")) == 1
+    assert len(db.find_nodes_by_name("d_v1")) == 1
+    assert len(db.find_nodes_by_name("b_v1")) == 0
+    assert len(db.find_nodes_by_name("ign_v1")) == 0
+    # Stale taint contracts purged for modified, deleted, and newly ignored files; others preserved
+    with db._get_conn() as conn:
+        remaining_contracts = {
+            r[0] for r in conn.execute("SELECT symbol_id FROM function_taint_contracts").fetchall()
+        }
+    assert remaining_contracts == {"keep.py::keep_v1", "a.py2::sib"}
+    # Sync SHA must NOT advance when any file failed to parse
+    assert db.get_meta("last_indexed_git_sha") == initial_sha
+
+    # Retry once bad.py parses cleanly: bad.py is indexed and SHA advances
+    should_fail = False
+    retry_stats = reindex_all(
+        db, str(repo_dir), verbose=False, project_root=repo_dir, use_lsp=False
+    )
+    assert batch_calls == 2
+    assert retry_stats["files_processed"] == 1
+    assert retry_stats["modified_files"] == ["bad.py"]
+    assert len(db.find_nodes_by_name("bad_v2")) == 1
+    assert db.get_meta("last_indexed_git_sha") == second_sha
     _assert_fts_integrity(db)
     db.close()

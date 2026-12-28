@@ -14,6 +14,7 @@ import type React from "react";
 import { useState } from "react";
 import { Disclosure, ToggleButton, ToggleGroup } from "../../../components/ui";
 import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
+import { useOptionalMapRoomLayout } from "../hooks/useMapRoomLayout";
 import type { LayoutMode } from "../types";
 
 const ALL_SYMBOLS = [
@@ -66,7 +67,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   isSidebarOpen = false,
   defaultOpen = false,
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState(!defaultOpen);
+  const layout = useOptionalMapRoomLayout();
+  const [localOpen, setLocalOpen] = useState(defaultOpen);
+  const isFilterOpen = layout ? layout.isFilterOpen : localOpen;
+  const setIsFilterOpen = layout ? layout.setIsFilterOpen : setLocalOpen;
+  const effectiveSidebarOpen = layout ? layout.isSidebarOpen : isSidebarOpen;
   const [openSections, setOpenSections] = useState({
     layout: true,
     symbols: true,
@@ -81,11 +86,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   return (
     <>
       <Panel position="top-right" className="filter-panel-container">
-        <Disclosure
-          open={!isCollapsed}
-          onOpenChange={(open) => setIsCollapsed(!open)}
-          closeOnEscape
-        >
+        <Disclosure open={isFilterOpen} onOpenChange={setIsFilterOpen} closeOnEscape>
           {({ open: panelOpen, triggerProps: panelTriggerProps, panelProps, containerProps }) => (
             <div {...containerProps}>
               {!panelOpen ? (
@@ -497,83 +498,105 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </Disclosure>
       </Panel>
 
-      {/* Bottom Left Legend */}
+      {/* Bottom Left Legend Toggle Chip & Popover */}
       <Panel
         position="bottom-left"
-        className={`glass-panel map-legend-panel ${isSidebarOpen ? "sidebar-open" : ""}`}
+        className={`map-legend-panel ${effectiveSidebarOpen ? "sidebar-open" : ""}`}
       >
-        <div
-          style={{
-            fontSize: "11px",
-            color: "var(--text-dim)",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
-          <span style={{ fontWeight: 600, color: "var(--text-main)" }}>Nodes:</span>
-          <span
-            style={{
-              display: "inline-block",
-              width: 8,
-              height: 8,
-              background: "#6366f1",
-              borderRadius: 2,
-            }}
-          />{" "}
-          Function
-          <span
-            style={{
-              display: "inline-block",
-              width: 8,
-              height: 8,
-              background: "#a855f7",
-              borderRadius: 2,
-            }}
-          />{" "}
-          Class
-          <span
-            style={{
-              display: "inline-block",
-              width: 8,
-              height: 8,
-              background: "#10b981",
-              borderRadius: 2,
-            }}
-          />{" "}
-          Interface
-          <span
-            style={{
-              display: "inline-block",
-              width: 8,
-              height: 8,
-              background: "#f59e0b",
-              borderRadius: 2,
-            }}
-          />{" "}
-          Endpoint
-          <span style={{ opacity: 0.4 }}>|</span>
-          <span style={{ fontWeight: 600, color: "var(--text-main)" }}>Lines:</span>
-          <span
-            style={{
-              display: "inline-block",
-              width: 12,
-              height: 2,
-              background: "#38bdf8",
-            }}
-          />{" "}
-          Calls
-          <span
-            style={{
-              display: "inline-block",
-              width: 12,
-              height: 2,
-              background: "#a78bfa",
-            }}
-          />{" "}
-          Imports
-        </div>
+        <Disclosure defaultOpen={false} closeOnEscape>
+          {({ open: legendOpen, triggerProps: legendTriggerProps, panelProps, containerProps }) => (
+            <div {...containerProps} className="map-legend-container">
+              {legendOpen && (
+                <div {...panelProps} className="glass-panel map-legend-popover">
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      color: "var(--text-dim)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span style={{ fontWeight: 600, color: "var(--text-main)" }}>Nodes:</span>
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 8,
+                        height: 8,
+                        background: "#6366f1",
+                        borderRadius: 2,
+                      }}
+                    />{" "}
+                    Function
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 8,
+                        height: 8,
+                        background: "#a855f7",
+                        borderRadius: 2,
+                      }}
+                    />{" "}
+                    Class
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 8,
+                        height: 8,
+                        background: "#10b981",
+                        borderRadius: 2,
+                      }}
+                    />{" "}
+                    Interface
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 8,
+                        height: 8,
+                        background: "#f59e0b",
+                        borderRadius: 2,
+                      }}
+                    />{" "}
+                    Endpoint
+                    <span style={{ opacity: 0.4 }}>|</span>
+                    <span style={{ fontWeight: 600, color: "var(--text-main)" }}>Lines:</span>
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 12,
+                        height: 2,
+                        background: "#38bdf8",
+                      }}
+                    />{" "}
+                    Calls
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 12,
+                        height: 2,
+                        background: "#a78bfa",
+                      }}
+                    />{" "}
+                    Imports
+                  </div>
+                </div>
+              )}
+
+              <button
+                {...legendTriggerProps}
+                className={`vibe-btn glass-panel map-legend-trigger ${legendOpen ? "vibe-btn-active" : ""}`}
+                title={legendOpen ? "Hide Node & Edge Legend" : "Show Node & Edge Legend"}
+              >
+                <span className="map-legend-dots" aria-hidden="true">
+                  <span style={{ background: "#818cf8" }} />
+                  <span style={{ background: "#34d399" }} />
+                </span>
+                <span>Legend</span>
+              </button>
+            </div>
+          )}
+        </Disclosure>
       </Panel>
     </>
   );
