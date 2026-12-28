@@ -452,6 +452,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                         <button
                           type="button"
                           className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                          aria-label={`Approve Baseline: ${sp.qualified_name}`}
                           onClick={() => setExpandedSplitKey(key)}
                         >
                           Approve Baseline
@@ -460,6 +461,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       <button
                         type="button"
                         className="vibe-btn vibe-btn-sm"
+                        aria-label={`Map: ${sp.symbol}`}
                         onClick={() => onInspectSymbolOnMap(sp.symbol, sp.file_path)}
                       >
                         <ExternalLink size={12} aria-hidden="true" />
@@ -619,6 +621,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                               <button
                                 type="button"
                                 className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                                aria-label={`Approve Exception: ${f.title}`}
                                 onClick={() => setExpandedSecurityId(f.id)}
                               >
                                 Approve Exception
@@ -629,6 +632,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                             <button
                               type="button"
                               className="vibe-btn vibe-btn-sm"
+                              aria-label={`Map: ${f.symbol_name}`}
                               onClick={() => onInspectSymbolOnMap(f.symbol_name || "", f.file_path)}
                             >
                               <Compass size={12} aria-hidden="true" />
