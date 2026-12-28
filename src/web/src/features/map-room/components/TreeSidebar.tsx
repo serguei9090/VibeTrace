@@ -20,6 +20,7 @@ import {
   IconButton,
   SearchInput,
   StatusRegion,
+  SymbolKindBadge,
   ToggleButton,
   ToggleGroup,
   useAnnouncer,
@@ -45,19 +46,6 @@ interface TreeSidebarProps {
   onToggleAnonymous: (val: boolean) => void;
   buildTreeFn?: typeof buildFileTree;
 }
-
-const KIND_COLORS: Record<string, string> = {
-  endpoint: "#f59e0b",
-  class: "#a855f7",
-  interface: "#10b981",
-  struct: "#06b6d4",
-  function: "#6366f1",
-  variable: "#94a3b8",
-  module: "#38bdf8",
-  trait: "#34d399",
-  impl: "#c084fc",
-  enum: "#fb923c",
-};
 
 export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   id,
@@ -337,17 +325,12 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
                                   {isFileOpen && (
                                     <div {...filePanelProps} className="tree-symbol-list">
                                       {file.symbols.map((sym) => {
-                                        const kindColor = KIND_COLORS[sym.kind] || "#818cf8";
                                         return (
                                           <div
                                             key={sym.id}
                                             className={`tree-symbol-row ${sym.isVisible ? "is-visible" : ""}`}
                                           >
-                                            <span
-                                              className="symbol-kind-dot"
-                                              style={{ backgroundColor: kindColor }}
-                                              title={sym.kind}
-                                            />
+                                            <SymbolKindBadge kind={sym.kind} size="sm" />
                                             <button
                                               type="button"
                                               className="symbol-info-btn"

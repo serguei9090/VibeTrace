@@ -15,7 +15,7 @@ export const DistrictNode = memo(({ data }: { data: DistrictNodeData }) => {
           top: -110,
           left: -4,
           background: "transparent",
-          color: "rgba(255, 255, 255, 0.4)",
+          color: "var(--text-dim)",
           fontSize: "22px",
           fontWeight: 300,
           display: "flex",
@@ -26,7 +26,7 @@ export const DistrictNode = memo(({ data }: { data: DistrictNodeData }) => {
           pointerEvents: "none",
         }}
       >
-        <Folder size={20} />
+        <Folder size={20} aria-hidden="true" />
         {data.label || "Root District"}
       </div>
     </div>

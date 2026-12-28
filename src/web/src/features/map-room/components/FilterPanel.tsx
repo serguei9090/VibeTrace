@@ -48,6 +48,7 @@ interface FilterPanelProps {
   layoutMode?: LayoutMode;
   onLayoutModeChange?: (mode: LayoutMode) => void;
   isSidebarOpen?: boolean;
+  defaultOpen?: boolean;
 }
 
 export const FilterPanel: React.FC<FilterPanelProps> = ({
@@ -62,8 +63,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   layoutMode = "map",
   onLayoutModeChange,
   isSidebarOpen = false,
+  defaultOpen = false,
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState(true);
+  const [isCollapsed, setIsCollapsed] = useState(!defaultOpen);
   const [openSections, setOpenSections] = useState({
     layout: true,
     symbols: true,
@@ -418,15 +420,31 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                                   checked={activeEdgeTypes.has(rel.id)}
                                   onChange={() => onToggleEdgeType(rel.id)}
                                 />
-                                <span
-                                  style={{
-                                    display: "inline-block",
-                                    width: 14,
-                                    height: 2,
-                                    backgroundColor: rel.color,
-                                    borderRadius: 1,
-                                  }}
-                                />
+                                <svg
+                                  width="20"
+                                  height="8"
+                                  viewBox="0 0 20 8"
+                                  aria-hidden="true"
+                                  focusable="false"
+                                  style={{ flexShrink: 0 }}
+                                >
+                                  <line
+                                    x1="1"
+                                    y1="4"
+                                    x2="19"
+                                    y2="4"
+                                    stroke={rel.color}
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeDasharray={
+                                      rel.stroke === "dashed"
+                                        ? "4 2"
+                                        : rel.stroke === "dotted"
+                                          ? "1.5 2"
+                                          : undefined
+                                    }
+                                  />
+                                </svg>
                                 <span>{rel.label}</span>
                               </label>
                             ))}

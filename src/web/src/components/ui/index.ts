@@ -25,6 +25,11 @@ export { LabeledField, type LabeledFieldProps } from "./LabeledField";
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
 export { SearchInput, type SearchInputProps } from "./SearchInput";
 export {
+  StatusBadge,
+  type StatusBadgeProps,
+  type StatusBadgeVariant,
+} from "./StatusBadge";
+export {
   type AnnounceOptions,
   type AnnouncerContextValue,
   LiveAnnouncerProvider,
@@ -34,6 +39,14 @@ export {
   type StatusRegionProps,
   useAnnouncer,
 } from "./StatusRegion";
+export {
+  getSymbolKindMeta,
+  SYMBOL_KIND_META,
+  SymbolKindBadge,
+  type SymbolKindBadgeProps,
+  type SymbolKindMeta,
+  type SymbolKindShape,
+} from "./SymbolKindBadge";
 export {
   ToggleButton,
   type ToggleButtonProps,

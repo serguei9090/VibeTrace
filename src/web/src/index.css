@@ -1,19 +1,34 @@
 :root {
+  --bg-dark: #090a10;
+  --bg-canvas: #0c0d15;
   --bg-color: #0d0e12;
-  --panel-bg: rgba(22, 23, 30, 0.8);
+  --panel-bg: rgba(15, 17, 27, 0.88);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-control: #708096;
+  --border-control-accent: #10b981;
   --border-color: var(--border-subtle);
   --primary-color: #6366f1;
   --secondary-color: #a855f7;
-  --text-main: #e2e8f0;
+  --btn-primary-start: #4f46e5;
+  --btn-primary-end: #7e22ce;
+  --btn-inspect-hover-bg: #047857;
+  --btn-callees-hover-bg: #0369a1;
+  --text-main: #f8fafc;
   --text-dim: #94a3b8;
+  --text-muted: #8b9ab0;
+  --text-accent-indigo: #c7d2fe;
+  --text-accent-purple: #c084fc;
+  --accent-group-label: #a5b4fc;
   --accent-glow: rgba(99, 102, 241, 0.2);
 
   --node-fn-bg: #1e1b4b;
   --node-fn-border: #4338ca;
   --node-class-bg: #4c1d95;
   --node-class-border: #7c3aed;
+  --node-dimmed-bg: #11131d;
+  --node-dimmed-border: #475569;
+  --node-dimmed-text: #cbd5e1;
+  --node-dimmed-subtext: #94a3b8;
 
   --input-bg: #1e2029;
   --input-focus-bg: #282a36;
@@ -91,7 +106,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
+  background: linear-gradient(135deg, var(--btn-primary-start), var(--btn-primary-end));
   color: white;
   border: none;
   border-radius: 8px;
