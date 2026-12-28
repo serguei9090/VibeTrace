@@ -70,22 +70,10 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
 
         <button
           type="button"
+          className="vibe-btn vibe-btn-sm"
           disabled={indexing}
           aria-label={indexing ? `Indexing... ${catalog.name}` : `Re-Index ${catalog.name}`}
           onClick={() => onIndex(catalog.name, isGlobal)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "5px",
-            background: "rgba(99, 102, 241, 0.15)",
-            border: "1px solid rgba(99, 102, 241, 0.3)",
-            color: "#a5b4fc",
-            padding: "4px 8px",
-            borderRadius: "5px",
-            fontSize: "0.6875rem",
-            fontWeight: 600,
-            cursor: indexing ? "not-allowed" : "pointer",
-          }}
         >
           <RefreshCw size={12} className={indexing ? "spin" : ""} aria-hidden="true" />
           {indexing ? DOCS_COPY.refreshing : DOCS_COPY.refresh}

@@ -77,23 +77,9 @@ export const VibeBundleButton: React.FC<VibeBundleButtonProps> = ({ apiUrl, symb
   return (
     <button
       type="button"
+      className={`vibe-btn vibe-btn-sm${showCopied ? " vibe-btn-agent-active" : ""}`}
       onClick={handleCopyBundle}
       disabled={loading}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 6,
-        padding: "5px 10px",
-        borderRadius: 6,
-        background: showCopied ? "rgba(16, 185, 129, 0.2)" : "rgba(99, 102, 241, 0.15)",
-        border: `1px solid ${showCopied ? "rgba(16, 185, 129, 0.4)" : "rgba(99, 102, 241, 0.35)"}`,
-        color: showCopied ? "#34d399" : "#a5b4fc",
-        fontSize: "11px",
-        fontWeight: 600,
-        cursor: loading ? "wait" : "pointer",
-        transition: "all 0.15s ease",
-      }}
     >
       {showCopied ? (
         <>

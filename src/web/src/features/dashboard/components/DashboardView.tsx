@@ -208,9 +208,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  const handleApproveSplit = async (split: SplitItemUI, status: "approved" | "risk") => {
+  const handleApproveSplit = async (
+    split: SplitItemUI,
+    status: "approved" | "risk",
+    rationale: string
+  ) => {
     setActionError(null);
-    await runAction(
+    const outcome = await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/splits/approve`, {
           symbol: split.symbol,
@@ -219,7 +223,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           code_hash: split.code_hash,
           branches: split.branches || [],
           status,
-          rationale: "Verified via Quality Gate Dashboard",
+          rationale,
         });
         reviewCache.clear();
         await fetchReview(scope, checkDeps, true, false);
@@ -234,11 +238,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         },
       }
     );
+    if (!outcome.ok) {
+      throw outcome.error;
+    }
   };
 
-  const handleApproveSecurity = async (finding: SecurityFindingUI, tag: string) => {
+  const handleApproveSecurity = async (
+    finding: SecurityFindingUI,
+    tag: string,
+    rationale: string
+  ) => {
     setActionError(null);
-    await runAction(
+    const outcome = await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/security/approve`, {
           finding_id: finding.id,
@@ -250,7 +261,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           symbol_name: finding.symbol_name,
           status: "APPROVED",
           tag,
-          rationale: "Accepted via Quality Gate Dashboard",
+          rationale,
         });
         reviewCache.clear();
         await fetchReview(scope, checkDeps, true, false);
@@ -267,6 +278,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         },
       }
     );
+    if (!outcome.ok) {
+      throw outcome.error;
+    }
   };
 
   const isInitialLoading = !report && fetchStatus === "loading";
