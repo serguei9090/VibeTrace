@@ -16,6 +16,21 @@ export type LayoutMode = "map" | "trace" | "impact";
 export type ViewMode = "explorer" | "full";
 export type WorkspaceMode = "map" | "dashboard" | "docs";
 
+export const ALL_SYMBOL_KINDS = [
+  "function",
+  "class",
+  "interface",
+  "struct",
+  "trait",
+  "impl",
+  "enum",
+  "variable",
+  "module",
+  "endpoint",
+] as const;
+
+export const ALL_CONNECTION_TYPES = ["calls", "routes", "imports", "inherits", "defines"] as const;
+
 export interface RawGraphNode {
   id: string;
   name: string;

@@ -79,12 +79,14 @@ export default function App() {
     setFilter,
     activeFilters,
     toggleFilter,
+    selectAllSymbols,
+    resetSymbols,
     activeEdgeTypes,
     toggleEdgeType,
+    selectAllConnections,
+    resetConnections,
     showPrivate,
     setShowPrivate,
-    impactMode,
-    handleImpactToggle,
     layoutMode,
     handleLayoutModeChange,
     viewMode,
@@ -258,10 +260,12 @@ export default function App() {
                     rawNodes={rawGraphData.nodes}
                     rawEdges={rawGraphData.edges}
                     revealedNodeIds={revealedNodeIds}
+                    filter={filter}
+                    activeFilters={activeFilters}
+                    showPrivate={showPrivate}
                     onToggleNodeVisibility={onToggleNodeVisibility}
                     onFocusNode={onFocusNode}
                     onExpandNodeConnections={onExpandNodeConnections}
-                    onResetToRoots={onResetToRoots}
                     showAnonymous={showAnonymous}
                     onToggleAnonymous={setShowAnonymous}
                   />
@@ -350,12 +354,15 @@ export default function App() {
                     <FilterPanel
                       activeFilters={activeFilters}
                       onToggleFilter={toggleFilter}
+                      onSelectAllSymbols={selectAllSymbols}
+                      onResetSymbols={resetSymbols}
                       activeEdgeTypes={activeEdgeTypes}
                       onToggleEdgeType={toggleEdgeType}
+                      onSelectAllConnections={selectAllConnections}
+                      onResetConnections={resetConnections}
                       showPrivate={showPrivate}
                       onTogglePrivate={setShowPrivate}
-                      impactMode={impactMode}
-                      onToggleImpact={handleImpactToggle}
+                      onResetFilters={resetFilters}
                       layoutMode={layoutMode}
                       onLayoutModeChange={handleLayoutModeChange}
                       isSidebarOpen={isSidebarOpen}

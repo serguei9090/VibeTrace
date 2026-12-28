@@ -9,18 +9,20 @@ import {
 import axios from "axios";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  GraphData,
-  LayoutMode,
-  NodeNeighborsResponse,
-  PackageGraphResponse,
-  RawGraphEdge,
-  RawGraphNode,
-  SecurityAuditReportUI,
-  SecurityFindingUI,
-  SelectedElement,
-  TracePathResponse,
-  ViewMode,
+import {
+  ALL_CONNECTION_TYPES,
+  ALL_SYMBOL_KINDS,
+  type GraphData,
+  type LayoutMode,
+  type NodeNeighborsResponse,
+  type PackageGraphResponse,
+  type RawGraphEdge,
+  type RawGraphNode,
+  type SecurityAuditReportUI,
+  type SecurityFindingUI,
+  type SelectedElement,
+  type TracePathResponse,
+  type ViewMode,
 } from "../types";
 import { getLayoutedElements, layoutPackageGraph } from "../utils/elkLayout";
 import { computeSliceSignature, mergeGraphEdges, mergeGraphNodes } from "../utils/graphSlice";
@@ -56,19 +58,8 @@ export const WS_URL =
 
 const initialNodes: Node[] = [];
 const initialEdges: Edge[] = [];
-const DEFAULT_ACTIVE_FILTERS = new Set([
-  "function",
-  "class",
-  "interface",
-  "struct",
-  "trait",
-  "impl",
-  "enum",
-  "variable",
-  "module",
-  "endpoint",
-]);
-const DEFAULT_EDGE_TYPES = new Set(["calls", "routes", "imports", "inherits"]);
+const DEFAULT_ACTIVE_FILTERS = new Set<string>(ALL_SYMBOL_KINDS);
+const DEFAULT_EDGE_TYPES = new Set<string>(ALL_CONNECTION_TYPES);
 
 export function useMapRoomState() {
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
@@ -83,8 +74,8 @@ export function useMapRoomState() {
   const [activeFilters, setActiveFilters] = useState<Set<string>>(DEFAULT_ACTIVE_FILTERS);
   const [activeEdgeTypes, setActiveEdgeTypes] = useState<Set<string>>(DEFAULT_EDGE_TYPES);
   const [showPrivate, setShowPrivate] = useState(true);
-  const [impactMode, setImpactMode] = useState(false);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("map");
+  const impactMode = layoutMode === "impact";
   const [viewMode, setViewMode] = useState<ViewMode>("explorer");
   const [showAnonymous, setShowAnonymous] = useState(false);
   const [revealedNodeIds, setRevealedNodeIds] = useState<Set<string>>(new Set());
@@ -134,16 +125,6 @@ export function useMapRoomState() {
 
   const handleLayoutModeChange = useCallback((mode: LayoutMode) => {
     setLayoutMode(mode);
-    if (mode === "impact") {
-      setImpactMode(true);
-    } else if (mode === "trace") {
-      setImpactMode(false);
-    }
-  }, []);
-
-  const handleImpactToggle = useCallback((enabled: boolean) => {
-    setImpactMode(enabled);
-    setLayoutMode((prev) => (enabled ? "impact" : prev === "impact" ? "map" : prev));
   }, []);
 
   const handleTraceResult = useCallback(
@@ -151,7 +132,6 @@ export function useMapRoomState() {
       setActiveTrace(res);
       if (res?.found) {
         setLayoutMode("trace");
-        setImpactMode(false);
         // Merge traced hop nodes & edges into client state so bounded slices can render full traces
         const traceNodes: RawGraphNode[] = [];
         const traceEdges: RawGraphEdge[] = [];
@@ -607,7 +587,7 @@ export function useMapRoomState() {
     const highlights = computeSelectionHighlights(
       selectedElement,
       filteredEdges,
-      impactMode || layoutMode === "impact",
+      impactMode,
       activeTrace,
       agentNodeIds
     );
@@ -988,25 +968,45 @@ export function useMapRoomState() {
     }
   }, [onResetToRoots]);
 
-  const toggleFilter = (kind: string) => {
-    const newFilters = new Set(activeFilters);
-    if (newFilters.has(kind)) {
-      newFilters.delete(kind);
-    } else {
-      newFilters.add(kind);
-    }
-    setActiveFilters(newFilters);
-  };
+  const toggleFilter = useCallback((kind: string) => {
+    setActiveFilters((prev) => {
+      const newFilters = new Set(prev);
+      if (newFilters.has(kind)) {
+        newFilters.delete(kind);
+      } else {
+        newFilters.add(kind);
+      }
+      return newFilters;
+    });
+  }, []);
 
-  const toggleEdgeType = (relType: string) => {
-    const newEdgeTypes = new Set(activeEdgeTypes);
-    if (newEdgeTypes.has(relType)) {
-      newEdgeTypes.delete(relType);
-    } else {
-      newEdgeTypes.add(relType);
-    }
-    setActiveEdgeTypes(newEdgeTypes);
-  };
+  const selectAllSymbols = useCallback(() => {
+    setActiveFilters(new Set(ALL_SYMBOL_KINDS));
+  }, []);
+
+  const resetSymbols = useCallback(() => {
+    setActiveFilters(new Set(DEFAULT_ACTIVE_FILTERS));
+  }, []);
+
+  const toggleEdgeType = useCallback((relType: string) => {
+    setActiveEdgeTypes((prev) => {
+      const newEdgeTypes = new Set(prev);
+      if (newEdgeTypes.has(relType)) {
+        newEdgeTypes.delete(relType);
+      } else {
+        newEdgeTypes.add(relType);
+      }
+      return newEdgeTypes;
+    });
+  }, []);
+
+  const selectAllConnections = useCallback(() => {
+    setActiveEdgeTypes(new Set(ALL_CONNECTION_TYPES));
+  }, []);
+
+  const resetConnections = useCallback(() => {
+    setActiveEdgeTypes(new Set(DEFAULT_EDGE_TYPES));
+  }, []);
 
   return {
     nodes,
@@ -1026,12 +1026,15 @@ export function useMapRoomState() {
     setFilter,
     activeFilters,
     toggleFilter,
+    selectAllSymbols,
+    resetSymbols,
     activeEdgeTypes,
     toggleEdgeType,
+    selectAllConnections,
+    resetConnections,
     showPrivate,
     setShowPrivate,
     impactMode,
-    handleImpactToggle,
     layoutMode,
     handleLayoutModeChange,
     viewMode,

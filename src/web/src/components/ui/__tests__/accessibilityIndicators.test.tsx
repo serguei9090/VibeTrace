@@ -143,8 +143,6 @@ describe("FilterPanel SVG stroke swatches (WCAG 2.2 SC 1.4.1)", () => {
           onToggleEdgeType: () => {},
           showPrivate: true,
           onTogglePrivate: () => {},
-          impactMode: false,
-          onToggleImpact: () => {},
           defaultOpen: true,
         })
       )
@@ -218,7 +216,6 @@ describe("Map Room contrast and non-color indicator integrations", () => {
         onToggleNodeVisibility: () => {},
         onFocusNode: () => {},
         onExpandNodeConnections: () => {},
-        onResetToRoots: () => {},
         showAnonymous: false,
         onToggleAnonymous: () => {},
       })

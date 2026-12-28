@@ -6,11 +6,11 @@ import {
   Eye,
   EyeOff,
   FileCode,
+  Filter,
   Folder,
   FolderOpen,
   FolderTree,
   PlusCircle,
-  Sparkles,
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,15 +18,12 @@ import {
   Disclosure,
   DrawerPanel,
   IconButton,
-  SearchInput,
   StatusRegion,
   SymbolKindBadge,
-  ToggleButton,
-  ToggleGroup,
   useAnnouncer,
 } from "../../../components/ui";
 import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
-import type { GraphData, RawGraphEdge, RawGraphNode } from "../types";
+import { ALL_SYMBOL_KINDS, type GraphData, type RawGraphEdge, type RawGraphNode } from "../types";
 import { buildFileTree } from "../utils/treeHierarchy";
 
 interface TreeSidebarProps {
@@ -39,10 +36,12 @@ interface TreeSidebarProps {
   rawNodes: RawGraphNode[];
   rawEdges: RawGraphEdge[];
   revealedNodeIds: Set<string>;
+  filter?: string;
+  activeFilters?: Set<string>;
+  showPrivate?: boolean;
   onToggleNodeVisibility: (id: string) => void;
   onFocusNode: (id: string) => void;
   onExpandNodeConnections: (id: string) => void;
-  onResetToRoots: () => void;
   showAnonymous: boolean;
   onToggleAnonymous: (val: boolean) => void;
   buildTreeFn?: typeof buildFileTree;
@@ -58,16 +57,16 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   rawNodes,
   rawEdges,
   revealedNodeIds,
+  filter = "",
+  activeFilters,
+  showPrivate = true,
   onToggleNodeVisibility,
   onFocusNode,
   onExpandNodeConnections,
-  onResetToRoots,
   showAnonymous,
   onToggleAnonymous,
   buildTreeFn = buildFileTree,
 }) => {
-  const [searchTerm, setSearchTerm] = useState("");
-  const [kindFilter, setKindFilter] = useState("all");
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
   const [collapsedFiles, setCollapsedFiles] = useState<Set<string>>(new Set());
   const [summaryNodes, setSummaryNodes] = useState<RawGraphNode[] | null>(null);
@@ -99,6 +98,13 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   }, [isOpen, apiUrl, showAnonymous, lastUpdate]);
 
   const effectiveNodes = summaryNodes && summaryNodes.length > 0 ? summaryNodes : rawNodes;
+  const activeFilterKey = useMemo(
+    () => (activeFilters ? Array.from(activeFilters).sort().join(",") : "all"),
+    [activeFilters]
+  );
+  const hasNarrowedKinds =
+    activeFilters !== undefined && activeFilters.size < ALL_SYMBOL_KINDS.length;
+  const trimmedSearch = filter.trim();
 
   const tree = useMemo(() => {
     if (!isOpen) return [];
@@ -106,9 +112,10 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
       effectiveNodes,
       rawEdges,
       revealedNodeIds,
-      searchTerm,
-      kindFilter,
-      showAnonymous
+      filter,
+      activeFilters ?? "all",
+      showAnonymous,
+      showPrivate
     );
   }, [
     isOpen,
@@ -116,9 +123,10 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
     effectiveNodes,
     rawEdges,
     revealedNodeIds,
-    searchTerm,
-    kindFilter,
+    filter,
+    activeFilters,
     showAnonymous,
+    showPrivate,
   ]);
 
   const totalVisibleCount = useMemo(() => {
@@ -132,7 +140,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
   }, [tree]);
 
   useEffect(() => {
-    const filterKey = `${searchTerm}|${kindFilter}|${showAnonymous}`;
+    const filterKey = `${filter}|${activeFilterKey}|${showPrivate}|${showAnonymous}`;
     if (!isOpen) {
       prevFilterKeyRef.current = null;
       return;
@@ -155,7 +163,16 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
       `${totalVisibleCount} ${totalVisibleCount === 1 ? "symbol" : "symbols"} shown in Code Hierarchy`,
       { politeness: "polite", debounceMs: 350 }
     );
-  }, [isOpen, searchTerm, kindFilter, showAnonymous, totalVisibleCount, announce, clear]);
+  }, [
+    isOpen,
+    filter,
+    activeFilterKey,
+    showPrivate,
+    showAnonymous,
+    totalVisibleCount,
+    announce,
+    clear,
+  ]);
   const toggleDir = (dirPath: string) => {
     setCollapsedDirs((prev) => {
       const next = new Set(prev);
@@ -203,41 +220,21 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
       headerClassName="tree-sidebar-header"
       returnFocusRef={returnFocusRef}
     >
-      {/* Search Input */}
-      <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--border-color)" }}>
-        <SearchInput
-          label="Filter files or symbols"
-          placeholder="Filter files or symbols..."
-          clearLabel="Clear hierarchy filter"
-          value={searchTerm}
-          onChange={setSearchTerm}
-          iconSize={14}
-          inputStyle={{ paddingLeft: "2rem", minHeight: "2rem", fontSize: "0.75rem" }}
-        />
-
-        {/* Quick Filter Chips */}
-        <ToggleGroup
-          label="Symbol kind filter"
-          className=""
-          style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}
-        >
-          {[
-            { id: "all", label: "All" },
-            { id: "endpoint", label: "Endpoints" },
-            { id: "class", label: "Classes" },
-            { id: "function", label: "Functions" },
-          ].map((chip) => (
-            <ToggleButton
-              key={chip.id}
-              pressed={kindFilter === chip.id}
-              onClick={() => setKindFilter(chip.id)}
-              className={`vibe-btn vibe-btn-sm ${kindFilter === chip.id ? "vibe-btn-active" : ""}`}
-              style={{ padding: "0.1875rem 0.5rem", fontSize: "0.6875rem", minHeight: "1.5rem" }}
-            >
-              {chip.label}
-            </ToggleButton>
-          ))}
-        </ToggleGroup>
+      {/* Shared Search & Filter Scope Indicator */}
+      <div className="tree-sidebar-filter-indicator" data-testid="tree-sidebar-filter-indicator">
+        <Filter size={12} aria-hidden="true" style={{ color: "#818cf8", flexShrink: 0 }} />
+        <span>
+          {trimmedSearch || hasNarrowedKinds || !showPrivate ? (
+            <>
+              Synced with header search &amp; filters
+              {trimmedSearch ? ` • “${trimmedSearch}”` : ""}
+              {hasNarrowedKinds ? ` • ${activeFilters.size}/${ALL_SYMBOL_KINDS.length} kinds` : ""}
+              {!showPrivate ? " • Public only" : ""}
+            </>
+          ) : (
+            "Header search & Layout Filters apply here"
+          )}
+        </span>
       </div>
 
       {/* Tree Content */}
@@ -420,15 +417,6 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
           />
           <span>{MAP_ROOM_COPY.showUnnamedFunctions}</span>
         </label>
-        <button
-          type="button"
-          className="vibe-btn vibe-btn-sm"
-          onClick={onResetToRoots}
-          title="Reset canvas back to root entrypoints"
-        >
-          <Sparkles size={12} />
-          Reset to Roots
-        </button>
       </div>
     </DrawerPanel>
   );

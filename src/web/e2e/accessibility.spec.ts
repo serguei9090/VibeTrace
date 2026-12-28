@@ -468,22 +468,19 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.keyboard.press("Escape");
     await expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
 
-    // TreeSidebar: Open via IconButton, verify filter label, kind chips, tree disclosures, row IconButtons
+    // TreeSidebar: Open via IconButton, verify shared-filter indicator, tree disclosures, row IconButtons
     const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
     const isPressed = await sidebarToggle.getAttribute("aria-pressed");
     if (isPressed !== "true") {
       await sidebarToggle.click();
     }
     await expect(page.getByRole("button", { name: "Close Hierarchy Sidebar" })).toBeVisible();
-    const treeFilter = page.getByLabel("Filter files or symbols");
-    await treeFilter.fill("App");
-    await expect(page.getByRole("button", { name: "Clear hierarchy filter" })).toBeVisible();
-    await page.getByRole("button", { name: "Clear hierarchy filter" }).click();
+    await expect(page.getByTestId("tree-sidebar-filter-indicator")).toBeVisible();
+    await expect(page.getByLabel("Filter files or symbols")).toHaveCount(0);
+    await symbolSearch.fill("App");
+    await expect(page.getByRole("button", { name: "Clear symbol search" })).toBeVisible();
+    await page.getByRole("button", { name: "Clear symbol search" }).click();
 
-    await expect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
     const hideOrShowApp = page.getByRole("button", { name: /(Hide|Show) App on canvas/i }).first();
     await expect(hideOrShowApp).toHaveAttribute("aria-pressed", /(true|false)/);
     await expect(
@@ -709,9 +706,9 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await appSymbolBtn.click();
     await expect(dialog).toBeVisible();
 
-    const treeFilter = sidebar.getByLabel("Filter files or symbols");
-    await treeFilter.focus();
-    await expect(treeFilter).toBeFocused();
+    const closeSidebarBtn = sidebar.getByRole("button", { name: "Close Hierarchy Sidebar" });
+    await closeSidebarBtn.focus();
+    await expect(closeSidebarBtn).toBeFocused();
 
     // Pressing Escape while focus is in TreeSidebar closes only TreeSidebar
     await page.keyboard.press("Escape");
@@ -1230,18 +1227,13 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
 
     // Open TreeSidebar if not already open
     const treeToggle = page.getByRole("button", { name: /Code Hierarchy|Hierarchy/i }).first();
-    const hierarchySearch = page.getByLabel("Filter files or symbols");
-    if ((await hierarchySearch.count()) === 0 && (await treeToggle.count()) > 0) {
+    if (
+      (await page.getByRole("complementary", { name: "Code Hierarchy" }).count()) === 0 &&
+      (await treeToggle.count()) > 0
+    ) {
       await treeToggle.click();
     }
-    if ((await hierarchySearch.count()) > 0) {
-      await hierarchySearch.fill("App");
-      await expect(page.getByRole("button", { name: "Clear hierarchy filter" })).toBeVisible();
-      await expectNoTargetSizeViolations(page, "Map Room + TreeSidebar");
-      await page.getByRole("button", { name: "Clear hierarchy filter" }).click();
-    } else {
-      await expectNoTargetSizeViolations(page, "Map Room");
-    }
+    await expectNoTargetSizeViolations(page, "Map Room + TreeSidebar");
     await clearSymbolSearch.click();
 
     // 2. Filter Panel expanded (disclosure buttons + checkbox label rows >= 24px)
@@ -1500,7 +1492,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     }
 
     const politeAnnouncer = page.locator('[data-announcer="polite"]');
-    const treeFilter = page.getByLabel("Filter files or symbols");
+    const symbolSearch = page.getByLabel("Search symbols");
 
     // Track mutations on the polite announcer to confirm rapid typing only announces settled count
     await page.evaluate(() => {
@@ -1517,11 +1509,11 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     });
 
     // Rapidly type "A", "Ap", "App" within debounce window
-    await treeFilter.fill("A");
+    await symbolSearch.fill("A");
     await page.waitForTimeout(50);
-    await treeFilter.fill("Ap");
+    await symbolSearch.fill("Ap");
     await page.waitForTimeout(50);
-    await treeFilter.fill("App");
+    await symbolSearch.fill("App");
 
     await expect(politeAnnouncer).toHaveText("1 symbol shown in Code Hierarchy");
     const announcements = await page.evaluate(
@@ -1530,7 +1522,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     expect(announcements).toEqual(["1 symbol shown in Code Hierarchy"]);
 
     // Non-matching filter shows polite empty-state StatusRegion
-    await treeFilter.fill("nonexistent_symbol_xyz");
+    await symbolSearch.fill("nonexistent_symbol_xyz");
     const emptyStatus = page.locator('[role="status"]').filter({
       hasText: "No symbols match current filter.",
     });
