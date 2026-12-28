@@ -10,6 +10,7 @@ from mcp.types import ToolAnnotations
 
 from vibetrace.federation.config import find_project_root
 from vibetrace.federation.project import ProjectWorkspace
+from vibetrace.mcp.executor import offload_sync_tool
 from vibetrace.mcp.schemas import (
     ProjectGuardInput,
     ProjectLinksInput,
@@ -159,7 +160,7 @@ _READ_ONLY = ToolAnnotations(
 
 def register_project_tools(mcp: FastMCP) -> None:
     """Register federated project workspace tools onto the FastMCP server."""
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_status)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_search)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_guard)
-    mcp.tool(annotations=_READ_ONLY)(vibetrace_project_links)
+    mcp.tool(annotations=_READ_ONLY)(offload_sync_tool(vibetrace_project_status))
+    mcp.tool(annotations=_READ_ONLY)(offload_sync_tool(vibetrace_project_search))
+    mcp.tool(annotations=_READ_ONLY)(offload_sync_tool(vibetrace_project_guard))
+    mcp.tool(annotations=_READ_ONLY)(offload_sync_tool(vibetrace_project_links))

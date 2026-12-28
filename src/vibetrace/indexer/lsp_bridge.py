@@ -915,7 +915,10 @@ def resolve_unresolved_edges(
     )
 
     if verbose and resolved_count > 0:
-        print(f"LSP Hybrid Bridge: Rewired {resolved_count} polymorphic/re-exported call edges.")
+        print(
+            f"LSP Hybrid Bridge: Rewired {resolved_count} polymorphic/re-exported call edges.",
+            file=sys.stderr,
+        )
     return resolved_count
 
 
