@@ -318,3 +318,231 @@ def test_offload_sync_tool_preserves_metadata() -> None:
     assert wrapped.__name__ == "sample_tool"
     assert wrapped.__doc__ == "Sample docstring."
     assert inspect.signature(wrapped) == inspect.signature(sample_tool)
+
+
+@pytest.mark.asyncio
+async def test_server_mcp_tools_always_close_indexer_db_on_success_and_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify all 29 server.py handlers use _managed_context and close IndexerDB on every exit."""
+    import vibetrace.mcp.server as mcp_server
+
+    server_path = Path(__file__).resolve().parents[1] / "src" / "vibetrace" / "mcp" / "server.py"
+    tree = ast.parse(server_path.read_text(encoding="utf-8"))
+    server_async_tools = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name.startswith("vibetrace_")
+    ]
+    assert len(server_async_tools) == 29
+
+    direct_context_calls: list[str] = []
+    missing_managed_context: list[str] = []
+    for fn in server_async_tools:
+        called_names = {
+            sub.func.id
+            for sub in ast.walk(fn)
+            if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+        }
+        if "_get_context_for_path" in called_names or "get_context_for_path" in called_names:
+            direct_context_calls.append(fn.name)
+        if "_managed_context" not in called_names:
+            missing_managed_context.append(fn.name)
+
+    assert direct_context_calls == [], (
+        f"Handlers bypassing _managed_context: {direct_context_calls}"
+    )
+    assert missing_managed_context == [], (
+        f"Handlers missing _managed_context: {missing_managed_context}"
+    )
+
+    proj = tmp_path / "close_check_proj"
+    proj.mkdir()
+    sample_file = proj / "mod.py"
+    sample_file.write_text("def hello() -> int:\n    return 1\n", encoding="utf-8")
+    vt_dir = proj / ".vibetrace"
+    vt_dir.mkdir()
+    db_file = vt_dir / "vibetrace.db"
+    seed_db = IndexerDB(str(db_file))
+    try:
+        reindex_all(seed_db, str(proj), verbose=False, force=True, project_root=proj, use_lsp=False)
+    finally:
+        seed_db.close()
+
+    opened_dbs: list[tuple[IndexerDB, list[bool]]] = []
+
+    def _tracked_context(
+        _path_hint: str | None = None, **_kwargs: object
+    ) -> tuple[IndexerDB, Path]:
+        db = IndexerDB(str(db_file))
+        closed_flag: list[bool] = []
+        orig_close = db.close
+
+        def _counting_close() -> None:
+            closed_flag.append(True)
+            orig_close()
+
+        db.close = _counting_close  # type: ignore[method-assign]
+        opened_dbs.append((db, closed_flag))
+        return db, proj
+
+    monkeypatch.setattr(mcp_server, "_get_context_for_path", _tracked_context)
+    monkeypatch.setattr(mcp_server, "get_context_for_path", _tracked_context)
+
+    # 1. Success path for _get_context_for_path, discarded-db, and get_context_for_path tools
+    await mcp_server.vibetrace_get_structural_summary(
+        mcp_server.StructuralSummaryInput(file_path=str(sample_file), scope_path=str(proj))
+    )
+    await mcp_server.vibetrace_list_doc_catalogs(mcp_server.DocCatalogsInput(scope_path=str(proj)))
+    await mcp_server.vibetrace_audit_quality(
+        mcp_server.AuditQualityInput(scope_path=str(proj), scan_all=True)
+    )
+
+    # 2. Exception path: force failure inside tool body after context acquisition
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("simulated handler failure")
+
+    from vibetrace.quality.service import QualityService
+
+    monkeypatch.setattr(QualityService, "audit_project", staticmethod(_boom))
+    err_out = await mcp_server.vibetrace_audit_quality(
+        mcp_server.AuditQualityInput(scope_path=str(proj), scan_all=True)
+    )
+    assert "simulated handler failure" in err_out
+
+    assert len(opened_dbs) == 4
+    for idx, (_db, closed_flag) in enumerate(opened_dbs):
+        assert len(closed_flag) == 1, f"IndexerDB #{idx} was not closed exactly once: {closed_flag}"
+
+
+def test_get_context_for_path_closes_db_when_ensure_index_fresh_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify get_context_for_path closes its IndexerDB handle if ensure_index_fresh raises."""
+    proj = tmp_path / "sync_fail_proj"
+    proj.mkdir()
+    (proj / ".vibetrace").mkdir()
+
+    close_calls: list[bool] = []
+    orig_close = IndexerDB.close
+
+    def _spy_close(self: IndexerDB) -> None:
+        close_calls.append(True)
+        orig_close(self)
+
+    def _boom(*_args: object, **_kwargs: object) -> bool:
+        raise RuntimeError("sync exploded")
+
+    monkeypatch.setattr(IndexerDB, "close", _spy_close)
+    monkeypatch.setattr(graph_service, "ensure_index_fresh", _boom)
+
+    with pytest.raises(RuntimeError, match="sync exploded"):
+        graph_service.get_context_for_path(str(proj), auto_sync=True)
+
+    assert len(close_calls) == 1
+
+
+def test_ensure_index_fresh_per_project_lock_serializes_same_project_and_allows_parallel_projects(
+    tmp_path: Path,
+) -> None:
+    """Verify per-project lock prevents overlapping writes even when reindex exceeds debounce."""
+    proj_a = tmp_path / "proj_a"
+    proj_b = tmp_path / "proj_b"
+    proj_a.mkdir()
+    proj_b.mkdir()
+    db_a = IndexerDB(str(proj_a / "vibetrace.db"))
+    db_b = IndexerDB(str(proj_b / "vibetrace.db"))
+    key_a = str(proj_a.resolve())
+    key_b = str(proj_b.resolve())
+    graph_service._LAST_SYNC_CHECK.pop(key_a, None)
+    graph_service._LAST_SYNC_CHECK.pop(key_b, None)
+
+    try:
+        # Part 1: Same project with debounce_seconds=0.0 -> zero overlapping reindex_all writes
+        active = 0
+        max_active = 0
+        state_lock = threading.Lock()
+        start_barrier = threading.Barrier(4)
+
+        def _non_overlapping_reindex(*_args: object, **_kwargs: object) -> dict[str, object]:
+            nonlocal active, max_active
+            with state_lock:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.03)
+            with state_lock:
+                active -= 1
+            return {}
+
+        def _zero_debounce_worker() -> None:
+            start_barrier.wait()
+            graph_service.ensure_index_fresh(db_a, proj_a, debounce_seconds=0.0, verbose=False)
+
+        with patch("vibetrace.indexer.main.reindex_all", side_effect=_non_overlapping_reindex):
+            threads = [threading.Thread(target=_zero_debounce_worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        assert max_active == 1, f"Expected serialized per-project reindex, saw {max_active} active"
+
+        # Part 2: Reindex takes longer (60ms) than debounce_seconds (20ms) -> still only 1 reindex
+        graph_service._LAST_SYNC_CHECK.pop(key_a, None)
+        reindex_calls = 0
+        barrier_2 = threading.Barrier(4)
+
+        def _slow_reindex(*_args: object, **_kwargs: object) -> dict[str, object]:
+            nonlocal reindex_calls
+            with state_lock:
+                reindex_calls += 1
+            time.sleep(0.06)
+            return {}
+
+        def _short_debounce_worker() -> None:
+            barrier_2.wait()
+            graph_service.ensure_index_fresh(db_a, proj_a, debounce_seconds=0.05, verbose=False)
+
+        with patch("vibetrace.indexer.main.reindex_all", side_effect=_slow_reindex):
+            threads = [threading.Thread(target=_short_debounce_worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        assert reindex_calls == 1, (
+            f"Expected waiting threads to observe post-reindex timestamp, got {reindex_calls} runs"
+        )
+
+        # Part 3: Two distinct projects sync concurrently (global lock would deadlock barrier)
+        graph_service._LAST_SYNC_CHECK.pop(key_a, None)
+        graph_service._LAST_SYNC_CHECK.pop(key_b, None)
+        parallel_barrier = threading.Barrier(2)
+        errors: list[BaseException] = []
+
+        def _parallel_reindex(*_args: object, **_kwargs: object) -> dict[str, object]:
+            parallel_barrier.wait(timeout=2.0)
+            return {}
+
+        def _run_proj(target_db: IndexerDB, target_root: Path) -> None:
+            try:
+                graph_service.ensure_index_fresh(
+                    target_db, target_root, debounce_seconds=5.0, verbose=False
+                )
+            except BaseException as exc:  # pragma: no cover - captured for assertion
+                errors.append(exc)
+
+        with patch("vibetrace.indexer.main.reindex_all", side_effect=_parallel_reindex):
+            t_a = threading.Thread(target=_run_proj, args=(db_a, proj_a))
+            t_b = threading.Thread(target=_run_proj, args=(db_b, proj_b))
+            t_a.start()
+            t_b.start()
+            t_a.join()
+            t_b.join()
+
+        assert errors == [], f"Distinct projects should sync concurrently, got errors: {errors}"
+    finally:
+        graph_service._LAST_SYNC_CHECK.pop(key_a, None)
+        graph_service._LAST_SYNC_CHECK.pop(key_b, None)
+        db_a.close()
+        db_b.close()
