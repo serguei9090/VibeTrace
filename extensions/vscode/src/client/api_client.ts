@@ -315,6 +315,29 @@ export class VibeTraceApiClient {
     return health.status === "online";
   }
 
+  public async getHealthResult(): Promise<ApiResult<GraphStats>> {
+    try {
+      const resp = await fetch(`${this.baseUrl}/api/health`, {
+        headers: this.buildHeaders(),
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!resp.ok) {
+        return { ok: false, ...this.classifyHttpError(resp) };
+      }
+      const data = (await resp.json()) as HealthResponse;
+      return {
+        ok: true,
+        status: "online",
+        data: {
+          nodes: typeof data?.total_nodes === "number" ? data.total_nodes : 0,
+          edges: typeof data?.total_edges === "number" ? data.total_edges : 0,
+        },
+      };
+    } catch (err) {
+      return { ok: false, ...this.classifyNetworkError(err) };
+    }
+  }
+
   public async getGraphStats(): Promise<ApiResult<GraphStats>> {
     try {
       const resp = await fetch(`${this.baseUrl}/api/graph`, {

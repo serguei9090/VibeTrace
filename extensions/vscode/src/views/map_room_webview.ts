@@ -140,7 +140,7 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
     let topologyStats = { nodes: 0, edges: 0 };
 
     if (effectiveState.status !== "starting") {
-      const graphResult = await this.apiClient.getGraphStats();
+      const graphResult = await this.apiClient.getHealthResult();
       if (graphResult.ok) {
         topologyStats = graphResult.data;
         effectiveState = {

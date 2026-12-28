@@ -276,12 +276,13 @@ describe("VibeTraceMapRoomWebviewProvider auth and offline UI", () => {
     mockFetch(async (input: any, init?: RequestInit) => {
       const url = String(input);
       const headers = init?.headers as Record<string, string> | undefined;
-      if (url.endsWith("/api/graph")) {
+      if (url.endsWith("/api/health")) {
         graphAuthHeader = headers?.Authorization;
         return new Response(
           JSON.stringify({
-            nodes: [{ id: "1" }, { id: "2" }, { id: "3" }, { id: "4" }],
-            edges: [{ id: "e1" }, { id: "e2" }],
+            status: "ok",
+            total_nodes: 4,
+            total_edges: 2,
           }),
           { status: 200 }
         );

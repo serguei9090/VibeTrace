@@ -711,9 +711,13 @@ export class VibeTraceDaemonManager implements vscode.Disposable {
     if (!this.daemonProcess) return;
     try {
       if (process.platform === "win32" && this.daemonProcess.pid) {
-        cp.execFileSync("taskkill", ["/F", "/T", "/PID", String(this.daemonProcess.pid)], {
-          stdio: "ignore",
-        });
+        try {
+          cp.execFileSync("taskkill", ["/F", "/T", "/PID", String(this.daemonProcess.pid)], {
+            stdio: "ignore",
+          });
+        } catch {
+          this.daemonProcess.kill("SIGTERM");
+        }
       } else {
         this.daemonProcess.kill("SIGTERM");
       }

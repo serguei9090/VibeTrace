@@ -26,6 +26,7 @@ describe("VibeTraceDaemonManager workspace and repository trust", () => {
   let tempWorkspace: string;
   let tempPathDir: string;
   let originalHome: string | undefined;
+  let originalUserProfile: string | undefined;
   let originalPath: string | undefined;
   let originalIsTrusted: boolean | undefined;
   let originalWorkspaceFolders: readonly vscode.WorkspaceFolder[] | undefined;
@@ -40,8 +41,10 @@ describe("VibeTraceDaemonManager workspace and repository trust", () => {
     fs.mkdirSync(tempPathDir, { recursive: true });
 
     originalHome = process.env.HOME;
+    originalUserProfile = process.env.USERPROFILE;
     originalPath = process.env.PATH;
     process.env.HOME = tempHome;
+    process.env.USERPROFILE = tempHome;
     process.env.PATH = tempPathDir;
 
     const ws = vscode.workspace as any;
@@ -65,6 +68,11 @@ describe("VibeTraceDaemonManager workspace and repository trust", () => {
       delete process.env.HOME;
     } else {
       process.env.HOME = originalHome;
+    }
+    if (originalUserProfile === undefined) {
+      delete process.env.USERPROFILE;
+    } else {
+      process.env.USERPROFILE = originalUserProfile;
     }
     if (originalPath === undefined) {
       delete process.env.PATH;
