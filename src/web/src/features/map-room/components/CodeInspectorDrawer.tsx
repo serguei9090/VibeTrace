@@ -1,9 +1,15 @@
-import { Panel } from "@xyflow/react";
+import { type Connection, Panel } from "@xyflow/react";
 import axios from "axios";
-import { ArrowDownRight, ArrowUpRight, Code2, FileCode, Network, X } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Code2, FileCode, Link2, Network, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
-import { DrawerPanel, StatusRegion } from "../../../components/ui";
+import {
+  Disclosure,
+  DrawerPanel,
+  SearchInput,
+  StatusRegion,
+  useAnnouncer,
+} from "../../../components/ui";
 import { useOptionalMapRoomLayout } from "../hooks/useMapRoomLayout";
 import type { NodeNeighborsResponse, RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
 import { getEdgeId } from "../utils/graphTraversal";
@@ -13,12 +19,22 @@ import { SecurityAuditCard } from "./SecurityAuditCard";
 import { SplitAuditCard } from "./SplitAuditCard";
 import { VibeBundleButton } from "./VibeBundleButton";
 
+export interface ConnectableNodeOption {
+  id: string;
+  name: string;
+  qualified_name?: string | null;
+  kind: string;
+  file_path?: string;
+}
+
 interface CodeInspectorDrawerProps {
   apiUrl: string;
   selectedElement: SelectedElement | null;
   rawNodes: RawGraphNode[];
   rawEdges: RawGraphEdge[];
   revealedNodeIds?: Set<string>;
+  visibleNodes?: ConnectableNodeOption[];
+  onConnect?: (connection: Connection) => void;
   onClose: () => void;
   onFocusNode?: (nodeId: string) => void;
   onSelectEdge?: (edgeId: string) => void;
@@ -45,6 +61,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   rawNodes,
   rawEdges,
   revealedNodeIds,
+  visibleNodes,
+  onConnect,
   onClose,
   onFocusNode,
   onSelectEdge,
@@ -55,6 +73,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   fallbackFocusRef,
 }) => {
   const layout = useOptionalMapRoomLayout();
+  const { announce } = useAnnouncer();
   const isRightRailDocked = layout ? layout.canDockRightRail && layout.isFilterOpen : false;
   const [sourceData, setSourceData] = useState<SourceResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -62,6 +81,9 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   const [nodeDetails, setNodeDetails] = useState<NodeNeighborsResponse | null>(null);
   const [expandedCallersNodeId, setExpandedCallersNodeId] = useState<string | null>(null);
   const [expandedCalleesNodeId, setExpandedCalleesNodeId] = useState<string | null>(null);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [connectSearch, setConnectSearch] = useState("");
+  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
 
   const selectedNode =
     selectedElement?.type === "node"
@@ -173,6 +195,35 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   const targetNodeId = targetNode?.id ?? null;
   const showAllCallers = targetNodeId !== null && expandedCallersNodeId === targetNodeId;
   const showAllCallees = targetNodeId !== null && expandedCalleesNodeId === targetNodeId;
+
+  useEffect(() => {
+    void targetNodeId;
+    setConnectOpen(false);
+    setConnectSearch("");
+    setSelectedTargetId(null);
+  }, [targetNodeId]);
+
+  const connectableTargets = useMemo(() => {
+    if (!targetNodeId || !visibleNodes) return [];
+    return visibleNodes.filter((n) => n.id !== targetNodeId);
+  }, [targetNodeId, visibleNodes]);
+
+  const filteredConnectTargets = useMemo(() => {
+    const query = connectSearch.trim().toLowerCase();
+    if (!query) return connectableTargets;
+    return connectableTargets.filter((n) => {
+      const name = n.name.toLowerCase();
+      const qualified = (n.qualified_name ?? "").toLowerCase();
+      const file = (n.file_path ?? "").toLowerCase();
+      const kind = n.kind.toLowerCase();
+      return (
+        name.includes(query) ||
+        qualified.includes(query) ||
+        file.includes(query) ||
+        kind.includes(query)
+      );
+    });
+  }, [connectableTargets, connectSearch]);
 
   useEffect(() => {
     if (!targetNode?.file_path || targetNode.file_path === "external") {
@@ -459,6 +510,109 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                   )}
               </div>
             </div>
+
+            {onConnect && (
+              <Disclosure open={connectOpen} onOpenChange={setConnectOpen}>
+                {({ triggerProps, panelProps, containerProps, triggerRef, renderPanel }) => (
+                  <div {...containerProps} className="connect-node-disclosure">
+                    <button {...triggerProps} className="vibe-btn vibe-btn-sm connect-node-trigger">
+                      <Link2 size={13} aria-hidden="true" />
+                      <span>Connect to node</span>
+                    </button>
+                    {renderPanel(
+                      <div {...panelProps} className="connect-node-panel">
+                        <SearchInput
+                          label="Filter target nodes"
+                          placeholder="Search visible nodes..."
+                          value={connectSearch}
+                          onChange={setConnectSearch}
+                          clearLabel="Clear target node filter"
+                          inputStyle={{ paddingLeft: 30 }}
+                        />
+                        {filteredConnectTargets.length === 0 ? (
+                          <div className="connect-node-empty">
+                            {connectableTargets.length === 0
+                              ? "No other visible nodes on canvas to connect."
+                              : "No visible nodes match your search."}
+                          </div>
+                        ) : (
+                          <fieldset className="connect-node-list">
+                            <legend className="sr-only">Visible target nodes</legend>
+                            {filteredConnectTargets.map((candidate) => {
+                              const isSelected = selectedTargetId === candidate.id;
+                              const label = candidate.qualified_name || candidate.name;
+                              return (
+                                <button
+                                  key={candidate.id}
+                                  type="button"
+                                  aria-pressed={isSelected}
+                                  onClick={() => setSelectedTargetId(candidate.id)}
+                                  className={`connect-node-option${isSelected ? " is-selected" : ""}`}
+                                >
+                                  <span className="connect-node-option-name" title={label}>
+                                    {label}
+                                  </span>
+                                  <span className="connect-node-option-kind">{candidate.kind}</span>
+                                </button>
+                              );
+                            })}
+                          </fieldset>
+                        )}
+                        <div className="connect-node-actions">
+                          <button
+                            type="button"
+                            className="vibe-btn vibe-btn-sm vibe-btn-primary connect-node-submit-btn"
+                            disabled={!selectedTargetId}
+                            onClick={() => {
+                              if (!selectedTargetId || !targetNode) return;
+                              const targetCandidate = connectableTargets.find(
+                                (n) => n.id === selectedTargetId
+                              );
+                              onConnect({
+                                source: targetNode.id,
+                                target: selectedTargetId,
+                                sourceHandle: null,
+                                targetHandle: null,
+                              });
+                              const sourceLabel = targetNode.qualified_name || targetNode.name;
+                              const targetLabel =
+                                targetCandidate?.qualified_name ||
+                                targetCandidate?.name ||
+                                selectedTargetId;
+                              announce(`Connected ${sourceLabel} to ${targetLabel}`, {
+                                politeness: "polite",
+                              });
+                              setSelectedTargetId(null);
+                              setConnectSearch("");
+                              setConnectOpen(false);
+                              queueMicrotask(() => {
+                                triggerRef.current?.focus();
+                              });
+                            }}
+                          >
+                            Connect
+                          </button>
+                          <button
+                            type="button"
+                            className="vibe-btn vibe-btn-sm connect-node-cancel-btn"
+                            onClick={() => {
+                              setSelectedTargetId(null);
+                              setConnectSearch("");
+                              setConnectOpen(false);
+                              queueMicrotask(() => {
+                                triggerRef.current?.focus();
+                              });
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Disclosure>
+            )}
 
             {/* Incoming Callers */}
             <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
