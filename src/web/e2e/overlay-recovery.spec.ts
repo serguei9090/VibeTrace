@@ -277,9 +277,10 @@ test.describe("Dedicated overlay layer, centered recovery cards, and ErrorBounda
     expect(filterBtnBox).not.toBeNull();
     expect(alertBox).not.toBeNull();
 
-    // Clears .vibe-header at top: 86px and does not overlap TracePathBar or Layout & Filters
-    expect(alertBox!.y).toBeGreaterThanOrEqual(84);
-    expect(alertBox!.y).toBeLessThanOrEqual(90);
+    // Clears .vibe-header in the top canvas lane and does not overlap TracePathBar or Layout & Filters
+    const headerBottom = headerBox!.y + headerBox!.height;
+    expect(alertBox!.y).toBeGreaterThanOrEqual(headerBottom + 8);
+    expect(alertBox!.y).toBeLessThanOrEqual(headerBottom + 24);
     expect(rectsOverlap(headerBox!, alertBox!)).toBe(false);
     expect(rectsOverlap(traceBarBox!, alertBox!)).toBe(false);
     expect(rectsOverlap(filterBtnBox!, alertBox!)).toBe(false);
