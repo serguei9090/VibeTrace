@@ -16,6 +16,8 @@ interface QualityAuditCardProps {
   symbolName?: string;
   startLine?: number;
   endLine?: number;
+  onActiveCountChange?: (count: number) => void;
+  onHasContentChange?: (hasContent: boolean) => void;
 }
 
 const SEVERITY_COLOR: Record<string, string> = {
@@ -66,6 +68,8 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
   symbolName,
   startLine,
   endLine,
+  onActiveCountChange,
+  onHasContentChange,
 }) => {
   const [report, setReport] = useState<QualityAuditReportUI | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -95,20 +99,39 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
     };
   }, [apiUrl, filePath]);
 
-  if (!report) return null;
-
   // Filter complexities and findings for currently selected symbol/range if present
-  const currentComplexity: FunctionComplexityUI | undefined = symbolName
-    ? report.complexities.find((c) => c.name === symbolName)
-    : report.complexities.find(
-        (c) =>
-          startLine != null && endLine != null && c.start_line <= endLine && c.end_line >= startLine
-      );
+  const currentComplexity: FunctionComplexityUI | undefined = report
+    ? symbolName
+      ? report.complexities.find((c) => c.name === symbolName)
+      : report.complexities.find(
+          (c) =>
+            startLine != null &&
+            endLine != null &&
+            c.start_line <= endLine &&
+            c.end_line >= startLine
+        )
+    : undefined;
 
-  const relevantFindings = report.findings.filter(
-    (f) =>
-      startLine == null || endLine == null || (f.start_line <= endLine && f.end_line >= startLine)
-  );
+  const relevantFindings = report
+    ? report.findings.filter(
+        (f) =>
+          startLine == null ||
+          endLine == null ||
+          (f.start_line <= endLine && f.end_line >= startLine)
+      )
+    : [];
+
+  const activeQualityCount = relevantFindings.filter((f) => f.status !== "APPROVED").length;
+
+  useEffect(() => {
+    onActiveCountChange?.(activeQualityCount);
+  }, [activeQualityCount, onActiveCountChange]);
+
+  useEffect(() => {
+    onHasContentChange?.(Boolean(report));
+  }, [report, onHasContentChange]);
+
+  if (!report) return null;
 
   const approve = async (f: QualityFindingUI, nextRationale: string, nextTag: string) => {
     let actionErr: unknown;
@@ -165,6 +188,49 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
   const badge = currentComplexity
     ? getComplexityBadge(currentComplexity.cognitive_complexity)
     : null;
+  const isComplexityCompliant = !currentComplexity || currentComplexity.cognitive_complexity <= 15;
+  const isCleanCompliant = relevantFindings.length === 0 && isComplexityCompliant;
+
+  if (isCleanCompliant) {
+    return (
+      <div
+        data-testid="quality-audit-compliant-summary"
+        style={{
+          border: "1px solid rgba(16, 185, 129, 0.3)",
+          background: "rgba(15, 23, 42, 0.75)",
+          borderRadius: 8,
+          padding: "7px 10px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 6,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <Gauge size={14} color="#34d399" aria-hidden="true" />
+          <span style={{ fontSize: 11, fontWeight: 700, color: "#e2e8f0" }}>
+            Quality & Complexity
+          </span>
+        </div>
+        <span
+          style={{
+            fontSize: 10,
+            padding: "2px 6px",
+            borderRadius: 4,
+            background: "rgba(16, 185, 129, 0.15)",
+            border: "1px solid rgba(16, 185, 129, 0.4)",
+            color: "#34d399",
+            fontWeight: 600,
+          }}
+        >
+          {currentComplexity
+            ? `Cognitive: ${currentComplexity.cognitive_complexity} · Low (Compliant)`
+            : "0 Smells · Compliant"}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div

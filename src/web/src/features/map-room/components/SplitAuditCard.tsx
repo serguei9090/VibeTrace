@@ -49,6 +49,8 @@ interface SplitAuditCardProps {
   symbolName: string;
   qualifiedName?: string | null;
   filePath?: string;
+  onActiveCountChange?: (count: number) => void;
+  onHasContentChange?: (hasContent: boolean) => void;
 }
 
 export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
@@ -56,6 +58,8 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
   symbolName,
   qualifiedName,
   filePath,
+  onActiveCountChange,
+  onHasContentChange,
 }) => {
   const [split, setSplit] = useState<ArchitecturalSplit | null>(null);
   const [loading, setLoading] = useState(false);
@@ -135,6 +139,16 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
       throw actionErr;
     }
   };
+
+  const activeSplitCount = !loading && split && split.status !== "APPROVED" ? 1 : 0;
+
+  useEffect(() => {
+    onActiveCountChange?.(activeSplitCount);
+  }, [activeSplitCount, onActiveCountChange]);
+
+  useEffect(() => {
+    onHasContentChange?.(!loading && Boolean(split));
+  }, [loading, split, onHasContentChange]);
 
   if (loading || !split) return null;
 

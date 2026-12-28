@@ -1,8 +1,8 @@
 import axios from "axios";
-import { ChevronDown, ChevronUp, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ShieldAlert, ShieldCheck } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Disclosure, StatusRegion } from "../../../components/ui";
+import { StatusRegion } from "../../../components/ui";
 
 interface CallerSite {
   caller_name: string;
@@ -33,7 +33,6 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
 }) => {
   const [report, setReport] = useState<CallerGuardResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     if (!symbolName) return;
@@ -64,6 +63,8 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
   }, [apiUrl, symbolName, filePath]);
 
   const isSafe = report ? report.total_callers === 0 : false;
+  const callerLabel =
+    report && report.total_callers === 1 ? "1 Caller" : `${report?.total_callers ?? 0} Callers`;
 
   return (
     <>
@@ -101,6 +102,7 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
+              gap: 6,
               padding: "5px 9px",
               borderRadius: 6,
               border: "1px solid rgba(16, 185, 129, 0.35)",
@@ -110,104 +112,35 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
               fontWeight: 600,
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <ShieldCheck size={14} aria-hidden="true" />
+            <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+              <ShieldCheck size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
               <span>Caller Guard: 0 Callers (Safe)</span>
             </div>
           </div>
         ) : (
-          <Disclosure open={expanded} onOpenChange={setExpanded} closeOnEscape>
-            {({ open, triggerProps, panelProps, containerProps }) => (
-              <div {...containerProps} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <button
-                  {...triggerProps}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "5px 9px",
-                    borderRadius: 6,
-                    cursor: "pointer",
-                    border: "1px solid rgba(244, 63, 94, 0.35)",
-                    background: "rgba(244, 63, 94, 0.12)",
-                    color: "#fda4af",
-                    fontSize: "11px",
-                    fontWeight: 600,
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <ShieldAlert size={14} aria-hidden="true" />
-                    <span>{`Caller Guard: ${report.total_callers} Callers`}</span>
-                  </div>
-                  {open ? (
-                    <ChevronUp size={13} aria-hidden="true" />
-                  ) : (
-                    <ChevronDown size={13} aria-hidden="true" />
-                  )}
-                </button>
-
-                {open && (
-                  <div
-                    {...panelProps}
-                    style={{
-                      maxHeight: "130px",
-                      overflowY: "auto",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 4,
-                      padding: "6px",
-                      background: "rgba(0, 0, 0, 0.4)",
-                      borderRadius: 6,
-                      border: "1px solid rgba(255, 255, 255, 0.06)",
-                      fontSize: "10.5px",
-                    }}
-                  >
-                    {report.callers.length > 0 ? (
-                      report.callers.map((c) => (
-                        <div
-                          key={`${c.caller_file}:${c.caller_name}:${c.call_line ?? 0}`}
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 2,
-                            padding: "3px 5px",
-                            borderBottom: "1px solid rgba(255, 255, 255, 0.04)",
-                          }}
-                        >
-                          <div style={{ display: "flex", justifyContent: "space-between" }}>
-                            <span style={{ fontWeight: 600, color: "var(--text-main)" }}>
-                              {c.caller_name}
-                            </span>
-                            <span style={{ color: "var(--text-dim)", fontSize: "10px" }}>
-                              {c.caller_file}:{c.call_line || "?"}
-                            </span>
-                          </div>
-                          {c.call_snippet && (
-                            <div
-                              style={{
-                                color: "#94a3b8",
-                                fontFamily: "monospace",
-                                fontSize: "10px",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {c.call_snippet}
-                            </div>
-                          )}
-                        </div>
-                      ))
-                    ) : (
-                      <div style={{ color: "var(--text-dim)", padding: "2px 4px" }}>
-                        No caller site details available.
-                      </div>
-                    )}
-                  </div>
-                )}
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 3,
+              padding: "6px 9px",
+              borderRadius: 6,
+              border: "1px solid rgba(244, 63, 94, 0.35)",
+              background: "rgba(244, 63, 94, 0.12)",
+              color: "#fda4af",
+              fontSize: "11px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
+              <ShieldAlert size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span>{`Caller Guard: ${callerLabel}`}</span>
+            </div>
+            {report.safety_advisory && (
+              <div style={{ fontSize: "10.5px", color: "#fecdd3", lineHeight: 1.35 }}>
+                {report.safety_advisory}
               </div>
             )}
-          </Disclosure>
+          </div>
         ))}
     </>
   );
