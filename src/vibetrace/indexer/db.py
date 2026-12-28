@@ -93,12 +93,56 @@ _NODES_FTS_TRIGGERS_SQL = (
 )
 
 
+_NODES_AST_TRIGRAM_CREATE_SQL = """
+CREATE VIRTUAL TABLE nodes_ast_trigram USING fts5(
+    name,
+    qualified_name,
+    signature,
+    content='nodes',
+    content_rowid='rowid',
+    tokenize='trigram'
+)
+"""
+
+_NODES_AST_TRIGRAM_TRIGGERS_SQL = (
+    """
+    CREATE TRIGGER nodes_trigram_ai AFTER INSERT ON nodes BEGIN
+        INSERT INTO nodes_ast_trigram(rowid, name, qualified_name, signature)
+        VALUES (new.rowid, new.name, new.qualified_name, new.signature);
+    END
+    """,
+    """
+    CREATE TRIGGER nodes_trigram_ad AFTER DELETE ON nodes BEGIN
+        INSERT INTO nodes_ast_trigram(nodes_ast_trigram, rowid, name, qualified_name, signature)
+        VALUES ('delete', old.rowid, old.name, old.qualified_name, old.signature);
+    END
+    """,
+    """
+    CREATE TRIGGER nodes_trigram_au
+    AFTER UPDATE OF name, qualified_name, signature ON nodes BEGIN
+        INSERT INTO nodes_ast_trigram(nodes_ast_trigram, rowid, name, qualified_name, signature)
+        VALUES ('delete', old.rowid, old.name, old.qualified_name, old.signature);
+        INSERT INTO nodes_ast_trigram(rowid, name, qualified_name, signature)
+        VALUES (new.rowid, new.name, new.qualified_name, new.signature);
+    END
+    """,
+)
+
+
 def _is_external_content_fts(sql: str | None) -> bool:
     """Return True if a nodes_fts CREATE VIRTUAL TABLE statement uses content='nodes'."""
     if not sql:
         return False
     normalized = "".join(sql.lower().split()).replace('"', "'")
     return "content='nodes'" in normalized
+
+
+def _is_external_content_trigram_fts(sql: str | None) -> bool:
+    """Return True if nodes_ast_trigram uses content='nodes' and tokenize='trigram'."""
+    if not sql:
+        return False
+    normalized = "".join(sql.lower().split()).replace('"', "'")
+    return "content='nodes'" in normalized and "tokenize='trigram'" in normalized
 
 
 class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
@@ -257,17 +301,31 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
             except Exception as e:
                 logger.warning("Error running migration on edges table: %s", e)
 
+            has_nodes_table = (
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nodes'"
+                ).fetchone()
+                is not None
+            )
             fts_row = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes_fts'"
             ).fetchone()
             needs_fts_migration = fts_row is not None and not _is_external_content_fts(
                 fts_row["sql"]
             )
+            trigram_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes_ast_trigram'"
+            ).fetchone()
+            needs_trigram_migration = has_nodes_table and (
+                trigram_row is None or not _is_external_content_trigram_fts(trigram_row["sql"])
+            )
             if conn.in_transaction:
                 conn.commit()
 
         if needs_fts_migration:
             self._migrate_nodes_fts()
+        if needs_trigram_migration:
+            self._migrate_nodes_ast_trigram()
 
         with self._get_conn() as conn:
             with open(schema_path, encoding="utf-8") as f:
@@ -300,6 +358,32 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
             for trigger_sql in _NODES_FTS_TRIGGERS_SQL:
                 conn.execute(trigger_sql)
             conn.execute("INSERT INTO nodes_fts(nodes_fts) VALUES('rebuild')")
+            conn.commit()
+
+    def _migrate_nodes_ast_trigram(self) -> None:
+        """Atomically create external-content FTS5 trigram index on existing databases."""
+        with self._get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            nodes_exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nodes'"
+            ).fetchone()
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes_ast_trigram'"
+            ).fetchone()
+            if nodes_exists is None or (
+                row is not None and _is_external_content_trigram_fts(row["sql"])
+            ):
+                conn.commit()
+                return
+
+            conn.execute("DROP TRIGGER IF EXISTS nodes_trigram_ai")
+            conn.execute("DROP TRIGGER IF EXISTS nodes_trigram_ad")
+            conn.execute("DROP TRIGGER IF EXISTS nodes_trigram_au")
+            conn.execute("DROP TABLE IF EXISTS nodes_ast_trigram")
+            conn.execute(_NODES_AST_TRIGRAM_CREATE_SQL)
+            for trigger_sql in _NODES_AST_TRIGRAM_TRIGGERS_SQL:
+                conn.execute(trigger_sql)
+            conn.execute("INSERT INTO nodes_ast_trigram(nodes_ast_trigram) VALUES('rebuild')")
             conn.commit()
 
     @with_write_retry()
