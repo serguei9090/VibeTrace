@@ -60,6 +60,17 @@ from vibetrace.indexer.git_utils import get_git_delta, get_git_sha
 
 _LAST_SYNC_CHECK: dict[str, float] = {}
 _SYNC_CHECK_LOCK = threading.Lock()
+_PROJECT_SYNC_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_project_sync_lock(project_key: str) -> threading.Lock:
+    """Return a per-project lock guarding ensure_index_fresh for project_key."""
+    with _SYNC_CHECK_LOCK:
+        lock = _PROJECT_SYNC_LOCKS.get(project_key)
+        if lock is None:
+            lock = threading.Lock()
+            _PROJECT_SYNC_LOCKS[project_key] = lock
+        return lock
 
 
 def ensure_index_fresh(
@@ -76,48 +87,60 @@ def ensure_index_fresh(
     from vibetrace.indexer.main import is_ignored_path, load_gitignore, reindex_all
 
     key = str(project_root.resolve())
-    with _SYNC_CHECK_LOCK:
-        now = time.time()
-        if now - _LAST_SYNC_CHECK.get(key, 0.0) < debounce_seconds:
-            return False
-        _LAST_SYNC_CHECK[key] = now
+    project_lock = _get_project_sync_lock(key)
+    with project_lock:
+        with _SYNC_CHECK_LOCK:
+            now = time.time()
+            if now - _LAST_SYNC_CHECK.get(key, 0.0) < debounce_seconds:
+                return False
 
-    current_sha = get_git_sha(project_root)
-    last_sha = db.get_meta("last_indexed_git_sha")
+        def _record_sync_check() -> None:
+            with _SYNC_CHECK_LOCK:
+                _LAST_SYNC_CHECK[key] = time.time()
 
-    # If repository has never been indexed, perform initial indexing
-    if not last_sha:
-        reindex_all(db, str(project_root), verbose=verbose, project_root=project_root)
-        return True
+        current_sha = get_git_sha(project_root)
+        last_sha = db.get_meta("last_indexed_git_sha")
 
-    # If in non-git workspace, initial indexing was already completed
-    if last_sha == "non-git" and not current_sha:
-        return False
-
-    def _has_relevant_delta(delta_pair: tuple[set[str], set[str]]) -> bool:
-        changed_paths, deleted_paths = delta_pair
-        if not changed_paths and not deleted_paths:
-            return False
-        spec = load_gitignore(project_root)
-        known_indexed = db.get_all_indexed_file_paths()
-        if any(d in known_indexed for d in deleted_paths):
+        # If repository has never been indexed, perform initial indexing
+        if not last_sha:
+            reindex_all(db, str(project_root), verbose=verbose, project_root=project_root)
+            _record_sync_check()
             return True
-        return any((not is_ignored_path(c, spec)) or (c in known_indexed) for c in changed_paths)
 
-    # If in git repo, check for delta
-    if current_sha:
-        if current_sha != last_sha:
-            delta = get_git_delta(project_root, last_sha)
-            if delta is None or _has_relevant_delta(delta):
-                reindex_all(db, str(project_root), verbose=verbose, project_root=project_root)
-                return True
-        else:
-            delta = get_git_delta(project_root, current_sha)
-            if delta is not None and _has_relevant_delta(delta):
-                reindex_all(db, str(project_root), verbose=verbose, project_root=project_root)
-                return True
+        # If in non-git workspace, initial indexing was already completed
+        if last_sha == "non-git" and not current_sha:
+            _record_sync_check()
+            return False
 
-    return False
+        def _has_relevant_delta(delta_pair: tuple[set[str], set[str]]) -> bool:
+            changed_paths, deleted_paths = delta_pair
+            if not changed_paths and not deleted_paths:
+                return False
+            spec = load_gitignore(project_root)
+            known_indexed = db.get_all_indexed_file_paths()
+            if any(d in known_indexed for d in deleted_paths):
+                return True
+            return any(
+                (not is_ignored_path(c, spec)) or (c in known_indexed) for c in changed_paths
+            )
+
+        # If in git repo, check for delta
+        if current_sha:
+            if current_sha != last_sha:
+                delta = get_git_delta(project_root, last_sha)
+                if delta is None or _has_relevant_delta(delta):
+                    reindex_all(db, str(project_root), verbose=verbose, project_root=project_root)
+                    _record_sync_check()
+                    return True
+            else:
+                delta = get_git_delta(project_root, current_sha)
+                if delta is not None and _has_relevant_delta(delta):
+                    reindex_all(db, str(project_root), verbose=verbose, project_root=project_root)
+                    _record_sync_check()
+                    return True
+
+        _record_sync_check()
+        return False
 
 
 def get_context_for_path(
@@ -183,8 +206,12 @@ def get_context_for_path(
         db_path = context_dir / "vibetrace.db"
 
     db = IndexerDB(db_path=str(db_path))
-    if auto_sync and cfg.indexer.auto_sync:
-        ensure_index_fresh(db, project_root, debounce_seconds=cfg.indexer.debounce_seconds)
+    try:
+        if auto_sync and cfg.indexer.auto_sync:
+            ensure_index_fresh(db, project_root, debounce_seconds=cfg.indexer.debounce_seconds)
+    except Exception:
+        db.close()
+        raise
 
     return db, project_root
 
