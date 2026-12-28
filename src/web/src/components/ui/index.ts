@@ -33,6 +33,7 @@ export { IconButton, type IconButtonProps } from "./IconButton";
 export { LabeledField, type LabeledFieldProps } from "./LabeledField";
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
 export { SearchInput, type SearchInputProps } from "./SearchInput";
+export { SkipLink, type SkipLinkProps } from "./SkipLink";
 export {
   StatusBadge,
   type StatusBadgeProps,

@@ -166,7 +166,12 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
   const resultScores = searchResults.map((chunk) => chunk.score);
 
   return (
-    <main aria-label={DOCS_COPY.workspaceAriaLabel} className="docs-workspace-main">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      aria-label={DOCS_COPY.workspaceAriaLabel}
+      className="docs-workspace-main"
+    >
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "docs")}
         labelledBy={getTabElementId("workspace", "docs")}

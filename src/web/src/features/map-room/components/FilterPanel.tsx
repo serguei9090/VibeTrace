@@ -14,6 +14,7 @@ import type React from "react";
 import { useState } from "react";
 import { Disclosure, ToggleButton, ToggleGroup } from "../../../components/ui";
 import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
+import { useOptionalMapRoomLayout } from "../hooks/useMapRoomLayout";
 import type { LayoutMode } from "../types";
 
 const ALL_SYMBOLS = [
@@ -66,7 +67,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   isSidebarOpen = false,
   defaultOpen = false,
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState(!defaultOpen);
+  const layout = useOptionalMapRoomLayout();
+  const [localOpen, setLocalOpen] = useState(defaultOpen);
+  const isFilterOpen = layout ? layout.isFilterOpen : localOpen;
+  const setIsFilterOpen = layout ? layout.setIsFilterOpen : setLocalOpen;
+  const effectiveSidebarOpen = layout ? layout.isSidebarOpen : isSidebarOpen;
   const [openSections, setOpenSections] = useState({
     layout: true,
     symbols: true,
@@ -81,11 +86,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   return (
     <>
       <Panel position="top-right" className="filter-panel-container">
-        <Disclosure
-          open={!isCollapsed}
-          onOpenChange={(open) => setIsCollapsed(!open)}
-          closeOnEscape
-        >
+        <Disclosure open={isFilterOpen} onOpenChange={setIsFilterOpen} closeOnEscape>
           {({ open: panelOpen, triggerProps: panelTriggerProps, panelProps, containerProps }) => (
             <div {...containerProps}>
               {!panelOpen ? (
@@ -500,7 +501,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       {/* Bottom Left Legend Toggle Chip & Popover */}
       <Panel
         position="bottom-left"
-        className={`map-legend-panel ${isSidebarOpen ? "sidebar-open" : ""}`}
+        className={`map-legend-panel ${effectiveSidebarOpen ? "sidebar-open" : ""}`}
       >
         <Disclosure defaultOpen={false} closeOnEscape>
           {({ open: legendOpen, triggerProps: legendTriggerProps, panelProps, containerProps }) => (

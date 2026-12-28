@@ -308,7 +308,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const coverageSourceLabel = QUALITY_GATE_COPY.formatCoverageSource(cg?.coverage_source);
 
   return (
-    <main aria-label="Unified AI Quality Gate Dashboard" className="dashboard-main">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      aria-label="Unified AI Quality Gate Dashboard"
+      className="dashboard-main"
+    >
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "dashboard")}
         labelledBy={getTabElementId("workspace", "dashboard")}

@@ -234,8 +234,9 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
               open={showProjectDropdown}
               onOpenChange={setShowProjectDropdown}
               closeOnEscape
+              portal
             >
-              {({ open, triggerProps, panelProps, containerProps }) => (
+              {({ triggerProps, panelProps, containerProps, renderPanel }) => (
                 <div {...containerProps} style={{ position: "relative" }}>
                   <button
                     {...triggerProps}
@@ -289,7 +290,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                     />
                   </button>
 
-                  {open && (
+                  {renderPanel(
                     <div {...panelProps} className="vibe-header-project-dropdown">
                       {projectStatus ? (
                         <>
