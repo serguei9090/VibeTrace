@@ -155,7 +155,7 @@ def reindex_workspace_hybrid(
             targets = dict(getattr(parser, "last_target_symbols", {}) or {})
             file_records.append((rel_path, content_hash, nodes, edges, imported, targets))
             processed_paths.append(rel_path)
-            if resolver:
+            if resolver and rel_path not in resolver.known_files:
                 resolver.add_file(rel_path)
             if verbose:
                 print(f"  -> Extracted {len(nodes)} nodes, {len(edges)} edges.", file=out)
