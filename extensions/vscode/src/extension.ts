@@ -5,8 +5,8 @@ import { VibeTraceCodeActionProvider } from "./providers/codeaction_provider.js"
 import { VibeTraceCodeLensProvider } from "./providers/codelens_provider.js";
 import { VibeTraceContextMenuProvider } from "./providers/context_menu.js";
 import { VibeTraceDiagnosticsProvider } from "./providers/diagnostics_provider.js";
-import { VibeTraceDaemonManager } from "./server/daemon_manager.js";
-import { openMapRoomTab } from "./views/map_room_tab.js";
+import { type DaemonConnectionState, VibeTraceDaemonManager } from "./server/daemon_manager.js";
+import { openMapRoomTab, updateMapRoomTabState } from "./views/map_room_tab.js";
 import { VibeTraceMapRoomWebviewProvider } from "./views/map_room_webview.js";
 import { VibeTraceReviewTreeProvider } from "./views/review_tree_provider.js";
 import { VibeTraceTraceTreeProvider } from "./views/trace_tree_provider.js";
@@ -14,7 +14,6 @@ import { VibeTraceTraceTreeProvider } from "./views/trace_tree_provider.js";
 let wsClient: VibeTraceWsClient | null = null;
 let diagnosticsProvider: VibeTraceDiagnosticsProvider | null = null;
 let statusBarItem: vscode.StatusBarItem | null = null;
-let daemonManager: VibeTraceDaemonManager | null = null;
 
 const SUPPORTED_LANGUAGES = [
   "python",
@@ -39,8 +38,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(wsClient);
 
   // Managed Daemon Lifecycle
-  daemonManager = new VibeTraceDaemonManager(apiClient);
-  context.subscriptions.push(daemonManager);
+  const manager = new VibeTraceDaemonManager(apiClient);
+  context.subscriptions.push(manager);
 
   // Native Tree View Providers
   const traceTreeProvider = new VibeTraceTraceTreeProvider();
@@ -70,7 +69,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   const mapRoomProvider = new VibeTraceMapRoomWebviewProvider(apiClient, daemonUrl, () =>
-    openMapRoomTab(context, apiClient.getBaseUrl())
+    openMapRoomTab(context, apiClient.getBaseUrl(), undefined, manager.getState())
   );
 
   // Register CodeLens & CodeActions for each language selector
@@ -98,6 +97,114 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.registerWebviewViewProvider("vibetrace.mapRoomView", mapRoomProvider)
   );
 
+  // Status Bar Item
+  statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  statusBarItem.command = "vibetrace.openMapRoomTab";
+  statusBarItem.text = "$(pulse) VibeTrace: Starting...";
+  statusBarItem.tooltip = "Click to open VibeTrace Architecture Map";
+  statusBarItem.show();
+  context.subscriptions.push(statusBarItem);
+
+  let hasShownFailureToast = false;
+
+  const syncStatusBar = (state: DaemonConnectionState): void => {
+    if (!statusBarItem) {
+      return;
+    }
+    switch (state.status) {
+      case "starting":
+        statusBarItem.text = "$(pulse) VibeTrace: Starting...";
+        statusBarItem.tooltip =
+          state.reason || `Starting VibeTrace Daemon on ${state.daemonUrl}...`;
+        break;
+      case "online":
+        statusBarItem.text = "$(pass) VibeTrace: Online";
+        statusBarItem.tooltip = `VibeTrace Daemon active on ${state.daemonUrl}`;
+        break;
+      case "auth_error":
+        statusBarItem.text = "$(lock) VibeTrace: Auth Error";
+        statusBarItem.tooltip =
+          state.reason || `Authentication failed on ${state.daemonUrl}. Click to inspect.`;
+        break;
+      default:
+        statusBarItem.text = "$(circle-slash) VibeTrace: Offline";
+        statusBarItem.tooltip =
+          state.reason || `VibeTrace Daemon unreachable on ${state.daemonUrl}. Click to inspect.`;
+        break;
+    }
+  };
+
+  const maybeNotifyFailure = (state: DaemonConnectionState): void => {
+    if (state.status === "online") {
+      hasShownFailureToast = false;
+      return;
+    }
+    const isNotifiableFailure =
+      state.status === "failed" || state.status === "auth_error" || state.source === "exit";
+    if (!isNotifiableFailure || hasShownFailureToast) {
+      return;
+    }
+    hasShownFailureToast = true;
+    const message = `VibeTrace: ${state.reason || "Daemon is unavailable."}`;
+    void vscode.window.showWarningMessage(message, "Retry Start", "Show Logs").then((selection) => {
+      if (selection === "Retry Start") {
+        void vscode.commands.executeCommand("vibetrace.restartDaemon");
+      } else if (selection === "Show Logs") {
+        void vscode.commands.executeCommand("vibetrace.showDaemonLogs");
+      }
+    });
+  };
+
+  // Subscribe all 4 extension surfaces to shared daemon state
+  context.subscriptions.push(
+    manager.onDidChangeState((state) => {
+      syncStatusBar(state);
+      mapRoomProvider.updateConnectionState(state);
+      reviewTreeProvider.updateConnectionState(state);
+      updateMapRoomTabState(state);
+      maybeNotifyFailure(state);
+    })
+  );
+
+  const syncEndpointsFromStartResult = (port: number, token?: string): void => {
+    const newUrl = `http://127.0.0.1:${port}`;
+    const newWs = `ws://127.0.0.1:${port}/ws`;
+    if (token) {
+      apiClient.updateApiToken(token);
+      wsClient?.updateApiToken(token);
+    }
+    apiClient.updateBaseUrl(newUrl);
+    mapRoomProvider.updateDaemonUrl(newUrl);
+    wsClient?.updateUrl(newWs);
+  };
+
+  const runDaemonStartup = async (isManualRestart: boolean): Promise<void> => {
+    const cfg = vscode.workspace.getConfiguration("vibetrace");
+    const targetPort = cfg.get<number>("port", configuredPort);
+    if (isManualRestart) {
+      hasShownFailureToast = false;
+    }
+    try {
+      const res = isManualRestart
+        ? await manager.restartDaemon(targetPort)
+        : await manager.ensureDaemonRunning(targetPort);
+      if (res.success) {
+        syncEndpointsFromStartResult(res.port, res.token);
+        wsClient?.reconnect();
+      }
+    } catch (err) {
+      manager.updateState({
+        status: "failed",
+        reason: `Failed to start VibeTrace daemon: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        port: targetPort,
+        daemonUrl: apiClient.getBaseUrl(),
+        source: isManualRestart ? "manual_restart" : "startup",
+      });
+    }
+  };
+
   // Register Commands
   contextMenuProvider.registerCommands(context);
 
@@ -109,19 +216,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   context.subscriptions.push(
     vscode.commands.registerCommand("vibetrace.openMapRoom", () => {
-      openMapRoomTab(context, apiClient.getBaseUrl());
+      openMapRoomTab(context, apiClient.getBaseUrl(), undefined, manager.getState());
     })
   );
 
   context.subscriptions.push(
     vscode.commands.registerCommand("vibetrace.openMapRoomTab", () => {
-      openMapRoomTab(context, apiClient.getBaseUrl(), "VibeTrace: Map Room");
+      openMapRoomTab(context, apiClient.getBaseUrl(), "VibeTrace: Map Room", manager.getState());
     })
   );
 
   context.subscriptions.push(
     vscode.commands.registerCommand("vibetrace.openQualityGateTab", () => {
-      openMapRoomTab(context, apiClient.getBaseUrl(), "VibeTrace: Quality Gate");
+      openMapRoomTab(
+        context,
+        apiClient.getBaseUrl(),
+        "VibeTrace: Quality Gate",
+        manager.getState()
+      );
     })
   );
 
@@ -142,78 +254,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     })
   );
 
-  // Status Bar Item
-  statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  statusBarItem.command = "vibetrace.openMapRoomTab";
-  statusBarItem.text = "$(pulse) VibeTrace: Starting...";
-  statusBarItem.tooltip = "Click to open VibeTrace Architecture Map";
-  statusBarItem.show();
-  context.subscriptions.push(statusBarItem);
+  context.subscriptions.push(
+    vscode.commands.registerCommand("vibetrace.restartDaemon", async () => {
+      await runDaemonStartup(true);
+    })
+  );
 
-  // Update Status Bar helper
-  const updateStatus = async () => {
-    const online = await apiClient.isAvailable();
-    if (statusBarItem) {
-      if (online) {
-        statusBarItem.text = "$(pass) VibeTrace: Online";
-        statusBarItem.tooltip = `VibeTrace Daemon active on ${apiClient.getBaseUrl()}`;
-      } else {
-        statusBarItem.text = "$(circle-slash) VibeTrace: Offline";
-        statusBarItem.tooltip = `VibeTrace Daemon unreachable on ${apiClient.getBaseUrl()}. Click to inspect.`;
-      }
-    }
-  };
-
-  // Auto-start daemon in background with dynamic port fallback
-  const startDaemon = async () => {
-    if (!daemonManager) {
-      return;
-    }
-    try {
-      const res = await daemonManager.ensureDaemonRunning(configuredPort);
-      if (res.success) {
-        if (res.token) {
-          apiClient.updateApiToken(res.token);
-          wsClient?.updateApiToken(res.token);
-        }
-        if (res.port !== configuredPort) {
-          const newUrl = `http://127.0.0.1:${res.port}`;
-          const newWs = `ws://127.0.0.1:${res.port}/ws`;
-          apiClient.updateBaseUrl(newUrl);
-          mapRoomProvider.updateDaemonUrl(newUrl);
-          wsClient?.updateUrl(newWs);
-        }
-      }
-    } catch {
-      // Safe fallback
-    }
-  };
-
-  if (autoStart) {
-    if (vscode.workspace.isTrusted === true) {
-      await startDaemon();
-    } else if (typeof vscode.workspace.onDidGrantWorkspaceTrust === "function") {
-      context.subscriptions.push(
-        vscode.workspace.onDidGrantWorkspaceTrust(async () => {
-          await startDaemon();
-          wsClient?.connect();
-          await updateStatus();
-        })
-      );
-    }
-  }
+  context.subscriptions.push(
+    vscode.commands.registerCommand("vibetrace.showDaemonLogs", () => {
+      manager.showLogs();
+    })
+  );
 
   // Auto-refresh sidebar symbols on active editor change
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor(() => {
-      mapRoomProvider.refresh();
+      void mapRoomProvider.refresh();
     })
   );
 
   // WebSocket Live Events
   wsClient.onRefresh(() => {
     codeLensProvider.refresh();
-    mapRoomProvider.refresh();
+    void mapRoomProvider.refresh();
     if (diagnosticsProvider) {
       diagnosticsProvider.checkStagedSafety();
     }
@@ -224,15 +287,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   wsClient.onConnectionChange((connected) => {
-    if (statusBarItem) {
-      statusBarItem.text = connected
-        ? "$(pass) VibeTrace: Online"
-        : "$(circle-slash) VibeTrace: Offline";
+    const current = manager.getState().status;
+    if (connected && current !== "online") {
+      void manager.checkConnection("ws");
+    } else if (!connected && current === "online") {
+      void manager.checkConnection("ws");
     }
   });
-
-  wsClient.connect();
-  await updateStatus();
 
   // Watch for configuration changes
   context.subscriptions.push(
@@ -250,7 +311,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           const newWs = cfg.get<string>("wsUrl", `ws://127.0.0.1:${newPort}/ws`);
           wsClient.updateUrl(newWs);
         }
-        await updateStatus();
+        await manager.checkConnection("health_check");
       }
       if (e.affectsConfiguration("vibetrace.wsUrl")) {
         const cfg = vscode.workspace.getConfiguration("vibetrace");
@@ -262,6 +323,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     })
   );
+
+  // Start daemon or check health in background without blocking VS Code activation
+  if (autoStart) {
+    if (vscode.workspace.isTrusted === true) {
+      void runDaemonStartup(false).then(() => {
+        wsClient?.connect();
+      });
+    } else if (typeof vscode.workspace.onDidGrantWorkspaceTrust === "function") {
+      context.subscriptions.push(
+        vscode.workspace.onDidGrantWorkspaceTrust(() => {
+          void runDaemonStartup(false).then(() => {
+            wsClient?.connect();
+          });
+        })
+      );
+    }
+  } else {
+    void manager.checkConnection("health_check").then(() => {
+      wsClient?.connect();
+    });
+  }
 }
 
 export function deactivate(): void {
@@ -269,5 +351,4 @@ export function deactivate(): void {
   wsClient = null;
   diagnosticsProvider = null;
   statusBarItem = null;
-  daemonManager = null;
 }

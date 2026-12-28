@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import * as vscode from "vscode";
 import type { ProjectStatus, VibeTraceApiClient } from "../client/api_client.js";
+import type { DaemonConnectionState, DaemonConnectionStatus } from "../server/daemon_manager.js";
 
 function escapeHtml(value: string): string {
   return value
@@ -27,6 +28,7 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
   private apiClient: VibeTraceApiClient;
   private daemonUrl: string;
   private onOpenTabRequested: () => void;
+  private connectionState: DaemonConnectionState;
 
   constructor(
     apiClient: VibeTraceApiClient,
@@ -36,12 +38,33 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
     this.apiClient = apiClient;
     this.daemonUrl = daemonUrl;
     this.onOpenTabRequested = onOpenTabRequested;
+    this.connectionState = {
+      status: "offline",
+      daemonUrl,
+      port: 8000,
+      updatedAt: Date.now(),
+    };
   }
 
   public updateDaemonUrl(daemonUrl: string): void {
     this.daemonUrl = daemonUrl;
+    this.connectionState = {
+      ...this.connectionState,
+      daemonUrl,
+      updatedAt: Date.now(),
+    };
     if (this.view) {
-      this.refresh();
+      void this.refresh();
+    }
+  }
+
+  public updateConnectionState(state: DaemonConnectionState): void {
+    this.connectionState = { ...state };
+    if (state.daemonUrl) {
+      this.daemonUrl = state.daemonUrl;
+    }
+    if (this.view) {
+      void this.refresh();
     }
   }
 
@@ -68,6 +91,14 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
         }
         case "reindex": {
           await vscode.commands.executeCommand("vibetrace.reindex");
+          break;
+        }
+        case "restartDaemon": {
+          await vscode.commands.executeCommand("vibetrace.restartDaemon");
+          break;
+        }
+        case "showLogs": {
+          await vscode.commands.executeCommand("vibetrace.showDaemonLogs");
           break;
         }
         case "inspectCallers": {
@@ -98,27 +129,66 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
       }
     });
 
-    this.refresh();
+    void this.refresh();
   }
 
   public async refresh(): Promise<void> {
     if (!this.view) return;
 
-    const health = await this.apiClient.getHealth();
-    const isConnected = health !== null;
+    let effectiveState: DaemonConnectionState = { ...this.connectionState };
     let projectStatus: ProjectStatus | null = null;
-    const topologyStats = {
-      nodes: health?.total_nodes ?? 0,
-      edges: health?.total_edges ?? 0,
-    };
+    let topologyStats = { nodes: 0, edges: 0 };
 
-    if (isConnected) {
-      projectStatus = await this.apiClient.getProjectStatus();
+    if (effectiveState.status !== "starting") {
+      const graphResult = await this.apiClient.getGraphStats();
+      if (graphResult.ok) {
+        topologyStats = graphResult.data;
+        effectiveState = {
+          ...effectiveState,
+          status: "online",
+          reason: undefined,
+          daemonUrl: this.apiClient.getBaseUrl(),
+          updatedAt: Date.now(),
+        };
+        projectStatus = await this.apiClient.getProjectStatus();
+      } else if (graphResult.status === "auth_error") {
+        effectiveState = {
+          ...effectiveState,
+          status: "auth_error",
+          reason: graphResult.message,
+          httpStatus: graphResult.httpStatus ?? 401,
+          daemonUrl: this.apiClient.getBaseUrl(),
+          updatedAt: Date.now(),
+        };
+      } else if (graphResult.status === "server_error") {
+        effectiveState = {
+          ...effectiveState,
+          status: "failed",
+          reason: graphResult.message,
+          httpStatus: graphResult.httpStatus,
+          daemonUrl: this.apiClient.getBaseUrl(),
+          updatedAt: Date.now(),
+        };
+      } else {
+        const preservedReason =
+          (this.connectionState.status === "failed" || this.connectionState.status === "offline") &&
+          this.connectionState.reason
+            ? this.connectionState.reason
+            : graphResult.message;
+        effectiveState = {
+          ...effectiveState,
+          status: this.connectionState.status === "failed" ? "failed" : "offline",
+          reason: preservedReason,
+          daemonUrl: this.apiClient.getBaseUrl(),
+          updatedAt: Date.now(),
+        };
+      }
     }
 
-    const activeSymbols = await this.extractActiveFileSymbols();
+    const isConnected = effectiveState.status === "online";
+    const activeSymbols = await this.extractActiveFileSymbols(isConnected);
     this.view.webview.html = this.renderHtml(
-      isConnected,
+      effectiveState,
       projectStatus,
       topologyStats,
       activeSymbols
@@ -135,7 +205,7 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
     }
   }
 
-  private async extractActiveFileSymbols(): Promise<{
+  private async extractActiveFileSymbols(isConnected: boolean): Promise<{
     fileName: string;
     filePath: string;
     symbols: ActiveFileSymbol[];
@@ -164,7 +234,9 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
 
     const results: ActiveFileSymbol[] = [];
     for (const sym of rawSymbols.slice(0, 12)) {
-      const guard = await this.apiClient.getCallerGuard(sym.name, doc.uri.fsPath);
+      const guard = isConnected
+        ? await this.apiClient.getCallerGuard(sym.name, doc.uri.fsPath)
+        : null;
       results.push({
         name: sym.name,
         line: sym.line,
@@ -188,15 +260,59 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
     editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
   }
 
+  private getStatusMeta(status: DaemonConnectionStatus): { color: string; label: string } {
+    switch (status) {
+      case "online":
+        return { color: "#4ec9b0", label: "Online" };
+      case "starting":
+        return { color: "#cca700", label: "Starting..." };
+      case "auth_error":
+        return { color: "#f48771", label: "Auth Error" };
+      case "failed":
+        return { color: "#f14c4c", label: "Failed" };
+      default:
+        return { color: "#f14c4c", label: "Offline" };
+    }
+  }
+
   private renderHtml(
-    isConnected: boolean,
+    connectionState: DaemonConnectionState,
     project: (ProjectStatus & { is_federated?: boolean }) | null,
     stats: { nodes: number; edges: number },
     activeFile: { fileName: string; filePath: string; symbols: ActiveFileSymbol[] } | null
   ): string {
-    const statusColor = isConnected ? "#4ec9b0" : "#f14c4c";
-    const statusText = isConnected ? "Online" : "Offline";
+    const isConnected = connectionState.status === "online";
+    const { color: statusColor, label: statusText } = this.getStatusMeta(connectionState.status);
     const isFederated = project?.is_federated === true;
+    const disabledAttr = isConnected ? "" : " disabled";
+
+    let recoveryBannerHtml = "";
+    if (!isConnected) {
+      const isStarting = connectionState.status === "starting";
+      const isAuthError = connectionState.status === "auth_error";
+      const bannerTitle = isStarting
+        ? "Starting VibeTrace Daemon..."
+        : isAuthError
+          ? "Authentication Rejected (HTTP 401)"
+          : "VibeTrace Daemon Unavailable";
+      const reasonText =
+        connectionState.reason ||
+        (isAuthError
+          ? "API token rejected. Restart the managed daemon or check VIBETRACE_API_TOKEN."
+          : `Daemon is unreachable at ${this.daemonUrl}.`);
+      const primaryActionLabel = isAuthError ? "Restart Daemon" : "Start Daemon";
+
+      recoveryBannerHtml = `
+  <div class="status-banner ${isAuthError ? "status-banner-auth" : isStarting ? "status-banner-starting" : "status-banner-error"}" role="status">
+    <div class="status-banner-title">${escapeHtml(bannerTitle)}</div>
+    <div class="status-banner-reason">${escapeHtml(reasonText)}</div>
+    <div class="recovery-actions">
+      <button type="button" class="recovery-btn-primary" data-cmd="restartDaemon"${isStarting ? " disabled" : ""}>${primaryActionLabel}</button>
+      <button type="button" data-cmd="refresh"${isStarting ? " disabled" : ""}>Retry</button>
+      <button type="button" data-cmd="showLogs">Show Logs</button>
+    </div>
+  </div>`;
+    }
 
     let symbolRows = "";
     if (activeFile && activeFile.symbols.length > 0) {
@@ -217,7 +333,7 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
             </div>
             <div class="symbol-actions">
               <span class="badge ${badgeClass}">${label}</span>
-              <button class="btn-icon" type="button" data-cmd="inspectCallers" data-symbol="${safeName}" title="Inspect Callers">🔍</button>
+              <button class="btn-icon" type="button" data-cmd="inspectCallers" data-symbol="${safeName}" title="Inspect Callers"${disabledAttr}>🔍</button>
             </div>
           </div>`;
         })
@@ -290,6 +406,63 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
       background-color: ${statusColor};
       box-shadow: 0 0 4px ${statusColor};
     }
+    .status-banner {
+      border-radius: 4px;
+      padding: 8px;
+      margin-bottom: 10px;
+      border: 1px solid var(--vscode-panel-border, #444);
+      background: var(--vscode-editor-background, #1e1e1e);
+    }
+    .status-banner-error {
+      border-color: rgba(241, 76, 76, 0.55);
+      background: rgba(241, 76, 76, 0.1);
+    }
+    .status-banner-auth {
+      border-color: rgba(244, 135, 113, 0.65);
+      background: rgba(244, 135, 113, 0.12);
+    }
+    .status-banner-starting {
+      border-color: rgba(204, 167, 0, 0.55);
+      background: rgba(204, 167, 0, 0.1);
+    }
+    .status-banner-title {
+      font-weight: 600;
+      margin-bottom: 4px;
+      font-size: 11px;
+    }
+    .status-banner-reason {
+      font-size: 10px;
+      opacity: 0.9;
+      margin-bottom: 8px;
+      word-break: break-word;
+    }
+    .recovery-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .recovery-actions button {
+      flex: 1;
+      min-width: 68px;
+      background: var(--vscode-button-secondaryBackground, #3a3d41);
+      color: var(--vscode-button-secondaryForeground, #ffffff);
+      border: none;
+      padding: 5px 6px;
+      border-radius: 2px;
+      cursor: pointer;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .recovery-actions button:hover:not(:disabled) {
+      background: var(--vscode-button-secondaryHoverBackground, #45494e);
+    }
+    .recovery-actions .recovery-btn-primary {
+      background: var(--vscode-button-background, #0e70c0);
+      color: var(--vscode-button-foreground, #ffffff);
+    }
+    .recovery-actions .recovery-btn-primary:hover:not(:disabled) {
+      background: var(--vscode-button-hoverBackground, #1177bb);
+    }
     .primary-btn {
       width: 100%;
       background-color: var(--vscode-button-background);
@@ -306,7 +479,7 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
       gap: 6px;
       margin-bottom: 8px;
     }
-    .primary-btn:hover {
+    .primary-btn:hover:not(:disabled) {
       background-color: var(--vscode-button-hoverBackground);
     }
     .btn-row {
@@ -324,8 +497,12 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
       cursor: pointer;
       font-size: 10px;
     }
-    .btn-row button:hover {
+    .btn-row button:hover:not(:disabled) {
       background: var(--vscode-button-secondaryHoverBackground, #45494e);
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
     .card {
       background: var(--vscode-editor-background);
@@ -451,16 +628,17 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
       <div class="status-dot"></div>
       <span>${statusText}</span>
     </div>
-    <span style="opacity: 0.7;">${escapeHtml(this.daemonUrl.replace("http://", ""))}</span>
+    <span style="opacity: 0.7;">${escapeHtml(this.daemonUrl.replace(/^https?:\/\//, ""))}</span>
   </div>
+  ${recoveryBannerHtml}
 
-  <button class="primary-btn" type="button" data-cmd="openMapRoomTab">
+  <button class="primary-btn" type="button" data-cmd="openMapRoomTab"${disabledAttr}>
     🗺️ Open Architecture Map (Full Tab)
   </button>
 
   <div class="btn-row">
-    <button type="button" data-cmd="reindex">🔄 Reindex AST...</button>
-    <button type="button" data-cmd="openMapRoomExternal">🌐 In Browser</button>
+    <button type="button" data-cmd="reindex"${disabledAttr}>🔄 Reindex AST...</button>
+    <button type="button" data-cmd="openMapRoomExternal"${disabledAttr}>🌐 In Browser</button>
   </div>
 
   <div class="section-header">
@@ -482,6 +660,7 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
     document.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target.closest("[data-cmd]") : null;
       if (!target) return;
+      if (target instanceof HTMLButtonElement && target.disabled) return;
       const cmd = target.getAttribute("data-cmd");
       if (!cmd) return;
       const data = {};
