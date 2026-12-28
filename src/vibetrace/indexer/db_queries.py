@@ -296,56 +296,45 @@ class DBQueriesMixin(DBBatchQueriesMixin):
         max_depth: int = 6,
         allowed_relations: list[str] | tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]] | None:
-        """Find shortest execution path using native SQLite recursive CTE query."""
-        if start_id == target_id:
-            node = self.get_node(start_id)
-            return [node] if node else None
+        """Find shortest execution path via visited-set batched BFS (replaces recursive CTE)."""
+        with self.connection_scope():
+            if start_id == target_id:
+                node = self.get_node(start_id)
+                return [node] if node else None
+            if max_depth <= 0 or len(self.get_nodes_by_ids([start_id, target_id])) < 2:
+                return None
 
-        # Orphan protection: verify start and target exist in nodes table
-        if not self.get_node(start_id) or not self.get_node(target_id):
+            visited: set[str] = {start_id}
+            parent: dict[str, str] = {}
+            frontier: list[str] = [start_id]
+
+            for _ in range(max_depth):
+                if not frontier:
+                    return None
+                neighbors = self.get_neighbors_batch(
+                    frontier, direction="down", relation_types=allowed_relations
+                )
+                next_frontier: list[str] = []
+                for src_id in frontier:
+                    for edge in neighbors.get(src_id, ()):
+                        nid = edge["neighbor_id"]
+                        if nid in visited:
+                            continue
+                        visited.add(nid)
+                        parent[nid] = src_id
+                        if nid == target_id:
+                            path_ids = [target_id]
+                            while path_ids[-1] != start_id:
+                                path_ids.append(parent[path_ids[-1]])
+                            path_ids.reverse()
+                            nodes = self.get_nodes_by_ids(path_ids)
+                            if len(nodes) != len(path_ids):
+                                return None
+                            return [nodes[i] for i in path_ids]
+                        next_frontier.append(nid)
+                frontier = next_frontier
+
             return None
-
-        rel_filter = ""
-        params: list[Any] = [start_id, start_id]
-        if allowed_relations:
-            placeholders = ",".join("?" for _ in allowed_relations)
-            rel_filter = f" AND e.relation_type IN ({placeholders})"
-
-        sql = f"""
-        WITH RECURSIVE path_cte(current_id, depth, path_str) AS (
-            SELECT ? AS current_id, 0 AS depth, ? AS path_str
-            UNION ALL
-            SELECT e.to_node_id, p.depth + 1,
-                   p.path_str || char(31) || e.to_node_id
-            FROM edges e
-            JOIN path_cte p ON e.from_node_id = p.current_id
-            JOIN nodes n ON e.to_node_id = n.id
-            WHERE p.depth < ?
-              AND instr(
-                  char(31) || p.path_str || char(31),
-                  char(31) || e.to_node_id || char(31)
-              ) = 0{rel_filter}
-        )
-        SELECT path_str FROM path_cte
-        WHERE current_id = ?
-        ORDER BY depth ASC
-        LIMIT 1
-        """
-        params.append(max_depth)
-        if allowed_relations:
-            params.extend(allowed_relations)
-        params.append(target_id)
-
-        with self._get_conn() as conn:
-            cursor = conn.execute(sql, tuple(params))
-            row = cursor.fetchone()
-            if not row:
-                return None
-            path_ids = str(row[0]).split("\x1f")
-            nodes_by_id = self.get_nodes_by_ids(path_ids)
-            if len(nodes_by_id) != len(path_ids):
-                return None
-            return [nodes_by_id[nid] for nid in path_ids]
 
     def get_file_structure(
         self, file_path: str, limit: int = 100, offset: int = 0
