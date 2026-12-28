@@ -222,6 +222,25 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!hoveredNode) return;
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const inside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (!inside && !isTooltipHoveredRef.current) {
+        scheduleHideHover();
+      }
+    };
+    window.addEventListener("mousemove", handleWindowMouseMove);
+    return () => window.removeEventListener("mousemove", handleWindowMouseMove);
+  }, [hoveredNode, scheduleHideHover]);
+
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     const renderer = rendererRef.current;
