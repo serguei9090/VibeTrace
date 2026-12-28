@@ -581,20 +581,23 @@ def get_security_audit_endpoint(
 
     from vibetrace.security.service import SecurityService
 
-    report = SecurityService.audit_project(
-        db=db,
-        project_root=Path(project_root),
-        file_filter=file_path,
-        check_dependencies=not skip_deps,
-        force_update_cves=update,
-        analyze_taint=not no_taint,
-        include_tests=include_tests,
-        enable_trivy=not skip_trivy,
-        enable_semgrep=not skip_semgrep,
-        enable_sonar=enable_sonar,
-        scan_all=scan_all,
-        image_tag=image_tag,
-    )
+    try:
+        report = SecurityService.audit_project(
+            db=db,
+            project_root=Path(project_root),
+            file_filter=file_path,
+            check_dependencies=not skip_deps,
+            force_update_cves=update,
+            analyze_taint=not no_taint,
+            include_tests=include_tests,
+            enable_trivy=not skip_trivy,
+            enable_semgrep=not skip_semgrep,
+            enable_sonar=enable_sonar,
+            scan_all=scan_all,
+            image_tag=image_tag,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     from vibetrace.services.report_store import ReportStore
 
     ReportStore.save_split_report(
@@ -633,12 +636,15 @@ def remediate_security_finding_endpoint(payload: SecurityRemediatePayload):
     """Generates AI remediation guidance and compliant replacement snippets."""
     from vibetrace.security.service import SecurityService
 
-    return SecurityService.build_remediation_bundle(
-        db=db,
-        project_root=Path(project_root),
-        finding_id=payload.finding_id,
-        file_filter=payload.file_path,
-    )
+    try:
+        return SecurityService.build_remediation_bundle(
+            db=db,
+            project_root=Path(project_root),
+            finding_id=payload.finding_id,
+            file_filter=payload.file_path,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/quality/audit")

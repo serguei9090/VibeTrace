@@ -20,6 +20,7 @@ from urllib.parse import urljoin, urlparse
 from vibetrace.config import is_repo_trusted
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.security.models import FindingCategory, SecurityFinding, Severity
+from vibetrace.security.path_utils import resolve_confined_path
 from vibetrace.security.rules import RULES_CATALOG
 
 logger = logging.getLogger(__name__)
@@ -1019,7 +1020,12 @@ class RuleCatalogManager:
         applicable = [r for r in rules if ext in r.languages]
         if not applicable:
             return []
-        abs_path = (project_root / file_path).resolve()
+        try:
+            abs_path = resolve_confined_path(project_root, file_path)
+        except ValueError:
+            return []
+        if not abs_path.is_file():
+            return []
         try:
             file_text = abs_path.read_text(encoding="utf-8", errors="replace")
             lines = file_text.splitlines()

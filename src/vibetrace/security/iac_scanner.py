@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from vibetrace.security.models import FindingCategory, SecurityFinding, Severity
+from vibetrace.security.path_utils import resolve_confined_path
 
 _FROM_LATEST_RE = re.compile(
     r"^\s*FROM\s+(?:--platform=\S+\s+)?([^\s:#]+)(?::latest)?(?:\s|$)", re.I
@@ -79,15 +80,21 @@ class IacScanner:
     ) -> list[SecurityFinding]:
         """Discovers and scans IaC configuration files in the repository."""
         findings: list[SecurityFinding] = []
+        resolved_root = project_root.resolve()
         candidates = cls._discover_iac_files(project_root, file_filter)
         for rel_path in candidates:
-            abs_path = project_root / rel_path
+            try:
+                abs_path = resolve_confined_path(project_root, rel_path)
+            except ValueError:
+                continue
+            if not abs_path.is_file():
+                continue
             try:
                 content = abs_path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             fname = abs_path.name.lower()
-            norm_rel = rel_path.replace("\\", "/")
+            norm_rel = abs_path.relative_to(resolved_root).as_posix()
             if (
                 fname == "dockerfile"
                 or fname.startswith("dockerfile.")
