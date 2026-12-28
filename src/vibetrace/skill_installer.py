@@ -302,6 +302,7 @@ def initialize_workspace(
     enable_semgrep: bool = True,
     enable_trivy: bool = True,
     custom_skills_dir: Path | str | None = None,
+    overwrite_config: bool = False,
 ) -> dict[str, Any]:
     """Execute complete 1-click workspace initialization for VibeTrace."""
     root = Path(project_root).resolve()
@@ -329,6 +330,7 @@ def initialize_workspace(
         enable_semgrep=enable_semgrep,
         enable_trivy=enable_trivy,
         detected_languages=detected_languages,
+        overwrite=overwrite_config,
     )
 
     # 4. Create .vibetrace local directory if needed

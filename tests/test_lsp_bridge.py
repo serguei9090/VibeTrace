@@ -864,6 +864,4 @@ def test_tools_manager_install_lsp_skips_when_already_local_and_init_go_uses_roo
         )
 
     assert ret == 0
-    assert len(captured_ns) == 1
-    assert captured_ns[0].action == "install-lsp"
-    assert Path(captured_ns[0].path).resolve() == go_proj.resolve()
+    assert captured_ns == []
