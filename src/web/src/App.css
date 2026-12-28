@@ -44,6 +44,7 @@
   /* Documented z-index scale */
   --z-base: 1;
   --z-sidebar: 15;
+  --z-overlay: 18;
   --z-header: 20;
   --z-dropdown: 50;
   --z-modal: 100;
@@ -328,26 +329,264 @@ body {
   box-shadow: 0 0 8px rgba(185, 28, 28, 0.4);
 }
 
+/* Dedicated Overlay Layer, Recovery Cards & Floating Alert Bar */
+.vibe-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: var(--z-overlay);
+}
+
+.vibe-loading-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  background: rgba(12, 13, 21, 0.78);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.vibe-recovery-backdrop {
+  position: absolute;
+  inset: 0;
+  padding: 96px 24px 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.vibe-recovery-card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 448px;
+  background: rgba(17, 19, 31, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-radius: 16px;
+  padding: 32px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-shadow:
+    0 24px 48px -12px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.vibe-recovery-card.is-error {
+  box-shadow:
+    0 24px 48px -12px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(244, 63, 94, 0.28);
+}
+
+.vibe-recovery-card.is-info {
+  box-shadow:
+    0 24px 48px -12px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(99, 102, 241, 0.32);
+}
+
+.vibe-recovery-card.is-warning {
+  box-shadow:
+    0 24px 48px -12px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(245, 158, 11, 0.3);
+}
+
+.vibe-recovery-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+
+.vibe-recovery-icon.is-error {
+  background: rgba(244, 63, 94, 0.12);
+  border: 1px solid rgba(244, 63, 94, 0.28);
+  color: #fb7185;
+}
+
+.vibe-recovery-icon.is-info {
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(99, 102, 241, 0.32);
+  color: #a5b4fc;
+}
+
+.vibe-recovery-icon.is-warning {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
+}
+
+.vibe-recovery-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+.vibe-recovery-desc {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #94a3b8;
+}
+
+.vibe-recovery-code {
+  width: 100%;
+  background: rgba(11, 12, 20, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #cbd5e1;
+  word-break: break-word;
+}
+
+.vibe-recovery-code-sub {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.vibe-recovery-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.vibe-error-boundary-shell {
+  min-height: 100dvh;
+  width: 100vw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.vibe-error-boundary-shell.is-map-room {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  width: auto;
+  padding: 96px 24px 24px;
+}
+
+.vibe-floating-alert-lane {
+  position: absolute;
+  top: 86px;
+  left: 500px;
+  right: 196px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.vibe-floating-alert-lane.is-sidebar-open {
+  top: 164px;
+  left: 344px;
+  right: 196px;
+}
+
+@media (max-width: 1180px) {
+  .vibe-floating-alert-lane,
+  .vibe-floating-alert-lane.is-sidebar-open {
+    top: 164px;
+    left: 16px;
+    right: 16px;
+  }
+}
+
 /* Semantic Error Banner & Retry Control */
 .vibe-error-banner {
-  background: rgba(185, 28, 28, 0.96);
+  background: rgba(153, 27, 27, 0.96);
   color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(252, 165, 165, 0.35);
+  box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.6);
+}
+
+.vibe-floating-alert {
+  pointer-events: auto;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 10px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.vibe-floating-alert-icon {
+  flex-shrink: 0;
+  color: #fecaca;
+}
+
+.vibe-floating-alert-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vibe-floating-alert-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .vibe-error-retry-btn {
   background: #7f1d1d;
   border: 1px solid #fca5a5;
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 4px 10px;
   color: #ffffff;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  margin-left: 12px;
 }
 
 .vibe-error-retry-btn:hover:not(:disabled) {
   background: #991b1b;
+}
+
+.vibe-error-dismiss-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.vibe-error-dismiss-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* Accessible Disclosure Trigger Reset (preserves focus-visible outline) */
