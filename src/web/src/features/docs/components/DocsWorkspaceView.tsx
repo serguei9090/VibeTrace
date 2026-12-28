@@ -4,14 +4,16 @@ import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import {
   AccessibleTabPanel,
+  extractErrorMessage,
   getTabElementId,
   getTabPanelElementId,
   SearchInput,
   StatusRegion,
   ToggleButton,
   ToggleGroup,
-  useAnnouncer,
+  useActionFeedback,
 } from "../../../components/ui";
+import { DOCS_COPY, type DocScopeKey } from "../../../lib/uiCopy";
 import type { DocCatalog, DocChunk } from "../types";
 import { CatalogCard } from "./CatalogCard";
 import { DocChunkCard } from "./DocChunkCard";
@@ -20,7 +22,7 @@ interface DocsWorkspaceViewProps {
   apiUrl: string;
 }
 
-type ScopeType = "local" | "global" | "all";
+type ScopeType = DocScopeKey;
 
 let cachedCatalogs: DocCatalog[] | null = null;
 const cachedSearches = new Map<string, DocChunk[]>();
@@ -37,22 +39,27 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
   const [catalogs, setCatalogs] = useState<DocCatalog[]>(() => cachedCatalogs || []);
   const [loadingCatalogs, setLoadingCatalogs] = useState(false);
   const [indexingCatalog, setIndexingCatalog] = useState<string | null>(null);
-  const { announce } = useAnnouncer();
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const { announcePolite, runAction } = useActionFeedback();
 
   const fetchCatalogs = useCallback(
     async (force = false) => {
       if (!force && cachedCatalogs) {
+        setCatalogError(null);
         setCatalogs(cachedCatalogs);
         return;
       }
       try {
         setLoadingCatalogs(true);
+        setCatalogError(null);
         const res = await axios.get<DocCatalog[]>(`${apiUrl}/api/docs/catalogs`);
         cachedCatalogs = res.data;
         setCatalogs(res.data);
       } catch (err) {
         console.error("Failed to fetch doc catalogs:", err);
         setCatalogs([]);
+        setCatalogError(extractErrorMessage(err, "Failed to load documentation catalogs."));
       } finally {
         setLoadingCatalogs(false);
       }
@@ -66,18 +73,20 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
       const key = `${queryText.trim()}:${scopeVal}`;
       if (!force && cachedSearches.has(key)) {
         const cached = cachedSearches.get(key) || [];
+        setSearchError(null);
         setSearchResults(cached);
         setHasSearched(true);
         if (cached.length > 0) {
-          announce(
-            `${cached.length} documentation ${cached.length === 1 ? "chunk" : "chunks"} matched "${queryText.trim()}" in ${scopeVal.toUpperCase()} scope.`,
-            { politeness: "polite", debounceMs: 350 }
+          announcePolite(
+            DOCS_COPY.formatSearchAnnouncement(cached.length, queryText.trim(), scopeVal),
+            350
           );
         }
         return;
       }
       try {
         setSearching(true);
+        setSearchError(null);
         setHasSearched(true);
         const res = await axios.get<DocChunk[]>(`${apiUrl}/api/docs/search`, {
           params: {
@@ -89,19 +98,20 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
         cachedSearches.set(key, res.data);
         setSearchResults(res.data);
         if (res.data.length > 0) {
-          announce(
-            `${res.data.length} documentation ${res.data.length === 1 ? "chunk" : "chunks"} matched "${queryText.trim()}" in ${scopeVal.toUpperCase()} scope.`,
-            { politeness: "polite", debounceMs: 350 }
+          announcePolite(
+            DOCS_COPY.formatSearchAnnouncement(res.data.length, queryText.trim(), scopeVal),
+            350
           );
         }
       } catch (err) {
         console.error("Failed to execute docs search:", err);
         setSearchResults([]);
+        setSearchError(extractErrorMessage(err, "Documentation search failed."));
       } finally {
         setSearching(false);
       }
     },
-    [apiUrl, announce]
+    [apiUrl, announcePolite]
   );
 
   useEffect(() => {
@@ -116,31 +126,58 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
 
   const handleIndexCatalog = async (catalogName?: string, isGlobal = false) => {
     const targetKey = catalogName || "ALL";
+    setIndexingCatalog(targetKey);
+    setCatalogError(null);
     try {
-      setIndexingCatalog(targetKey);
-      await axios.post(`${apiUrl}/api/docs/index`, {
-        catalog: catalogName || null,
-        global_scope: isGlobal,
-        force: false,
-      });
-      cachedCatalogs = null;
-      cachedSearches.clear();
-      await fetchCatalogs(true);
-    } catch (err) {
-      console.error("Failed to index doc catalog:", err);
+      await runAction(
+        async () => {
+          await axios.post(`${apiUrl}/api/docs/index`, {
+            catalog: catalogName || null,
+            global_scope: isGlobal,
+            force: false,
+          });
+          cachedCatalogs = null;
+          cachedSearches.clear();
+          await fetchCatalogs(true);
+        },
+        {
+          pending: catalogName
+            ? `Indexing ${catalogName} catalog...`
+            : "Syncing all documentation catalogs...",
+          success: catalogName
+            ? `Indexed ${catalogName} catalog.`
+            : "Synced all documentation catalogs.",
+          announceError: false,
+          onError: (err, msg) => {
+            console.error("Failed to index doc catalog:", err);
+            setCatalogError(
+              catalogName
+                ? `Failed to index ${catalogName}: ${msg}`
+                : `Failed to sync catalogs: ${msg}`
+            );
+          },
+        }
+      );
     } finally {
       setIndexingCatalog(null);
     }
   };
 
+  const resultScores = searchResults.map((chunk) => chunk.score);
+
   return (
-    <main aria-label="Documentation RAG Workspace" className="docs-workspace-main">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      aria-label={DOCS_COPY.workspaceAriaLabel}
+      className="docs-workspace-main"
+    >
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "docs")}
         labelledBy={getTabElementId("workspace", "docs")}
         className="docs-workspace-grid"
       >
-        {/* Left Pane: Catalogs & Sync Manager */}
+        {/* Left Pane: Doc Libraries & Refresh Manager */}
         <aside className="glass-panel docs-catalogs-pane">
           <div
             style={{
@@ -155,7 +192,9 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
               <Layers size={17} color="#a855f7" aria-hidden="true" style={{ flexShrink: 0 }} />
-              <strong style={{ fontSize: "0.84375rem" }}>RAG Catalogs ({catalogs.length})</strong>
+              <strong style={{ fontSize: "0.84375rem" }}>
+                {DOCS_COPY.librariesHeading} ({catalogs.length})
+              </strong>
             </div>
             <button
               type="button"
@@ -168,7 +207,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
                 className={indexingCatalog === "ALL" ? "spin" : ""}
                 aria-hidden="true"
               />
-              Sync All
+              {DOCS_COPY.refreshAll}
             </button>
           </div>
 
@@ -183,6 +222,24 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
             }}
           >
             <StatusRegion
+              politeness="assertive"
+              visuallyHidden={!catalogError}
+              style={
+                catalogError
+                  ? {
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      background: "rgba(239, 68, 68, 0.15)",
+                      border: "1px solid rgba(239, 68, 68, 0.4)",
+                      color: "#fca5a5",
+                      fontSize: "0.75rem",
+                    }
+                  : undefined
+              }
+            >
+              {catalogError || null}
+            </StatusRegion>
+            <StatusRegion
               politeness="polite"
               visuallyHidden={!loadingCatalogs}
               style={
@@ -191,7 +248,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
                   : undefined
               }
             >
-              {loadingCatalogs ? "Loading catalogs..." : null}
+              {loadingCatalogs ? DOCS_COPY.loadingLibraries : null}
             </StatusRegion>
             {catalogs.map((cat) => (
               <CatalogCard
@@ -210,7 +267,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
             <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
               <BookOpen size={18} color="#6366f1" aria-hidden="true" style={{ flexShrink: 0 }} />
               <h1 style={{ margin: 0, fontSize: "0.875rem", fontWeight: 700 }}>
-                Documentation RAG
+                {DOCS_COPY.searchHeading}
               </h1>
             </div>
 
@@ -237,7 +294,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
                     executeSearch(searchQuery, sc);
                   }}
                 >
-                  {sc.toUpperCase()}
+                  {DOCS_COPY.scopeLabels[sc]}
                 </ToggleButton>
               ))}
             </ToggleGroup>
@@ -253,15 +310,37 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
           </form>
 
           <div className="docs-chunks-grid">
+            <StatusRegion
+              politeness="assertive"
+              visuallyHidden={!searchError}
+              style={
+                searchError
+                  ? {
+                      gridColumn: "1 / -1",
+                      padding: "10px 14px",
+                      borderRadius: 8,
+                      background: "rgba(239, 68, 68, 0.15)",
+                      border: "1px solid rgba(239, 68, 68, 0.4)",
+                      color: "#fca5a5",
+                      fontSize: "0.8125rem",
+                    }
+                  : undefined
+              }
+            >
+              {searchError || null}
+            </StatusRegion>
+
             {searchResults.map((chunk) => (
-              <DocChunkCard key={chunk.id} chunk={chunk} />
+              <DocChunkCard key={chunk.id} chunk={chunk} allScores={resultScores} />
             ))}
 
             <StatusRegion
               politeness="polite"
-              visuallyHidden={!(hasSearched && searchResults.length === 0 && !searching)}
+              visuallyHidden={
+                !(hasSearched && searchResults.length === 0 && !searching && !searchError)
+              }
               style={
-                hasSearched && searchResults.length === 0 && !searching
+                hasSearched && searchResults.length === 0 && !searching && !searchError
                   ? {
                       gridColumn: "1 / -1",
                       textAlign: "center",
@@ -272,9 +351,14 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
                   : undefined
               }
             >
-              {hasSearched && searchResults.length === 0 && !searching
-                ? `No documentation chunks matched "${searchQuery}" in ${searchScope.toUpperCase()} scope.`
-                : null}
+              {hasSearched && searchResults.length === 0 && !searching && !searchError ? (
+                <div>
+                  <div style={{ color: "var(--text-main)", fontWeight: 600, marginBottom: 4 }}>
+                    {DOCS_COPY.emptyStateTitle}
+                  </div>
+                  <div>{DOCS_COPY.emptyStateHint}</div>
+                </div>
+              ) : null}
             </StatusRegion>
           </div>
         </section>

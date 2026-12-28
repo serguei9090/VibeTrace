@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { ApprovalComposer, Disclosure } from "../../../components/ui";
+import { ApprovalComposer, Disclosure, useActionFeedback } from "../../../components/ui";
 
 interface BranchDetail {
   target_name: string;
@@ -61,6 +61,7 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
+  const { runAction } = useActionFeedback();
 
   useEffect(() => {
     setShowPrompt(false);
@@ -97,26 +98,42 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
 
   const handleApprove = async (nextRationale: string) => {
     if (!split) return;
-    await axios.post(`${apiUrl}/api/splits/approve`, {
-      symbol: split.symbol,
-      qualified_name: split.qualified_name,
-      file_path: split.file_path || filePath || "",
-      code_hash: split.code_hash,
-      branches: split.branches.map((b) => b.target_name),
-      status: "approved",
-      rationale: nextRationale,
-      reviewed_by: "developer",
-    });
+    let actionErr: unknown;
+    await runAction(
+      async () => {
+        await axios.post(`${apiUrl}/api/splits/approve`, {
+          symbol: split.symbol,
+          qualified_name: split.qualified_name,
+          file_path: split.file_path || filePath || "",
+          code_hash: split.code_hash,
+          branches: split.branches.map((b) => b.target_name),
+          status: "approved",
+          rationale: nextRationale,
+          reviewed_by: "developer",
+        });
 
-    setSplit({
-      ...split,
-      status: "APPROVED",
-      baseline_hash: split.code_hash,
-      rationale: nextRationale,
-      reviewed_by: "developer",
-      reviewed_at: new Date().toISOString(),
-    });
-    setShowPrompt(false);
+        setSplit({
+          ...split,
+          status: "APPROVED",
+          baseline_hash: split.code_hash,
+          rationale: nextRationale,
+          reviewed_by: "developer",
+          reviewed_at: new Date().toISOString(),
+        });
+        setShowPrompt(false);
+      },
+      {
+        pending: `Saving split baseline for ${split.symbol}...`,
+        success: `Approved split baseline for ${split.symbol}.`,
+        error: (_err, msg) => `Failed to approve split baseline: ${msg}`,
+        onError: (err) => {
+          actionErr = err;
+        },
+      }
+    );
+    if (actionErr) {
+      throw actionErr;
+    }
   };
 
   if (loading || !split) return null;

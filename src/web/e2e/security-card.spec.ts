@@ -72,7 +72,7 @@ test.describe("Security audit card", () => {
     await row.click();
 
     await expect(page.getByText("Reachable from untrusted input: handler → sink")).toBeVisible();
-    await expect(page.getByText(/Tainted Def-Use variables:/)).toBeVisible();
+    await expect(page.getByText(/Untrusted data variables:/)).toBeVisible();
     await expect(page.getByText(/handler\(cmd, user_input\)/)).toBeVisible();
 
     const showPathBtn = page.getByRole("button", { name: "Show path" });
@@ -163,7 +163,7 @@ test.describe("Security audit card", () => {
 
     await expect(page.getByRole("heading", { name: "Unified AI Quality Gate" })).toBeVisible();
     await expect(page.getByText("92.5%")).toBeVisible();
-    await expect(page.getByText("AST Call-Graph Reachability")).toBeVisible();
+    await expect(page.getByText("Call-graph analysis")).toBeVisible();
   });
 
   test("expands inline approval composers on Quality Gate Security and Splits tabs with full disposition list and user rationale", async ({

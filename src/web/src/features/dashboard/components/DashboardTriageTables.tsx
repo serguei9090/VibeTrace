@@ -20,6 +20,7 @@ import {
   SearchInput,
   ToggleButton,
   ToggleGroup,
+  useFilterAnnouncement,
 } from "../../../components/ui";
 import type {
   SecurityFindingUI,
@@ -111,6 +112,52 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
       );
     });
   }, [allSecurityFindings, secFilter, secCategoryFilter, searchQuery]);
+
+  const filterStatusMessage = useMemo(() => {
+    if (activeTab === "coverage") {
+      if (filteredUntested.length === 0) {
+        return searchQuery.trim()
+          ? "No untested symbols match the current filter."
+          : "0 untested symbols.";
+      }
+      return `Showing ${filteredUntested.length} untested ${filteredUntested.length === 1 ? "symbol" : "symbols"}.`;
+    }
+    if (activeTab === "splits") {
+      const qualifier = splitFilter === "actionable" ? "unapproved " : "";
+      if (filteredSplits.length === 0) {
+        return `No ${qualifier}architectural splits match the current filter.`;
+      }
+      return `Showing ${filteredSplits.length} ${qualifier}architectural ${filteredSplits.length === 1 ? "split" : "splits"}.`;
+    }
+    if (activeTab === "security") {
+      const qualifiers = [
+        secFilter === "actionable" ? "unapproved" : "",
+        secCategoryFilter === "package_cve" ? "CVE" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const prefix = qualifiers ? `${qualifiers} ` : "";
+      if (filteredSecurity.length === 0) {
+        return `No ${prefix}security findings match the current filter.`;
+      }
+      return `Showing ${filteredSecurity.length} ${prefix}security ${filteredSecurity.length === 1 ? "finding" : "findings"}.`;
+    }
+    return "";
+  }, [
+    activeTab,
+    filteredUntested.length,
+    filteredSplits.length,
+    filteredSecurity.length,
+    searchQuery,
+    splitFilter,
+    secFilter,
+    secCategoryFilter,
+  ]);
+
+  useFilterAnnouncement(filterStatusMessage, {
+    enabled: activeTab !== "checklist",
+    changeKey: `${searchQuery}|${splitFilter}|${secFilter}|${secCategoryFilter}`,
+  });
 
   return (
     <div className="glass-panel dashboard-triage-container">
@@ -302,10 +349,11 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                     <button
                       type="button"
                       className="vibe-btn vibe-btn-sm"
+                      aria-label={`Inspect on Map: ${u.symbol}`}
                       onClick={() => onInspectSymbolOnMap(u.symbol, u.file_path)}
                       title="Open in Map Room and focus symbol"
                     >
-                      <Compass size={12} color="#818cf8" />
+                      <Compass size={12} color="#818cf8" aria-hidden="true" />
                       Inspect on Map
                     </button>
                   </div>
@@ -387,7 +435,6 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                         )}
                       </div>
                     </div>
-
                     <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                       {!isApproved && !isExpanded && (
                         <button

@@ -9,7 +9,13 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { ApprovalComposer, Disclosure, SECURITY_DISPOSITION_OPTIONS } from "../../../components/ui";
+import {
+  ApprovalComposer,
+  Disclosure,
+  SECURITY_DISPOSITION_OPTIONS,
+  useActionFeedback,
+} from "../../../components/ui";
+import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import type { SecurityAuditReportUI, SecurityFindingUI } from "../types";
 
 interface SecurityAuditCardProps {
@@ -48,7 +54,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
   const [findings, setFindings] = useState<SecurityFindingUI[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [composingId, setComposingId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { runAction, copyText, isCopied } = useActionFeedback();
 
   useEffect(() => {
     setComposingId(null);
@@ -80,29 +86,48 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
   }, [apiUrl, filePath, startLine, endLine]);
 
   const approve = async (f: SecurityFindingUI, nextRationale: string, nextTag: string) => {
-    await axios.post(`${apiUrl}/api/security/approve`, {
-      finding_id: f.id,
-      rule_id: f.rule_id,
-      file_path: f.file_path,
-      code_hash: f.code_hash,
-      severity: f.severity,
-      rationale: nextRationale,
-      status: "APPROVED",
-      tag: nextTag,
-      reviewed_by: "developer",
-    });
-    setFindings((prev) =>
-      prev.map((x) =>
-        x.id === f.id ? { ...x, status: "APPROVED", tag: nextTag, rationale: nextRationale } : x
-      )
+    let actionErr: unknown;
+    await runAction(
+      async () => {
+        await axios.post(`${apiUrl}/api/security/approve`, {
+          finding_id: f.id,
+          rule_id: f.rule_id,
+          file_path: f.file_path,
+          code_hash: f.code_hash,
+          severity: f.severity,
+          rationale: nextRationale,
+          status: "APPROVED",
+          tag: nextTag,
+          reviewed_by: "developer",
+        });
+        setFindings((prev) =>
+          prev.map((x) =>
+            x.id === f.id ? { ...x, status: "APPROVED", tag: nextTag, rationale: nextRationale } : x
+          )
+        );
+        setComposingId(null);
+      },
+      {
+        pending: `Approving security exception for ${f.cwe_id}...`,
+        success: `Approved security exception for ${f.cwe_id}.`,
+        error: (_err, msg) => `Failed to approve security exception: ${msg}`,
+        onError: (err) => {
+          actionErr = err;
+        },
+      }
     );
-    setComposingId(null);
+    if (actionErr) {
+      throw actionErr;
+    }
   };
 
   const copyPrompt = async (f: SecurityFindingUI) => {
-    await navigator.clipboard.writeText(buildFixPrompt(f));
-    setCopiedId(f.id);
-    setTimeout(() => setCopiedId(null), 1500);
+    await copyText(buildFixPrompt(f), {
+      key: f.id,
+      successMessage: `Copied fix prompt for ${f.cwe_id}.`,
+      errorMessage: "Failed to copy fix prompt to clipboard.",
+      resetDelayMs: 1500,
+    });
   };
 
   if (findings.length === 0) return null;
@@ -204,7 +229,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                     {f.metadata?.tainted_variables &&
                       Object.keys(f.metadata.tainted_variables).length > 0 && (
                         <div style={{ fontSize: 10.5, color: "#cbd5e1" }}>
-                          Tainted Def-Use variables:{" "}
+                          {MAP_ROOM_COPY.untrustedDataVariables}:{" "}
                           {Object.entries(f.metadata.tainted_variables)
                             .map(([fn, vars]) => `${fn}(${vars.join(", ")})`)
                             .join(" → ")}
@@ -234,7 +259,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                         className="vibe-btn vibe-btn-sm"
                         onClick={() => copyPrompt(f)}
                       >
-                        {copiedId === f.id ? (
+                        {isCopied(f.id) ? (
                           <Check size={11} aria-hidden="true" />
                         ) : (
                           <ClipboardCopy size={11} aria-hidden="true" />
