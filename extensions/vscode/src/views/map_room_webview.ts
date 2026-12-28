@@ -104,26 +104,16 @@ export class VibeTraceMapRoomWebviewProvider implements vscode.WebviewViewProvid
   public async refresh(): Promise<void> {
     if (!this.view) return;
 
-    const isConnected = await this.apiClient.isAvailable();
+    const health = await this.apiClient.getHealth();
+    const isConnected = health !== null;
     let projectStatus: ProjectStatus | null = null;
-    let topologyStats = { nodes: 0, edges: 0 };
+    const topologyStats = {
+      nodes: health?.total_nodes ?? 0,
+      edges: health?.total_edges ?? 0,
+    };
 
     if (isConnected) {
       projectStatus = await this.apiClient.getProjectStatus();
-      try {
-        const resp = await fetch(`${this.daemonUrl}/api/graph`, {
-          signal: AbortSignal.timeout(2500),
-        });
-        if (resp.ok) {
-          const g = await resp.json();
-          topologyStats = {
-            nodes: (g.nodes || []).length,
-            edges: (g.edges || []).length,
-          };
-        }
-      } catch {
-        // Fallback
-      }
     }
 
     const activeSymbols = await this.extractActiveFileSymbols();

@@ -29,12 +29,16 @@ mock.module("vscode", () => {
         get: (_key: string, defVal: any) => defVal,
       }),
     },
+    window: {
+      activeTextEditor: undefined,
+    },
   };
 });
 
 import { VibeTraceApiClient } from "../../client/api_client.js";
 import { VibeTraceWsClient } from "../../client/ws_client.js";
 import { VibeTraceCodeLensProvider } from "../../providers/codelens_provider.js";
+import { VibeTraceMapRoomWebviewProvider } from "../../views/map_room_webview.js";
 
 describe("VibeTraceApiClient", () => {
   it("normalizes trailing slashes in base URL", () => {
@@ -86,6 +90,138 @@ describe("VibeTraceApiClient", () => {
       await client.reindex("a.py", false);
       expect(capturedHeaders?.Authorization).toBe("Bearer rotated-token");
       expect(capturedHeaders?.["Content-Type"]).toBe("application/json");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("queries GET /api/health for isAvailable() and getHealth() without calling /api/graph", async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+    let capturedHeaders: Record<string, string> | undefined;
+
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      requestedUrls.push(String(input));
+      capturedHeaders = init?.headers as Record<string, string> | undefined;
+      return new Response(JSON.stringify({ status: "ok", total_nodes: 42, total_edges: 108 }), {
+        status: 200,
+      });
+    }) as typeof fetch;
+
+    try {
+      const client = new VibeTraceApiClient("http://127.0.0.1:8000", "health-token");
+
+      const ok = await client.isAvailable();
+      expect(ok).toBe(true);
+
+      const health = await client.getHealth();
+      expect(health).toEqual({ status: "ok", total_nodes: 42, total_edges: 108 });
+
+      expect(requestedUrls).toEqual([
+        "http://127.0.0.1:8000/api/health",
+        "http://127.0.0.1:8000/api/health",
+      ]);
+      expect(requestedUrls.some((url) => url.includes("/api/graph"))).toBe(false);
+      expect(capturedHeaders?.Authorization).toBe("Bearer health-token");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("returns null from getHealth() on unauthorized or failed responses", async () => {
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async () => {
+      return new Response(JSON.stringify({ detail: "Unauthorized" }), { status: 401 });
+    }) as unknown as typeof fetch;
+
+    try {
+      const client = new VibeTraceApiClient("http://127.0.0.1:8000", "bad-token");
+      expect(await client.getHealth()).toBeNull();
+      expect(await client.isAvailable()).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("VibeTraceMapRoomWebviewProvider", () => {
+  it("calls GET /api/health once per refresh and never calls /api/graph", async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+
+    globalThis.fetch = (async (input: any) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith("/api/health")) {
+        return new Response(JSON.stringify({ status: "ok", total_nodes: 120, total_edges: 340 }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/api/project")) {
+        return new Response(JSON.stringify({ detail: "Not federated" }), { status: 404 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    try {
+      const client = new VibeTraceApiClient("http://127.0.0.1:8000", "session-token");
+      const provider = new VibeTraceMapRoomWebviewProvider(client, "http://127.0.0.1:8000");
+
+      const fakeWebview = {
+        options: {},
+        html: "",
+        onDidReceiveMessage: () => ({ dispose: () => {} }),
+        postMessage: () => {},
+      };
+      const fakeView = {
+        webview: fakeWebview,
+        onDidDispose: () => ({ dispose: () => {} }),
+      };
+
+      (provider as any).view = fakeView;
+      await provider.refresh();
+
+      expect(requestedUrls.filter((u) => u.endsWith("/api/health"))).toHaveLength(1);
+      expect(requestedUrls.some((u) => u.includes("/api/graph"))).toBe(false);
+      expect(fakeWebview.html).toContain("Online");
+      expect(fakeWebview.html).toContain('<span class="stat-num">120</span>');
+      expect(fakeWebview.html).toContain('<span class="stat-num">340</span>');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("renders offline state with zero counts when GET /api/health fails", async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+
+    globalThis.fetch = (async (input: any) => {
+      requestedUrls.push(String(input));
+      throw new Error("ECONNREFUSED");
+    }) as unknown as typeof fetch;
+
+    try {
+      const client = new VibeTraceApiClient("http://127.0.0.1:8000", "session-token");
+      const provider = new VibeTraceMapRoomWebviewProvider(client, "http://127.0.0.1:8000");
+
+      const fakeWebview = {
+        options: {},
+        html: "",
+        onDidReceiveMessage: () => ({ dispose: () => {} }),
+        postMessage: () => {},
+      };
+      const fakeView = {
+        webview: fakeWebview,
+        onDidDispose: () => ({ dispose: () => {} }),
+      };
+
+      (provider as any).view = fakeView;
+      await provider.refresh();
+
+      expect(requestedUrls).toEqual(["http://127.0.0.1:8000/api/health"]);
+      expect(fakeWebview.html).toContain("Offline");
+      expect(fakeWebview.html).toContain('<span class="stat-num">0</span>');
     } finally {
       globalThis.fetch = originalFetch;
     }

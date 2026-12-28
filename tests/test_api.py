@@ -1,4 +1,5 @@
 import pytest
+from fastapi.testclient import TestClient
 
 from tests.api_test_helpers import AuthenticatedTestClient
 from vibetrace.indexer.db import Edge, IndexerDB, Node
@@ -52,6 +53,29 @@ def mock_db(monkeypatch, tmp_path):
     monkeypatch.setattr(vibetrace.server_api, "db", db)
     monkeypatch.setattr(vibetrace.server_api, "project_root", tmp_path)
     return db
+
+
+def test_get_health(mock_db):
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    expected_nodes, expected_edges = mock_db.get_graph_counts()
+    assert response.json() == {
+        "status": "ok",
+        "total_nodes": expected_nodes,
+        "total_edges": expected_edges,
+    }
+
+
+def test_get_health_requires_auth(mock_db):
+    unauthenticated_client = TestClient(app, base_url="http://127.0.0.1")
+
+    missing_auth = unauthenticated_client.get("/api/health")
+    assert missing_auth.status_code == 401
+
+    invalid_auth = unauthenticated_client.get(
+        "/api/health", headers={"Authorization": "Bearer wrong-token"}
+    )
+    assert invalid_auth.status_code == 401
 
 
 def test_get_graph(mock_db):
