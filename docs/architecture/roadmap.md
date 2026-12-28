@@ -146,4 +146,14 @@ The following 5 strategic capabilities have been fully implemented, integrated a
 - **Scope**: Re-evaluate compiling a 100% standalone single-file binary in Rust without Python dependency.
 - **Status**: Optional future milestone to decide vs. the hybrid approach (PyO3 + Maturin), to be considered only if there is a real technical requirement where target developer environments cannot run Python/uv.
 
+---
+
+## 7. Batch & Multi-Path CLI / MCP / API Support
+
+- **Problem**: Single-path commands and endpoints (e.g., `vibetrace dependencies <file>`) force agents and users to write ad-hoc shell loops when auditing multiple files or directories (such as checking external dependents across multiple duplicated directories), incurring repeated process startup and DB connection overhead.
+- **Planned Capabilities**:
+  - **Multi-File, Directory & Glob Inputs**: Accept multiple file paths, directory prefixes, or glob patterns on single-file endpoints and commands (e.g., `dependencies`, `summary`, `impact`, `slice`) across CLI, MCP tools, and REST API.
+  - **Single-Pass Batch Execution**: Open the SQLite index once per request and return a unified structured response (e.g., per-file results plus aggregate summary counts).
+  - **Boundary / Scope Filtering**: Optional filtering (e.g., `--external-only` / outside-directory dependents) to answer architectural boundary checks directly without external shell post-processing.
+
 
