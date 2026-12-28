@@ -56,112 +56,126 @@ class DiagnoseService:
     ) -> SymbolDiagnosisReport:
         clean_name = symbol_name.strip().removesuffix("()")
 
-        # 1. Source slice, callee contracts, and linked documentation
-        slice_res = get_code_slice(
-            db=db,
-            root=project_root,
-            symbol_name=clean_name,
-            include_callees=True,
-            include_docs=True,
-            max_doc_tokens=300,
-        )
-
-        if not slice_res.found:
-            return SymbolDiagnosisReport(
-                found=False,
-                symbol=symbol_name,
-                safety_advisory=f"Symbol '{symbol_name}' was not found in the AST index.",
+        with db.connection_scope():
+            # 1. Source slice, callee contracts, and linked documentation
+            slice_res = get_code_slice(
+                db=db,
+                root=project_root,
+                symbol_name=clean_name,
+                include_callees=True,
+                include_docs=True,
+                max_doc_tokens=300,
             )
 
-        # 2. Incoming callers and call sites with exact line numbers
-        guard = CallerGuardService.get_caller_guard(
-            db=db,
-            root=project_root,
-            symbol_name=clean_name,
-            file_path=slice_res.file_path,
-        )
-
-        # 3. Transitive blast radius (L1 direct, L2 secondary callers)
-        blast_l1: list[str] = []
-        blast_l2: list[str] = []
-        with db._get_conn() as conn:
-            # Query incoming callers up to 2 hops using exact node IDs when available
-            target_id = slice_res.node_id
-            if target_id:
-                l1_rows = conn.execute(
-                    "SELECT DISTINCT n.id, n.name FROM edges e "
-                    "JOIN nodes n ON e.from_node_id = n.id "
-                    "WHERE e.to_node_id = ? AND e.relation_type = 'calls'",
-                    (target_id,),
-                ).fetchall()
-            else:
-                l1_rows = conn.execute(
-                    "SELECT DISTINCT n.id, n.name FROM edges e "
-                    "JOIN nodes n ON e.from_node_id = n.id "
-                    "JOIN nodes tgt ON e.to_node_id = tgt.id "
-                    "WHERE (tgt.name = ? OR tgt.qualified_name = ?) AND e.relation_type = 'calls'",
-                    (clean_name, clean_name),
-                ).fetchall()
-
-            l1_ids = {r[0] for r in l1_rows if r[0]}
-            l1_names = {r[1] for r in l1_rows if r[1]}
-            blast_l1 = sorted(l1_names)
-
-            if max_depth >= 2 and l1_ids:
-                placeholders = ",".join(["?"] * len(l1_ids))
-                l2_rows = conn.execute(
-                    "SELECT DISTINCT n.name FROM edges e "
-                    "JOIN nodes n ON e.from_node_id = n.id "
-                    f"WHERE e.to_node_id IN ({placeholders}) "
-                    "AND e.relation_type = 'calls'",
-                    tuple(l1_ids),
-                ).fetchall()
-                blast_l2 = sorted(
-                    {r[0] for r in l2_rows if r[0] and r[0] not in l1_names and r[0] != clean_name}
+            if not slice_res.found:
+                return SymbolDiagnosisReport(
+                    found=False,
+                    symbol=symbol_name,
+                    safety_advisory=f"Symbol '{symbol_name}' was not found in the AST index.",
                 )
 
-            # 4. Sibling test fixture reachability (L1 + L2 callers, then test-file fallback)
-            if target_id:
-                caller_targets = [target_id, *sorted(l1_ids)]
-                ph_t = ",".join("?" for _ in caller_targets)
-                all_callers = conn.execute(
-                    f"SELECT DISTINCT n.name, n.file_path FROM edges e "
-                    f"JOIN nodes n ON e.from_node_id = n.id "
-                    f"WHERE e.to_node_id IN ({ph_t})",
-                    caller_targets,
-                ).fetchall()
-            else:
-                all_callers = conn.execute(
-                    "SELECT DISTINCT n.name, n.file_path FROM edges e "
-                    "JOIN nodes n ON e.from_node_id = n.id "
-                    "JOIN nodes tgt ON e.to_node_id = tgt.id "
-                    "WHERE (tgt.name = ? OR tgt.qualified_name = ?)",
-                    (clean_name, clean_name),
-                ).fetchall()
+            # 2. Incoming callers and call sites with line numbers (snippets omitted)
+            guard = CallerGuardService.get_caller_guard(
+                db=db,
+                root=project_root,
+                symbol_name=clean_name,
+                file_path=slice_res.file_path,
+                include_snippets=False,
+            )
 
-            exercising_tests: list[str] = []
-            for c_name, c_path in all_callers:
-                clean_fp = (c_path or "").replace("\\", "/")
-                if _is_test_symbol_or_file(c_name or "", clean_fp):
-                    exercising_tests.append(f"{c_name} ({clean_fp})")
-
-            if not exercising_tests and slice_res.file_path:
-                stem = Path(slice_res.file_path).stem
-                if stem:
-                    test_rows = conn.execute(
-                        "SELECT DISTINCT file_path FROM nodes WHERE kind = 'module' AND ("
-                        "file_path LIKE ? OR file_path LIKE ? OR file_path LIKE ? "
-                        "OR file_path LIKE ? OR file_path LIKE ?) LIMIT 5",
-                        (
-                            f"%/{stem}.test.%",
-                            f"%/{stem}.spec.%",
-                            f"%/{stem}_test.%",
-                            f"%/test_{stem}.%",
-                            f"%/{stem}Test.%",
-                        ),
+            # 3. Transitive blast radius (L1 direct, L2 secondary callers)
+            blast_l1: list[str] = []
+            blast_l2: list[str] = []
+            with db._get_conn() as conn:
+                # Query incoming callers up to 2 hops using exact node IDs when available,
+                # reusing already-fetched L1 rows from CallerGuard when target_id matches.
+                target_id = slice_res.node_id
+                if target_id and getattr(guard, "_target_id", None) == target_id:
+                    l1_rows = [
+                        (row.get("neighbor_id"), row.get("name"))
+                        for row in getattr(guard, "_incoming_neighbors", ())
+                        if row.get("relation_type") == "calls"
+                    ]
+                elif target_id:
+                    l1_rows = conn.execute(
+                        "SELECT DISTINCT n.id, n.name FROM edges e "
+                        "JOIN nodes n ON e.from_node_id = n.id "
+                        "WHERE e.to_node_id = ? AND e.relation_type = 'calls'",
+                        (target_id,),
                     ).fetchall()
-                    for tr in test_rows:
-                        exercising_tests.append(f"test suite ({tr[0]})")
+                else:
+                    l1_rows = conn.execute(
+                        "SELECT DISTINCT n.id, n.name FROM edges e "
+                        "JOIN nodes n ON e.from_node_id = n.id "
+                        "JOIN nodes tgt ON e.to_node_id = tgt.id "
+                        "WHERE (tgt.name = ? OR tgt.qualified_name = ?) "
+                        "AND e.relation_type = 'calls'",
+                        (clean_name, clean_name),
+                    ).fetchall()
+
+                l1_ids = {r[0] for r in l1_rows if r[0]}
+                l1_names = {r[1] for r in l1_rows if r[1]}
+                blast_l1 = sorted(l1_names)
+
+                if max_depth >= 2 and l1_ids:
+                    placeholders = ",".join(["?"] * len(l1_ids))
+                    l2_rows = conn.execute(
+                        "SELECT DISTINCT n.name FROM edges e "
+                        "JOIN nodes n ON e.from_node_id = n.id "
+                        f"WHERE e.to_node_id IN ({placeholders}) "
+                        "AND e.relation_type = 'calls'",
+                        tuple(l1_ids),
+                    ).fetchall()
+                    blast_l2 = sorted(
+                        {
+                            r[0]
+                            for r in l2_rows
+                            if r[0] and r[0] not in l1_names and r[0] != clean_name
+                        }
+                    )
+
+                # 4. Sibling test fixture reachability (L1 + L2 callers, then test-file fallback)
+                if target_id:
+                    caller_targets = [target_id, *sorted(l1_ids)]
+                    ph_t = ",".join("?" for _ in caller_targets)
+                    all_callers = conn.execute(
+                        f"SELECT DISTINCT n.name, n.file_path FROM edges e "
+                        f"JOIN nodes n ON e.from_node_id = n.id "
+                        f"WHERE e.to_node_id IN ({ph_t})",
+                        caller_targets,
+                    ).fetchall()
+                else:
+                    all_callers = conn.execute(
+                        "SELECT DISTINCT n.name, n.file_path FROM edges e "
+                        "JOIN nodes n ON e.from_node_id = n.id "
+                        "JOIN nodes tgt ON e.to_node_id = tgt.id "
+                        "WHERE (tgt.name = ? OR tgt.qualified_name = ?)",
+                        (clean_name, clean_name),
+                    ).fetchall()
+
+                exercising_tests: list[str] = []
+                for c_name, c_path in all_callers:
+                    clean_fp = (c_path or "").replace("\\", "/")
+                    if _is_test_symbol_or_file(c_name or "", clean_fp):
+                        exercising_tests.append(f"{c_name} ({clean_fp})")
+
+                if not exercising_tests and slice_res.file_path:
+                    stem = Path(slice_res.file_path).stem
+                    if stem:
+                        test_rows = conn.execute(
+                            "SELECT DISTINCT file_path FROM nodes WHERE kind = 'module' AND ("
+                            "file_path LIKE ? OR file_path LIKE ? OR file_path LIKE ? "
+                            "OR file_path LIKE ? OR file_path LIKE ?) LIMIT 5",
+                            (
+                                f"%/{stem}.test.%",
+                                f"%/{stem}.spec.%",
+                                f"%/{stem}_test.%",
+                                f"%/test_{stem}.%",
+                                f"%/{stem}Test.%",
+                            ),
+                        ).fetchall()
+                        for tr in test_rows:
+                            exercising_tests.append(f"test suite ({tr[0]})")
 
         callees_list = [
             {
