@@ -22,6 +22,7 @@ import {
   ToggleGroup,
   useActionFeedback,
 } from "../../../components/ui";
+import { QUALITY_GATE_COPY } from "../../../lib/uiCopy";
 import type { RawGraphNode, SecurityFindingUI, UnifiedReviewReportUI } from "../../map-room/types";
 import { DashboardTriageTables, type SplitItemUI } from "./DashboardTriageTables";
 
@@ -207,8 +208,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  const handleApproveSplit = async (split: SplitItemUI, status: "approved" | "risk") => {
+  const handleApproveSplit = async (
+    split: SplitItemUI,
+    status: "approved" | "risk",
+    rationale: string
+  ) => {
     setActionError(null);
+    let actionErr: unknown;
     await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/splits/approve`, {
@@ -218,7 +224,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           code_hash: split.code_hash,
           branches: split.branches || [],
           status,
-          rationale: "Verified via Quality Gate Dashboard",
+          rationale,
         });
         reviewCache.clear();
         await fetchReview(scope, checkDeps, true, false);
@@ -228,15 +234,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         success: `Approved split baseline for ${split.symbol}.`,
         announceError: false,
         onError: (err) => {
+          actionErr = err;
           console.error("Failed to approve split:", err);
           setActionError(err instanceof Error ? err.message : "Failed to update split status.");
         },
       }
     );
+    if (actionErr) {
+      throw actionErr;
+    }
   };
 
-  const handleApproveSecurity = async (finding: SecurityFindingUI, tag: string) => {
+  const handleApproveSecurity = async (
+    finding: SecurityFindingUI,
+    tag: string,
+    rationale: string
+  ) => {
     setActionError(null);
+    let actionErr: unknown;
     await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/security/approve`, {
@@ -249,7 +264,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           symbol_name: finding.symbol_name,
           status: "APPROVED",
           tag,
-          rationale: "Accepted via Quality Gate Dashboard",
+          rationale,
         });
         reviewCache.clear();
         await fetchReview(scope, checkDeps, true, false);
@@ -259,6 +274,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         success: `Approved security exception for ${finding.cwe_id}.`,
         announceError: false,
         onError: (err) => {
+          actionErr = err;
           console.error("Failed to approve security finding:", err);
           setActionError(
             err instanceof Error ? err.message : "Failed to approve security finding."
@@ -266,6 +282,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         },
       }
     );
+    if (actionErr) {
+      throw actionErr;
+    }
   };
 
   const isInitialLoading = !report && fetchStatus === "loading";
@@ -290,13 +309,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     report?.all_security_findings || report?.security_findings || [];
   const totalSplits = report?.total_splits_count ?? allSplits.length;
   const approvedSplits = report?.approved_splits_count ?? totalSplits - splitIssueCount;
-  const coverageSourceLabel =
-    cg?.coverage_source === "ast_call_graph"
-      ? "AST Call-Graph Reachability"
-      : cg?.coverage_source || "AST Call-Graph";
+  const coverageSourceLabel = QUALITY_GATE_COPY.formatCoverageSource(cg?.coverage_source);
 
   return (
-    <main aria-label="Unified AI Quality Gate Dashboard" className="dashboard-main">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      aria-label="Unified AI Quality Gate Dashboard"
+      className="dashboard-main"
+    >
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "dashboard")}
         labelledBy={getTabElementId("workspace", "dashboard")}
@@ -418,8 +439,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 )}
               </div>
               <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginTop: 2 }}>
-                Semgrep Community + Polyglot AST · Inter-Procedural Def-Use Taint · IaC Scanner ·
-                Gitleaks Entropy + DB-URI · Split Integrity · 80% Test Coverage Gate
+                {QUALITY_GATE_COPY.subtitle}
               </div>
             </div>
           </div>
@@ -449,7 +469,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 checked={checkDeps}
                 onChange={(e) => setCheckDeps(e.target.checked)}
               />
-              <span>OSV Lockfile CVEs</span>
+              <span>{QUALITY_GATE_COPY.checkDepsLabel}</span>
             </label>
 
             <button
@@ -538,8 +558,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {secIssueCount === 0 ? "0 Unapproved" : `${secIssueCount} Actionable`}
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-                  {report.total_security_count ?? allSecurityFindings.length} total findings tracked
-                  in <code>.vibetrace/security.toml</code>
+                  {QUALITY_GATE_COPY.formatSecurityFindingsSummary(
+                    report.total_security_count ?? allSecurityFindings.length
+                  )}
                 </div>
               </>
             ) : (
@@ -583,12 +604,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }}
                 >
                   {splitIssueCount === 0
-                    ? `${approvedSplits} Verified`
-                    : `${splitIssueCount} Tripwires`}
+                    ? QUALITY_GATE_COPY.formatVerifiedSplits(approvedSplits)
+                    : QUALITY_GATE_COPY.formatActionableSplits(splitIssueCount)}
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-                  {totalSplits} multi-route bifurcations hashed in{" "}
-                  <code>.vibetrace/splits.toml</code>
+                  {QUALITY_GATE_COPY.formatTotalSplitsSummary(totalSplits)}
                 </div>
               </>
             ) : (
@@ -714,7 +734,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {report.modified_symbols_with_callers ?? 0} Active Callers
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-                  Source: <code>{coverageSourceLabel}</code>
+                  {coverageSourceLabel}
                 </div>
               </>
             ) : (
@@ -723,7 +743,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {isInitialError ? "Unavailable" : "—"}
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 }}>
-                  Source: <code>AST Call-Graph</code>
+                  {QUALITY_GATE_COPY.formatCoverageSource()}
                 </div>
               </>
             )}

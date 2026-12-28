@@ -1,40 +1,4 @@
-import { describe, expect, it, mock } from "bun:test";
-
-// Mock vscode module before imports
-mock.module("vscode", () => {
-  return {
-    EventEmitter: class {
-      event = () => {};
-      fire() {}
-    },
-    Range: class {
-      constructor(
-        public startLine: number,
-        public startChar: number,
-        public endLine: number,
-        public endChar: number
-      ) {}
-    },
-    CodeLens: class {
-      command?: any;
-      constructor(
-        public range: any,
-        command?: any
-      ) {
-        this.command = command;
-      }
-    },
-    workspace: {
-      getConfiguration: () => ({
-        get: (_key: string, defVal: any) => defVal,
-      }),
-    },
-    window: {
-      activeTextEditor: undefined,
-    },
-  };
-});
-
+import { describe, expect, it } from "bun:test";
 import { VibeTraceApiClient } from "../../client/api_client.js";
 import { VibeTraceWsClient } from "../../client/ws_client.js";
 import { VibeTraceCodeLensProvider } from "../../providers/codelens_provider.js";

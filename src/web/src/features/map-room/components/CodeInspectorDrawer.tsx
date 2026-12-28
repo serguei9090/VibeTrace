@@ -4,6 +4,7 @@ import { ArrowDownRight, ArrowUpRight, Code2, FileCode, Network, X } from "lucid
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 import { DrawerPanel, StatusRegion } from "../../../components/ui";
+import { useOptionalMapRoomLayout } from "../hooks/useMapRoomLayout";
 import type { NodeNeighborsResponse, RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
 import { getEdgeId } from "../utils/graphTraversal";
 import { CallerGuardBadge } from "./CallerGuardBadge";
@@ -53,6 +54,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   onShowTracePath,
   fallbackFocusRef,
 }) => {
+  const layout = useOptionalMapRoomLayout();
+  const isRightRailDocked = layout ? layout.canDockRightRail && layout.isFilterOpen : false;
   const [sourceData, setSourceData] = useState<SourceResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [errText, setErrText] = useState<string | null>(null);
@@ -267,7 +270,10 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
       className="glass-panel code-inspector-drawer"
       fallbackFocusRef={fallbackFocusRef}
       renderWrapper={(content) => (
-        <Panel position="top-right" className="code-inspector-panel">
+        <Panel
+          position="top-right"
+          className={`code-inspector-panel ${isRightRailDocked ? "is-right-rail-docked" : "is-right-rail-stacked"}`}
+        >
           {content}
         </Panel>
       )}
@@ -478,6 +484,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                     const isSelectedEdge =
                       selectedElement?.type === "edge" && selectedElement.id === edgeId;
                     const lineLabel = edge.call_line ? ` at line ${edge.call_line}` : "";
+                    const visibleEdgeLabel = edge.call_line ? `L${edge.call_line}` : "Edge";
                     return (
                       <div
                         key={edgeId}
@@ -541,12 +548,12 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectEdge(edgeId)}
-                              aria-label={`Inspect ${edge.relation_type} edge from ${node.name} to ${targetNode.name}${lineLabel}`}
+                              aria-label={`${visibleEdgeLabel}: Inspect ${edge.relation_type} edge from ${node.name} to ${targetNode.name}`}
                               aria-pressed={isSelectedEdge}
                               className={`drawer-edge-btn${isSelectedEdge ? " is-active" : ""}`}
                               title={`Inspect ${edge.relation_type} call site${lineLabel}`}
                             >
-                              {edge.call_line ? `L${edge.call_line}` : "Edge"}
+                              {visibleEdgeLabel}
                             </button>
                           )}
                           <button
@@ -554,6 +561,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                             onClick={() => {
                               if (onFocusNode) onFocusNode(node.id);
                             }}
+                            aria-label={isRevealed ? `Focus ${node.name}` : `+ Reveal ${node.name}`}
                             style={{
                               minWidth: "var(--target-min-size)",
                               minHeight: "var(--target-min-size)",
@@ -622,6 +630,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                     const isSelectedEdge =
                       selectedElement?.type === "edge" && selectedElement.id === edgeId;
                     const lineLabel = edge.call_line ? ` at line ${edge.call_line}` : "";
+                    const visibleEdgeLabel = edge.call_line ? `L${edge.call_line}` : "Edge";
                     return (
                       <div
                         key={edgeId}
@@ -685,12 +694,12 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectEdge(edgeId)}
-                              aria-label={`Inspect ${edge.relation_type} edge from ${targetNode.name} to ${node.name}${lineLabel}`}
+                              aria-label={`${visibleEdgeLabel}: Inspect ${edge.relation_type} edge from ${targetNode.name} to ${node.name}`}
                               aria-pressed={isSelectedEdge}
                               className={`drawer-edge-btn${isSelectedEdge ? " is-active" : ""}`}
                               title={`Inspect ${edge.relation_type} call site${lineLabel}`}
                             >
-                              {edge.call_line ? `L${edge.call_line}` : "Edge"}
+                              {visibleEdgeLabel}
                             </button>
                           )}
                           <button
@@ -698,6 +707,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                             onClick={() => {
                               if (onFocusNode) onFocusNode(node.id);
                             }}
+                            aria-label={isRevealed ? `Focus ${node.name}` : `+ Reveal ${node.name}`}
                             style={{
                               minWidth: "var(--target-min-size)",
                               minHeight: "var(--target-min-size)",
@@ -754,6 +764,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
               padding: "10px",
               overflowY: "auto",
               overflowX: "auto",
+              scrollPaddingTop: "12px",
+              scrollPaddingBottom: "12px",
               fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
               fontSize: "0.71875rem",
               lineHeight: 1.5,

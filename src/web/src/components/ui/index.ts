@@ -7,6 +7,14 @@ export {
   getTabPanelElementId,
   type TabItem,
 } from "./AccessibleTabs";
+export {
+  ApprovalComposer,
+  type ApprovalComposerProps,
+  type ApprovalComposerSubmit,
+  type ApprovalDispositionOption,
+  QUALITY_DISPOSITION_OPTIONS,
+  SECURITY_DISPOSITION_OPTIONS,
+} from "./ApprovalComposer";
 export { AuthDialog, type AuthDialogProps } from "./AuthDialog";
 export {
   Disclosure,
@@ -25,6 +33,7 @@ export { IconButton, type IconButtonProps } from "./IconButton";
 export { LabeledField, type LabeledFieldProps } from "./LabeledField";
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
 export { SearchInput, type SearchInputProps } from "./SearchInput";
+export { SkipLink, type SkipLinkProps } from "./SkipLink";
 export {
   StatusBadge,
   type StatusBadgeProps,
