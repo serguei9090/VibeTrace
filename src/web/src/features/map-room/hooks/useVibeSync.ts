@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getWsAuthProtocols } from "../../../utils/apiAuth";
+import { getWsAuthProtocols, onAuthSuccess } from "../../../utils/apiAuth";
 import type { AgentFocusEvent } from "../types";
 
 export interface UseVibeSyncOptions {
@@ -54,8 +54,21 @@ export function useVibeSync({ wsUrl, onRefresh }: UseVibeSyncOptions) {
     };
 
     connectWS();
+    const unsubscribeAuth = onAuthSuccess(() => {
+      if (isCancelled) return;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      retryCount = 0;
+      if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
+        connectWS();
+      }
+    });
+
     return () => {
       isCancelled = true;
+      unsubscribeAuth();
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
       }

@@ -7,6 +7,7 @@ export {
   getTabPanelElementId,
   type TabItem,
 } from "./AccessibleTabs";
+export { AuthDialog, type AuthDialogProps } from "./AuthDialog";
 export {
   Disclosure,
   type DisclosurePanelProps,
