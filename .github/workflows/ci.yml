@@ -221,3 +221,39 @@ jobs:
             src/web/playwright-report/
           if-no-files-found: ignore
           retention-days: 7
+
+  vscode-extension:
+    name: VS Code Extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-vscode-${{ hashFiles('extensions/vscode/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-vscode-
+
+      - name: Install VS Code extension dependencies
+        working-directory: extensions/vscode
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck VS Code extension
+        working-directory: extensions/vscode
+        run: bun run typecheck
+
+      - name: Build VS Code extension
+        working-directory: extensions/vscode
+        run: bun run build
+
+      - name: Run VS Code extension unit tests
+        working-directory: extensions/vscode
+        run: bun run test

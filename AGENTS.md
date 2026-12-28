@@ -6,7 +6,7 @@ This document lists the exact local verification commands enforced by `.github/w
 
 - **Python**: 3.11+ managed via [`uv`](https://docs.astral.sh/uv/)
 - **Rust**: stable toolchain (`cargo`, `rustfmt`, `clippy`) for the native `vibetrace-core` extension
-- **Bun**: used for `src/web` dependencies, builds, and Playwright E2E tests
+- **Bun**: used for `src/web` dependencies, builds, and Playwright E2E tests, as well as `extensions/vscode` dependencies, typechecking, bundling, and unit tests
 - **Biome**: pinned to `@biomejs/biome` `2.4.15` across `src/web/package.json`, `biome.json`, `lefthook.yml`, and `.github/workflows/ci.yml`
 
 ## Web & VS Code Extension Linting (Biome)
@@ -81,6 +81,22 @@ bun run test:e2e
 ```
 
 This executes all E2E suites in `src/web/e2e/` (`accessibility.spec.ts`, `map-room.spec.ts`, and `security-card.spec.ts`). Failure screenshots and reports are written to `src/web/test-results/` and `src/web/playwright-report/` (both gitignored).
+
+## VS Code Extension (`extensions/vscode`)
+
+These commands mirror the `vscode-extension` job in `.github/workflows/ci.yml`:
+
+```bash
+cd extensions/vscode
+bun install --frozen-lockfile
+bun run typecheck
+bun run build
+bun run test
+```
+
+- `bun run typecheck` runs `tsc --noEmit`
+- `bun run build` bundles the extension via `bun run esbuild.config.mjs`
+- `bun run test` runs the unit test suite (`bun test --preload ./src/test/suite/vscode_shim.ts`)
 
 ## Linting, Formatting, and Backend Tests
 
