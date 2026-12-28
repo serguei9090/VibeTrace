@@ -492,8 +492,8 @@ body {
 
 .vibe-floating-alert-lane {
   position: absolute;
-  top: 86px;
-  left: 500px;
+  top: 12px;
+  left: 616px;
   right: 196px;
   display: flex;
   justify-content: center;
@@ -501,7 +501,7 @@ body {
 }
 
 .vibe-floating-alert-lane.is-sidebar-open {
-  top: 164px;
+  top: 108px;
   left: 344px;
   right: 196px;
 }
@@ -509,7 +509,7 @@ body {
 @media (max-width: 1180px) {
   .vibe-floating-alert-lane,
   .vibe-floating-alert-lane.is-sidebar-open {
-    top: 164px;
+    top: 108px;
     left: 16px;
     right: 16px;
   }
