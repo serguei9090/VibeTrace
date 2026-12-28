@@ -484,14 +484,14 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
           style={{
             display: "flex",
             alignItems: "center",
-            gap: "3px",
+            gap: "4px",
             background: "rgba(15, 23, 42, 0.75)",
             border: "1px solid rgba(255, 255, 255, 0.08)",
             borderRadius: "6px",
             padding: "2px 6px",
             fontSize: "11px",
-            overflow: "hidden",
-            flexShrink: 1,
+            overflowX: "auto",
+            flexShrink: 0,
             maxWidth: "360px",
           }}
         >
@@ -500,19 +500,27 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
             return (
               <React.Fragment key={crumb.id}>
                 {idx > 0 && (
-                  <ChevronRight size={11} color="rgba(255, 255, 255, 0.3)" aria-hidden="true" />
+                  <ChevronRight
+                    size={11}
+                    color="rgba(255, 255, 255, 0.3)"
+                    style={{ flexShrink: 0 }}
+                    aria-hidden="true"
+                  />
                 )}
                 <button
                   type="button"
                   onClick={() => onFocusNode?.(crumb.id)}
                   style={{
+                    minWidth: "var(--target-min-size)",
+                    minHeight: "var(--target-min-size)",
+                    flexShrink: 0,
                     background: isLast ? "rgba(99, 102, 241, 0.22)" : "transparent",
                     border: isLast ? "1px solid rgba(99, 102, 241, 0.4)" : "none",
                     color: isLast ? "#c7d2fe" : "#94a3b8",
                     borderRadius: "4px",
-                    padding: "2px 5px",
+                    padding: "2px 6px",
                     cursor: "pointer",
-                    display: "flex",
+                    display: "inline-flex",
                     alignItems: "center",
                     gap: "4px",
                     fontSize: "10.5px",
@@ -604,14 +612,17 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                   onClick={onResetTrace}
                   icon={<X size={12} />}
                   style={{
+                    minWidth: "var(--target-min-size)",
+                    minHeight: "var(--target-min-size)",
                     background: "rgba(255, 255, 255, 0.1)",
                     border: "none",
                     borderRadius: "var(--radius-sm)",
                     color: "#fff",
                     cursor: "pointer",
-                    padding: "2px 4px",
-                    display: "flex",
+                    padding: "4px",
+                    display: "inline-flex",
                     alignItems: "center",
+                    justifyContent: "center",
                     marginLeft: 4,
                   }}
                 />

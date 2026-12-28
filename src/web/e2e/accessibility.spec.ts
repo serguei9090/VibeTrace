@@ -985,10 +985,32 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
 });
 
 async function expectNoColorContrastViolations(page: Page, contextLabel: string) {
-  const results = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
+  const results = await new AxeBuilder({ page })
+    .withRules(["color-contrast", "target-size"])
+    .analyze();
   expect(
     results.violations,
-    `Expected zero color-contrast violations in ${contextLabel}, found:\n${JSON.stringify(
+    `Expected zero color-contrast/target-size violations in ${contextLabel}, found:\n${JSON.stringify(
+      results.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        nodes: v.nodes.map((n) => ({
+          target: n.target,
+          html: n.html,
+          failureSummary: n.failureSummary,
+        })),
+      })),
+      null,
+      2
+    )}`
+  ).toEqual([]);
+}
+
+async function expectNoTargetSizeViolations(page: Page, contextLabel: string) {
+  const results = await new AxeBuilder({ page }).withRules(["target-size"]).analyze();
+  expect(
+    results.violations,
+    `Expected zero target-size violations in ${contextLabel}, found:\n${JSON.stringify(
       results.violations.map((v) => ({
         id: v.id,
         impact: v.impact,
@@ -1155,6 +1177,121 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
     await page.reload();
     await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
     await expectNoColorContrastViolations(page, "StatusOverlays Error Banner");
+  });
+
+  test("enforces 24x24px minimum target sizes and zero axe-core target-size violations across all 5 views", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await mockAuditFindings(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
+
+    // 1. Map Room + SearchInput clear button non-overlap + TreeSidebar open
+    const symbolSearch = page.getByLabel("Search symbols");
+    await symbolSearch.fill("App");
+    const clearSymbolSearch = page.getByRole("button", { name: "Clear symbol search" });
+    await expect(clearSymbolSearch).toBeVisible();
+    const searchInputBox = await symbolSearch.boundingBox();
+    const clearBtnBox = await clearSymbolSearch.boundingBox();
+    expect(searchInputBox).not.toBeNull();
+    expect(clearBtnBox).not.toBeNull();
+    expect(clearBtnBox?.width ?? 0).toBeGreaterThanOrEqual(24);
+    expect(clearBtnBox?.height ?? 0).toBeGreaterThanOrEqual(24);
+    // Clear button must not overlap the text input bounding box
+    const overlapsHorizontally =
+      (clearBtnBox?.x ?? 0) < (searchInputBox?.x ?? 0) + (searchInputBox?.width ?? 0) &&
+      (clearBtnBox?.x ?? 0) + (clearBtnBox?.width ?? 0) > (searchInputBox?.x ?? 0);
+    expect(overlapsHorizontally).toBe(false);
+
+    // Open TreeSidebar if not already open
+    const treeToggle = page.getByRole("button", { name: /Code Hierarchy|Hierarchy/i }).first();
+    const hierarchySearch = page.getByLabel("Filter files or symbols");
+    if ((await hierarchySearch.count()) === 0 && (await treeToggle.count()) > 0) {
+      await treeToggle.click();
+    }
+    if ((await hierarchySearch.count()) > 0) {
+      await hierarchySearch.fill("App");
+      await expect(page.getByRole("button", { name: "Clear hierarchy filter" })).toBeVisible();
+      await expectNoTargetSizeViolations(page, "Map Room + TreeSidebar");
+      await page.getByRole("button", { name: "Clear hierarchy filter" }).click();
+    } else {
+      await expectNoTargetSizeViolations(page, "Map Room");
+    }
+    await clearSymbolSearch.click();
+
+    // 2. Filter Panel expanded (disclosure buttons + checkbox label rows >= 24px)
+    const filterToggle = page.getByRole("button", { name: /Layout & Filters/i });
+    await expect(filterToggle).toBeVisible();
+    await filterToggle.click();
+    await expect(page.getByRole("button", { name: /Symbols \(/i })).toBeVisible();
+    await expectNoTargetSizeViolations(page, "Filter Panel");
+
+    const filterCheckboxLabels = page
+      .locator("label")
+      .filter({ has: page.locator('input[type="checkbox"]') });
+    const labelCount = await filterCheckboxLabels.count();
+    expect(labelCount).toBeGreaterThan(0);
+    for (let i = 0; i < labelCount; i++) {
+      const box = await filterCheckboxLabels.nth(i).boundingBox();
+      if (box && box.width > 0 && box.height > 0) {
+        expect(box.height, `Checkbox label #${i} should be >= 24px tall`).toBeGreaterThanOrEqual(
+          24
+        );
+      }
+    }
+
+    // Collapse Filter Panel before opening Code Inspector
+    const hideFilterBtn = page.getByRole("button", { name: "Hide", exact: true });
+    if ((await hideFilterBtn.count()) > 0) {
+      await hideFilterBtn.click();
+    }
+
+    // 3. Code Inspector Drawer open with connections
+    const inspectBtn = page.getByRole("button", { name: /^Inspect /i }).first();
+    if ((await inspectBtn.count()) > 0) {
+      const inspectSize = await inspectBtn.evaluate((el) => {
+        const htmlEl = el as HTMLElement;
+        return { width: htmlEl.offsetWidth, height: htmlEl.offsetHeight };
+      });
+      expect(inspectSize.width).toBeGreaterThanOrEqual(24);
+      expect(inspectSize.height).toBeGreaterThanOrEqual(24);
+      await inspectBtn.click();
+    } else {
+      await page.getByRole("button", { name: /GPU Turbo/i }).click();
+      const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+      await navigatorBtn.focus();
+      await page.keyboard.press("Enter");
+    }
+    const closeInspectorBtn = page.getByRole("button", { name: "Close code inspector" });
+    await expect(closeInspectorBtn).toBeVisible();
+    const closeInspectorBox = await closeInspectorBtn.boundingBox();
+    expect(closeInspectorBox?.width ?? 0).toBeGreaterThanOrEqual(24);
+    expect(closeInspectorBox?.height ?? 0).toBeGreaterThanOrEqual(24);
+    await expectNoTargetSizeViolations(page, "Code Inspector Drawer");
+    await closeInspectorBtn.click();
+
+    // 4. Dashboard / Quality Gate workspace
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Unified AI Quality Gate" })
+    ).toBeVisible();
+    const triageSearch = page.getByLabel("Filter symbols or files");
+    if ((await triageSearch.count()) > 0) {
+      await triageSearch.fill("App");
+      await expect(page.getByRole("button", { name: "Clear triage filter" })).toBeVisible();
+    }
+    await expectNoTargetSizeViolations(page, "Dashboard (Quality Gate)");
+
+    // 5. Docs Workspace with SearchInput clear button + DocChunkCard
+    await page.getByRole("tab", { name: "Docs" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    const docsSearch = page.getByLabel("Search documentation");
+    await docsSearch.fill("architecture");
+    await expect(page.getByRole("button", { name: "Clear documentation search" })).toBeVisible();
+    await expectNoTargetSizeViolations(page, "Docs Workspace");
   });
 
   test("renders visible 2px :focus-visible outlines via Tab in standard and forced-colors modes", async ({

@@ -31,6 +31,7 @@
   --glow-indigo: rgba(99, 102, 241, 0.3);
 
   /* Unified UI System Tokens */
+  --target-min-size: 24px;
   --control-height: 36px;
   --control-height-sm: 28px;
   --radius-sm: 6px;
@@ -328,6 +329,15 @@ body {
   border-radius: var(--radius-sm);
 }
 
+/* Accessible IconButton Primitive Minimum Target (WCAG 2.2 SC 2.5.8 / C42) */
+.vibe-icon-btn {
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* Segmented Control Standard */
 .vibe-segmented-control {
   display: flex;
@@ -454,6 +464,8 @@ body {
 }
 
 .node-inspect-btn {
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
   background: rgba(16, 185, 129, 0.16);
   border: 1px solid rgba(16, 185, 129, 0.4);
   border-radius: 4px;
@@ -463,6 +475,7 @@ body {
   padding: 2px 6px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   cursor: pointer;
   transition:
@@ -480,6 +493,11 @@ body {
 }
 
 .drawer-edge-btn {
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(16, 185, 129, 0.14);
   border: 1px solid rgba(16, 185, 129, 0.35);
   color: #6ee7b7;
@@ -503,6 +521,11 @@ body {
 }
 
 .drawer-connection-toggle-btn {
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   align-self: flex-start;
   background: transparent;
   border: 1px solid var(--border-control);
@@ -522,6 +545,8 @@ body {
 }
 
 .node-expand-pill {
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
   background: rgba(99, 102, 241, 0.18);
   border: 1px solid rgba(99, 102, 241, 0.35);
   border-radius: 4px;
@@ -531,6 +556,7 @@ body {
   padding: 2px 6px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   cursor: pointer;
   transition:
@@ -593,6 +619,7 @@ body {
 
 .tree-dir-header {
   width: 100%;
+  min-height: var(--target-min-size);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -638,6 +665,8 @@ body {
 
 .tree-file-header {
   width: 100%;
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -698,9 +727,11 @@ body {
 .symbol-info,
 .symbol-info-btn {
   flex: 1;
-  min-width: 0;
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
   display: flex;
   flex-direction: column;
+  justify-content: center;
   background: transparent;
   border: none;
   padding: 0;
@@ -725,14 +756,16 @@ body {
 .symbol-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .tree-action-btn {
+  min-width: var(--target-min-size);
+  min-height: var(--target-min-size);
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 3px;
+  padding: 4px;
   border-radius: 4px;
   display: flex;
   align-items: center;

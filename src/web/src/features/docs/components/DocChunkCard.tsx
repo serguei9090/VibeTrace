@@ -77,13 +77,16 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
               onClick={toggle}
               icon={open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
               style={{
+                minWidth: "var(--target-min-size)",
+                minHeight: "var(--target-min-size)",
                 background: "transparent",
                 border: "none",
                 color: "var(--text-dim)",
                 cursor: "pointer",
-                display: "flex",
+                display: "inline-flex",
                 alignItems: "center",
-                padding: "2px",
+                justifyContent: "center",
+                padding: "4px",
               }}
             />
           </div>

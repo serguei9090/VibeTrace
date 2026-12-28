@@ -199,6 +199,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                           <button
                             {...layoutTrigger}
                             style={{
+                              minWidth: "var(--target-min-size)",
+                              minHeight: "var(--target-min-size)",
                               background: "none",
                               border: "none",
                               padding: 0,
@@ -294,6 +296,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                         <button
                           {...symbolsTrigger}
                           style={{
+                            minWidth: "var(--target-min-size)",
+                            minHeight: "var(--target-min-size)",
                             background: "none",
                             border: "none",
                             padding: 0,
@@ -329,6 +333,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                               <label
                                 key={kind}
                                 style={{
+                                  minHeight: "var(--target-min-size)",
                                   display: "flex",
                                   alignItems: "center",
                                   gap: 6,
@@ -373,6 +378,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                         <button
                           {...connectionsTrigger}
                           style={{
+                            minWidth: "var(--target-min-size)",
+                            minHeight: "var(--target-min-size)",
                             background: "none",
                             border: "none",
                             padding: 0,
@@ -408,6 +415,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                               <label
                                 key={rel.id}
                                 style={{
+                                  minHeight: "var(--target-min-size)",
                                   display: "flex",
                                   alignItems: "center",
                                   gap: 6,
@@ -466,6 +474,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                   >
                     <label
                       style={{
+                        minHeight: "var(--target-min-size)",
                         display: "flex",
                         alignItems: "center",
                         gap: 6,
@@ -482,6 +491,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                     </label>
                     <label
                       style={{
+                        minHeight: "var(--target-min-size)",
                         display: "flex",
                         alignItems: "center",
                         gap: 6,
