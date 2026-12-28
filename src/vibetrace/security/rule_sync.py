@@ -92,6 +92,32 @@ class DeclarativeRule:
     negative_pattern: str = ""
     patterns_not: tuple[str, ...] = field(default_factory=tuple)
     pattern_inside: str = ""
+    _compiled_pattern: re.Pattern[str] = field(init=False, repr=False, compare=False)
+    _compiled_negative_pattern: re.Pattern[str] | None = field(
+        init=False, repr=False, compare=False
+    )
+    _compiled_patterns_not: tuple[re.Pattern[str], ...] = field(
+        init=False, repr=False, compare=False
+    )
+    _compiled_pattern_inside: re.Pattern[str] | None = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_compiled_pattern", re.compile(self.pattern))
+        object.__setattr__(
+            self,
+            "_compiled_negative_pattern",
+            re.compile(self.negative_pattern) if self.negative_pattern else None,
+        )
+        object.__setattr__(
+            self,
+            "_compiled_patterns_not",
+            tuple(re.compile(p) for p in self.patterns_not),
+        )
+        object.__setattr__(
+            self,
+            "_compiled_pattern_inside",
+            re.compile(self.pattern_inside) if self.pattern_inside else None,
+        )
 
 
 def compile_semgrep_pattern(semgrep_pat: str) -> str:
@@ -454,19 +480,22 @@ BUILTIN_DECLARATIVE_RULES: list[DeclarativeRule] = [
 ]
 
 
-def _is_enclosed_by(lines: list[str], line_idx: int, pattern: str) -> bool:
+def _is_enclosed_by(lines: list[str], line_idx: int, pattern: str | re.Pattern[str]) -> bool:
     """Checks if the line at line_idx (1-based) is enclosed by a scope matching pattern."""
-    if not pattern:
+    if not pattern or (isinstance(pattern, re.Pattern) and not pattern.pattern):
         return True
     curr_line = lines[line_idx - 1]
     curr_indent = len(curr_line) - len(curr_line.lstrip())
+    if curr_indent == 0:
+        return False
+    compiled = re.compile(pattern) if isinstance(pattern, str) else pattern
     for prev_idx in range(line_idx - 2, -1, -1):
         prev = lines[prev_idx]
         if not prev.strip():
             continue
         p_indent = len(prev) - len(prev.lstrip())
         if p_indent < curr_indent:
-            if re.search(pattern, prev):
+            if compiled.search(prev):
                 return True
             curr_indent = p_indent
             if curr_indent == 0:
@@ -995,19 +1024,23 @@ class RuleCatalogManager:
                 if ext not in langs:
                     langs.append(ext)
 
-        return DeclarativeRule(
-            id=rid,
-            cwe_id=cwe,
-            severity=sev,
-            title=str(data.get("title", f"{cwe} Security Rule ({rid})")),
-            message=str(data.get("message", "Security policy violation detected.")),
-            pattern=pat,
-            languages=tuple(langs),
-            compliant_snippet=str(data.get("compliant_snippet") or data.get("fix") or ""),
-            negative_pattern=neg_pat,
-            patterns_not=tuple(patterns_not),
-            pattern_inside=pattern_inside,
-        )
+        try:
+            return DeclarativeRule(
+                id=rid,
+                cwe_id=cwe,
+                severity=sev,
+                title=str(data.get("title", f"{cwe} Security Rule ({rid})")),
+                message=str(data.get("message", "Security policy violation detected.")),
+                pattern=pat,
+                languages=tuple(langs),
+                compliant_snippet=str(data.get("compliant_snippet") or data.get("fix") or ""),
+                negative_pattern=neg_pat,
+                patterns_not=tuple(patterns_not),
+                pattern_inside=pattern_inside,
+            )
+        except re.error as exc:
+            logger.warning("Skipping rule %s with invalid regex: %s", rid, exc)
+            return None
 
     @classmethod
     def scan_file_with_rules(
@@ -1054,15 +1087,15 @@ class RuleCatalogManager:
             ):
                 continue
             for rule in applicable:
-                if rule.pattern_inside and not _is_enclosed_by(
-                    lines, line_idx, rule.pattern_inside
+                if not rule._compiled_pattern.search(line):
+                    continue
+                if rule._compiled_negative_pattern and rule._compiled_negative_pattern.search(line):
+                    continue
+                if any(pn.search(line) for pn in rule._compiled_patterns_not):
+                    continue
+                if rule._compiled_pattern_inside and not _is_enclosed_by(
+                    lines, line_idx, rule._compiled_pattern_inside
                 ):
-                    continue
-                if not re.search(rule.pattern, line):
-                    continue
-                if rule.negative_pattern and re.search(rule.negative_pattern, line):
-                    continue
-                if any(re.search(pn, line) for pn in rule.patterns_not):
                     continue
                 nosec = _NOSEC_RE.search(line)
                 if nosec and not (nosec.group(1) or nosec.group(2)):
