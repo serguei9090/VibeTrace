@@ -503,24 +503,24 @@ body {
 
 .vibe-floating-alert-lane {
   position: absolute;
-  top: 86px;
-  left: 500px;
-  right: 196px;
+  top: 12px;
+  left: 616px;
+  right: calc(196px + var(--map-right-inset, 0px));
   display: flex;
   justify-content: center;
   pointer-events: none;
 }
 
 .vibe-floating-alert-lane.is-sidebar-open {
-  top: 164px;
-  left: 344px;
-  right: 196px;
+  top: 96px;
+  left: calc(16px + var(--map-left-inset, 332px));
+  right: calc(196px + var(--map-right-inset, 0px));
 }
 
 @media (max-width: 1180px) {
   .vibe-floating-alert-lane,
   .vibe-floating-alert-lane.is-sidebar-open {
-    top: 164px;
+    top: 96px;
     left: 16px;
     right: 16px;
   }

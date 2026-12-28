@@ -233,7 +233,7 @@ test.describe("Dedicated overlay layer, centered recovery cards, and ErrorBounda
     await expect(page.locator(".vibe-node").first()).toBeVisible({ timeout: 10000 });
   });
 
-  test("non-fatal refresh error over populated graph shows dismissible floating alert bar at top: 86px with zero overlap at 1280x800", async ({
+  test("non-fatal refresh error over populated graph shows dismissible floating alert bar below header with zero overlap at 1280x800", async ({
     page,
   }) => {
     await mockAuxiliaryApis(page);
@@ -277,9 +277,11 @@ test.describe("Dedicated overlay layer, centered recovery cards, and ErrorBounda
     expect(filterBtnBox).not.toBeNull();
     expect(alertBox).not.toBeNull();
 
-    // Clears .vibe-header at top: 86px and does not overlap TracePathBar or Layout & Filters
-    expect(alertBox!.y).toBeGreaterThanOrEqual(84);
-    expect(alertBox!.y).toBeLessThanOrEqual(90);
+    const headerBottom = headerBox!.y + headerBox!.height;
+
+    // Clears flow-positioned .vibe-header at top: 12px inside <main> and does not overlap TracePathBar or Layout & Filters
+    expect(alertBox!.y).toBeGreaterThanOrEqual(headerBottom + 8);
+    expect(alertBox!.y).toBeLessThanOrEqual(headerBottom + 20);
     expect(rectsOverlap(headerBox!, alertBox!)).toBe(false);
     expect(rectsOverlap(traceBarBox!, alertBox!)).toBe(false);
     expect(rectsOverlap(filterBtnBox!, alertBox!)).toBe(false);
