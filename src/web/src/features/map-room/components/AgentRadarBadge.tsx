@@ -58,7 +58,9 @@ export const AgentRadarBadge: React.FC<AgentRadarBadgeProps> = ({
   }, [followAgent, lastAgentEvent]);
 
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+    <div
+      style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, maxWidth: "100%" }}
+    >
       <ToggleButton
         pressed={followAgent}
         onClick={() => onToggleFollow(!followAgent)}
@@ -76,19 +78,17 @@ export const AgentRadarBadge: React.FC<AgentRadarBadgeProps> = ({
         style={
           displayedSummary
             ? {
-                fontSize: "11px",
+                fontSize: "0.6875rem",
                 color: "#6ee7b7",
                 background: "rgba(16, 185, 129, 0.1)",
                 border: "1px solid rgba(16, 185, 129, 0.3)",
-                padding: "0 8px",
-                height: "var(--control-height)",
+                padding: "0.25rem 0.5rem",
+                minHeight: "var(--control-height)",
                 display: "inline-flex",
                 alignItems: "center",
                 borderRadius: "var(--radius-md)",
-                maxWidth: 220,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
+                maxWidth: "min(220px, 100%)",
+                overflowWrap: "anywhere",
               }
             : undefined
         }

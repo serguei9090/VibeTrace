@@ -106,6 +106,9 @@ export function SearchInput({
                 color: "var(--text-dim)",
                 cursor: "pointer",
                 padding: 4,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
                 ...clearButtonStyle,
               }}
             />

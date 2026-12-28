@@ -23,14 +23,37 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
         gap: "10px",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <span style={{ fontSize: "14px", fontWeight: 700, color: "var(--text-main)" }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: "8px",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "8px",
+            minWidth: 0,
+          }}
+        >
+          <span
+            style={{
+              fontSize: "0.875rem",
+              fontWeight: 700,
+              color: "var(--text-main)",
+              overflowWrap: "anywhere",
+            }}
+          >
             {catalog.name}
           </span>
           <span
             style={{
-              fontSize: "10px",
+              fontSize: "0.625rem",
               fontWeight: 700,
               padding: "2px 6px",
               borderRadius: "4px",
@@ -57,17 +80,25 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
             color: "#a5b4fc",
             padding: "4px 8px",
             borderRadius: "5px",
-            fontSize: "11px",
+            fontSize: "0.6875rem",
             fontWeight: 600,
             cursor: indexing ? "not-allowed" : "pointer",
           }}
         >
-          <RefreshCw size={12} className={indexing ? "spin" : ""} />
+          <RefreshCw size={12} className={indexing ? "spin" : ""} aria-hidden="true" />
           {indexing ? "Indexing..." : "Re-Index"}
         </button>
       </div>
 
-      <div style={{ display: "flex", gap: "16px", fontSize: "12px", color: "var(--text-dim)" }}>
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "16px",
+          fontSize: "0.75rem",
+          color: "var(--text-dim)",
+        }}
+      >
         <span>
           <strong style={{ color: "var(--text-main)" }}>{catalog.doc_count}</strong> files
         </span>
@@ -76,7 +107,7 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
         </span>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 }}>
         {catalog.paths.map((p) => (
           <div
             key={p}
@@ -84,13 +115,19 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
               display: "flex",
               alignItems: "center",
               gap: "6px",
-              fontSize: "11px",
+              fontSize: "0.6875rem",
               color: "var(--text-muted)",
+              minWidth: 0,
             }}
           >
-            <Folder size={12} color="#6366f1" />
+            <Folder size={12} color="#6366f1" aria-hidden="true" style={{ flexShrink: 0 }} />
             <code
-              style={{ background: "rgba(0,0,0,0.3)", padding: "1px 4px", borderRadius: "3px" }}
+              style={{
+                background: "rgba(0,0,0,0.3)",
+                padding: "1px 4px",
+                borderRadius: "3px",
+                overflowWrap: "anywhere",
+              }}
             >
               {p}
             </code>

@@ -95,6 +95,10 @@ export interface DrawerPanelProps {
   closeButtonClassName?: string;
   /** Optional inline styles for the close IconButton. */
   closeButtonStyle?: React.CSSProperties;
+  /** Optional responsive width token (sets --drawer-width CSS custom property). */
+  width?: string;
+  /** Optional responsive max-width token (sets --drawer-max-width CSS custom property). */
+  maxWidth?: string;
   /** Optional className for the drawer container. */
   className?: string;
   /** Optional inline styles for the drawer container. */
@@ -134,6 +138,8 @@ export function DrawerPanel({
   closeIcon,
   closeButtonClassName,
   closeButtonStyle,
+  width,
+  maxWidth,
   className,
   style,
   headerClassName,
@@ -182,6 +188,14 @@ export function DrawerPanel({
   }
 
   const containerClasses = className ? `vibe-drawer-panel ${className}` : "vibe-drawer-panel";
+  const drawerTokenStyle: React.CSSProperties & {
+    "--drawer-width"?: string;
+    "--drawer-max-width"?: string;
+  } = {
+    ...(width ? { "--drawer-width": width } : {}),
+    ...(maxWidth ? { "--drawer-max-width": maxWidth } : {}),
+    ...style,
+  };
 
   const headerContent = (
     <div
@@ -190,13 +204,26 @@ export function DrawerPanel({
         display: "flex",
         justifyContent: "space-between",
         alignItems: subtitle ? "flex-start" : "center",
+        gap: 8,
+        minWidth: 0,
         ...headerStyle,
       }}
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: subtitle ? 6 : 8 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: 1 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: subtitle ? 6 : 8,
+            minWidth: 0,
+          }}
+        >
           {titleIcon && (
-            <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center" }}>
+            <span
+              aria-hidden="true"
+              style={{ display: "inline-flex", alignItems: "center", flexShrink: 0 }}
+            >
               {titleIcon}
             </span>
           )}
@@ -205,9 +232,10 @@ export function DrawerPanel({
             className={titleClassName}
             style={{
               margin: 0,
-              fontSize: "13px",
+              fontSize: "0.8125rem",
               fontWeight: 600,
               letterSpacing: "-0.01em",
+              overflowWrap: "anywhere",
               ...titleStyle,
             }}
           >
@@ -221,7 +249,7 @@ export function DrawerPanel({
       <IconButton
         label={closeLabel}
         className={closeButtonClassName}
-        style={closeButtonStyle}
+        style={{ flexShrink: 0, ...closeButtonStyle }}
         onClick={onClose}
         icon={closeIcon ?? <X size={15} />}
       />
@@ -238,7 +266,7 @@ export function DrawerPanel({
         aria-labelledby={headingId}
         tabIndex={-1}
         className={containerClasses}
-        style={style}
+        style={drawerTokenStyle}
       >
         {headerContent}
         {children}
@@ -254,7 +282,7 @@ export function DrawerPanel({
         aria-labelledby={headingId}
         tabIndex={-1}
         className={containerClasses}
-        style={style}
+        style={drawerTokenStyle}
       >
         {headerContent}
         {children}

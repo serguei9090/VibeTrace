@@ -236,14 +236,17 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
         targetNode ? (
           <div
             style={{
-              fontSize: "11px",
+              fontSize: "0.6875rem",
               color: "var(--text-dim)",
               display: "flex",
               alignItems: "center",
+              flexWrap: "wrap",
               gap: 4,
+              minWidth: 0,
+              overflowWrap: "anywhere",
             }}
           >
-            <FileCode size={12} aria-hidden="true" />
+            <FileCode size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
             <span>
               {targetNode.file_path}:L{targetNode.start_line}-{targetNode.end_line}
             </span>
@@ -261,34 +264,18 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
         cursor: "pointer",
         padding: 4,
       }}
-      className="glass-panel"
-      style={{
-        width: "430px",
-        maxHeight: "calc(100vh - 120px)",
-        padding: "14px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-        overflow: "hidden",
-      }}
+      className="glass-panel code-inspector-drawer"
       fallbackFocusRef={fallbackFocusRef}
       renderWrapper={(content) => (
-        <Panel
-          position="top-right"
-          style={{
-            marginTop: "130px",
-            marginRight: "16px",
-            zIndex: 12,
-          }}
-        >
+        <Panel position="top-right" className="code-inspector-panel">
           {content}
         </Panel>
       )}
     >
       {targetNode && (
         <>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-            <div style={{ flex: 1 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+            <div style={{ flex: "1 1 160px", minWidth: 0 }}>
               <CallerGuardBadge
                 apiUrl={apiUrl}
                 symbolName={targetNode.name}
@@ -365,12 +352,20 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
               gap: "8px",
             }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                <Network size={13} color="#818cf8" />
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "6px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                <Network size={13} color="#818cf8" style={{ flexShrink: 0 }} />
                 <span
                   style={{
-                    fontSize: "11px",
+                    fontSize: "0.6875rem",
                     fontWeight: 700,
                     color: "#cbd5e1",
                     textTransform: "uppercase",
@@ -380,7 +375,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                   Connections ({incomingCallers.length} In · {outgoingCallees.length} Out)
                 </span>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "5px" }}>
                 {incomingCallers.length > 0 && onExpandCallers && (
                   <button
                     type="button"
@@ -748,16 +743,21 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
             </div>
           </div>
 
-          <div
+          <section
+            aria-label="Source code preview"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region requires keyboard focus access (WCAG 2.1.1)
+            tabIndex={0}
             style={{
               background: "#090a0f",
               border: "1px solid rgba(255,255,255,0.08)",
               borderRadius: 8,
               padding: "10px",
               overflowY: "auto",
+              overflowX: "auto",
               fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
-              fontSize: "11.5px",
+              fontSize: "0.71875rem",
               lineHeight: 1.5,
+              maxWidth: "100%",
             }}
           >
             <StatusRegion
@@ -797,7 +797,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                   </div>
                 );
               })}
-          </div>
+          </section>
         </>
       )}
     </DrawerPanel>

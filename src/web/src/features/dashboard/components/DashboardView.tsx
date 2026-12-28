@@ -244,29 +244,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       : cg?.coverage_source || "AST Call-Graph";
 
   return (
-    <main
-      aria-label="Unified AI Quality Gate Dashboard"
-      style={{
-        position: "absolute",
-        top: 86,
-        left: 16,
-        right: 16,
-        bottom: 16,
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-      }}
-    >
+    <main aria-label="Unified AI Quality Gate Dashboard" className="dashboard-main">
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "dashboard")}
         labelledBy={getTabElementId("workspace", "dashboard")}
-        style={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          gap: 14,
-          overflow: "hidden",
-        }}
+        className="dashboard-panel"
       >
         <StatusRegion
           politeness="assertive"
@@ -287,18 +269,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {actionError || null}
         </StatusRegion>
         {/* Top Control & Verdict Bar */}
-        <div
-          className="glass-panel"
-          style={{
-            padding: "14px 20px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 16,
-            flexWrap: "wrap",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div className="glass-panel dashboard-verdict-bar">
+          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
             {isInitialLoading ? (
               <div
                 style={{
@@ -332,19 +304,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <ShieldAlert size={18} color="#fb923c" aria-hidden="true" />
               </div>
             ) : report?.passed ? (
-              <ShieldCheck size={24} color="#34d399" aria-hidden="true" />
+              <ShieldCheck size={24} color="#34d399" aria-hidden="true" style={{ flexShrink: 0 }} />
             ) : (
-              <ShieldAlert size={24} color="#f97316" aria-hidden="true" />
+              <ShieldAlert size={24} color="#f97316" aria-hidden="true" style={{ flexShrink: 0 }} />
             )}
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                <h1 style={{ margin: 0, fontSize: "1rem", fontWeight: 700 }}>
                   Unified AI Quality Gate
                 </h1>
                 {isInitialLoading ? (
                   <span
                     style={{
-                      fontSize: 11,
+                      fontSize: "0.6875rem",
                       fontWeight: 700,
                       padding: "2px 8px",
                       borderRadius: 4,
@@ -393,7 +365,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   )
                 )}
               </div>
-              <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2 }}>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginTop: 2 }}>
                 Semgrep Community + Polyglot AST · Inter-Procedural Def-Use Taint · IaC Scanner ·
                 Gitleaks Entropy + DB-URI · Split Integrity · 80% Test Coverage Gate
               </div>
@@ -401,7 +373,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Scope & Refresh Controls */}
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="dashboard-verdict-controls">
             <ToggleGroup label="Quality Gate Scan Scope">
               <ToggleButton
                 pressed={scope === "changed"}
@@ -419,20 +391,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </ToggleButton>
             </ToggleGroup>
 
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 12,
-                cursor: "pointer",
-                padding: "0 10px",
-                height: 36,
-                borderRadius: 8,
-                background: "rgba(255,255,255,0.03)",
-                border: "1px solid var(--border-color)",
-              }}
-            >
+            <label className="dashboard-checkbox-label">
               <input
                 type="checkbox"
                 checked={checkDeps}
@@ -491,15 +450,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
 
         {/* 4 Executive KPI Cards */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(4, 1fr)",
-            gap: 14,
-          }}
-        >
+        <div className="dashboard-kpi-grid">
           {/* Card 1: Security, IaC & Git Secrets */}
-          <div className="glass-panel" style={{ padding: "14px 18px" }}>
+          <div className="glass-panel dashboard-kpi-card">
             <div
               style={{
                 display: "flex",
@@ -550,7 +503,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Card 2: Architectural Split Integrity */}
-          <div className="glass-panel" style={{ padding: "14px 18px" }}>
+          <div className="glass-panel dashboard-kpi-card">
             <div
               style={{
                 display: "flex",
@@ -599,7 +552,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Card 3: Test Coverage Quality Gate (80%) */}
-          <div className="glass-panel" style={{ padding: "14px 18px" }}>
+          <div className="glass-panel dashboard-kpi-card">
             <div
               style={{
                 display: "flex",
@@ -689,7 +642,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Card 4: Caller Guard & Blast Radius */}
-          <div className="glass-panel" style={{ padding: "14px 18px" }}>
+          <div className="glass-panel dashboard-kpi-card">
             <div
               style={{
                 display: "flex",

@@ -79,14 +79,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
 
   return (
     <>
-      <Panel
-        position="top-right"
-        style={{
-          marginTop: "88px",
-          marginRight: "16px",
-          zIndex: 10,
-        }}
-      >
+      <Panel position="top-right" className="filter-panel-container">
         <Disclosure
           open={!isCollapsed}
           onOpenChange={(open) => setIsCollapsed(!open)}
@@ -123,21 +116,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                   <ChevronLeft size={13} aria-hidden="true" style={{ opacity: 0.6 }} />
                 </button>
               ) : (
-                <div
-                  {...panelProps}
-                  className="glass-panel"
-                  style={{
-                    padding: "12px",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                    minWidth: "200px",
-                    maxWidth: "220px",
-                    maxHeight: "calc(100vh - 130px)",
-                    overflowY: "auto",
-                    boxShadow: "0 8px 32px rgba(0, 0, 0, 0.5)",
-                  }}
-                >
+                <div {...panelProps} className="glass-panel filter-panel-body">
                   {/* Header with Collapse Button */}
                   <div
                     style={{
@@ -520,14 +499,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       {/* Bottom Left Legend */}
       <Panel
         position="bottom-left"
-        className="glass-panel"
-        style={{
-          padding: "8px 12px",
-          marginBottom: 20,
-          marginLeft: isSidebarOpen ? 370 : 68,
-          transition: "margin-left 0.25s ease",
-          zIndex: 5,
-        }}
+        className={`glass-panel map-legend-panel ${isSidebarOpen ? "sidebar-open" : ""}`}
       >
         <div
           style={{

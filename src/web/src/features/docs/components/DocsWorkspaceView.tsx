@@ -134,38 +134,14 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
   };
 
   return (
-    <main
-      aria-label="Documentation RAG Workspace"
-      style={{
-        position: "absolute",
-        top: 86,
-        left: 16,
-        right: 16,
-        bottom: 16,
-        display: "flex",
-        overflow: "hidden",
-      }}
-    >
+    <main aria-label="Documentation RAG Workspace" className="docs-workspace-main">
       <AccessibleTabPanel
         id={getTabPanelElementId("workspace", "docs")}
         labelledBy={getTabElementId("workspace", "docs")}
-        style={{
-          flex: 1,
-          display: "grid",
-          gridTemplateColumns: "360px 1fr",
-          gap: 16,
-          overflow: "hidden",
-        }}
+        className="docs-workspace-grid"
       >
         {/* Left Pane: Catalogs & Sync Manager */}
-        <aside
-          className="glass-panel"
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            overflow: "hidden",
-          }}
-        >
+        <aside className="glass-panel docs-catalogs-pane">
           <div
             style={{
               padding: "16px 18px",
@@ -173,11 +149,13 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Layers size={17} color="#a855f7" />
-              <strong style={{ fontSize: 13.5 }}>RAG Catalogs ({catalogs.length})</strong>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <Layers size={17} color="#a855f7" aria-hidden="true" style={{ flexShrink: 0 }} />
+              <strong style={{ fontSize: "0.84375rem" }}>RAG Catalogs ({catalogs.length})</strong>
             </div>
             <button
               type="button"
@@ -185,7 +163,11 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               onClick={() => handleIndexCatalog()}
               disabled={indexingCatalog !== null}
             >
-              <RefreshCw size={12} className={indexingCatalog === "ALL" ? "spin" : ""} />
+              <RefreshCw
+                size={12}
+                className={indexingCatalog === "ALL" ? "spin" : ""}
+                aria-hidden="true"
+              />
               Sync All
             </button>
           </div>
@@ -193,11 +175,11 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
           <div
             style={{
               flex: 1,
-              overflowY: "auto",
               padding: 14,
               display: "flex",
               flexDirection: "column",
               gap: 10,
+              minWidth: 0,
             }}
           >
             <StatusRegion
@@ -205,7 +187,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               visuallyHidden={!loadingCatalogs}
               style={
                 loadingCatalogs
-                  ? { fontSize: 12, color: "var(--text-dim)", textAlign: "center" }
+                  ? { fontSize: "0.75rem", color: "var(--text-dim)", textAlign: "center" }
                   : undefined
               }
             >
@@ -223,28 +205,11 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
         </aside>
 
         {/* Right Pane: Semantic Search & Full-Width Chunk Reader */}
-        <section
-          className="glass-panel"
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            overflow: "hidden",
-          }}
-        >
-          <form
-            onSubmit={handleSearch}
-            style={{
-              padding: "14px 18px",
-              borderBottom: "1px solid var(--border-color)",
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              background: "rgba(0, 0, 0, 0.2)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <BookOpen size={18} color="#6366f1" aria-hidden="true" />
-              <h1 style={{ margin: 0, fontSize: 14, fontWeight: 700, whiteSpace: "nowrap" }}>
+        <section className="glass-panel docs-search-pane">
+          <form onSubmit={handleSearch} className="docs-search-form">
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <BookOpen size={18} color="#6366f1" aria-hidden="true" style={{ flexShrink: 0 }} />
+              <h1 style={{ margin: 0, fontSize: "0.875rem", fontWeight: 700 }}>
                 Documentation RAG
               </h1>
             </div>
@@ -257,7 +222,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               onChange={setSearchQuery}
               iconSize={15}
               iconStyle={{ left: 12 }}
-              containerStyle={{ flex: 1 }}
+              containerClassName="docs-search-input"
               inputStyle={{ maxWidth: "none" }}
             />
 
@@ -282,22 +247,12 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               className="vibe-btn vibe-btn-primary"
               disabled={searching || !searchQuery.trim()}
             >
-              <Search size={14} />
+              <Search size={14} aria-hidden="true" />
               {searching ? "Searching..." : "Search"}
             </button>
           </form>
 
-          <div
-            style={{
-              flex: 1,
-              overflowY: "auto",
-              padding: 18,
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(420px, 1fr))",
-              gap: 14,
-              alignContent: "start",
-            }}
-          >
+          <div className="docs-chunks-grid">
             {searchResults.map((chunk) => (
               <DocChunkCard key={chunk.id} chunk={chunk} />
             ))}

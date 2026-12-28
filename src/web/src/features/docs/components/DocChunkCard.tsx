@@ -95,12 +95,15 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
             style={{
               display: "flex",
               alignItems: "center",
+              flexWrap: "wrap",
               gap: "6px",
-              fontSize: "12px",
+              fontSize: "0.75rem",
               color: "#93c5fd",
+              minWidth: 0,
+              overflowWrap: "anywhere",
             }}
           >
-            <FileText size={14} color="#60a5fa" aria-hidden="true" />
+            <FileText size={14} color="#60a5fa" aria-hidden="true" style={{ flexShrink: 0 }} />
             <span style={{ fontWeight: 600 }}>{chunk?.file_path || "Unknown document"}</span>
             <span style={{ color: "var(--text-muted)" }}>
               (L{chunk?.start_line ?? 0}-L{chunk?.end_line ?? 0})
@@ -112,18 +115,24 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
               style={{
                 display: "flex",
                 alignItems: "center",
+                flexWrap: "wrap",
                 gap: "6px",
-                fontSize: "11px",
+                fontSize: "0.6875rem",
                 color: "#a5b4fc",
+                minWidth: 0,
+                overflowWrap: "anywhere",
               }}
             >
-              <Layers size={13} color="#818cf8" aria-hidden="true" />
+              <Layers size={13} color="#818cf8" aria-hidden="true" style={{ flexShrink: 0 }} />
               <span style={{ fontStyle: "italic" }}>{chunk.heading_path}</span>
             </div>
           )}
 
-          <div
+          <section
             {...panelProps}
+            aria-label={`Content for ${docLabel}`}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable documentation excerpt requires keyboard focus access (WCAG 2.1.1)
+            tabIndex={0}
             style={{
               fontSize: "12px",
               color: "var(--text-dim)",
@@ -133,6 +142,7 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
               borderRadius: "6px",
               border: "1px solid rgba(255, 255, 255, 0.04)",
               whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
               fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
               maxHeight: open ? "400px" : "100px",
               overflowY: "auto",
@@ -141,7 +151,7 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk }) => {
             {open
               ? chunk.content
               : `${chunk.content.slice(0, 260)}${chunk.content.length > 260 ? "..." : ""}`}
-          </div>
+          </section>
         </div>
       )}
     </Disclosure>
