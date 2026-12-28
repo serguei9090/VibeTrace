@@ -249,13 +249,17 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     const handleWindowKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        const wasTooltipHovered = isTooltipHoveredRef.current;
         isTooltipHoveredRef.current = false;
         setDismissedNodeId(displayedNode.id);
+        if (wasTooltipHovered && hoveredNode !== null) {
+          scheduleHideHover();
+        }
       }
     };
     window.addEventListener("keydown", handleWindowKeyDown);
     return () => window.removeEventListener("keydown", handleWindowKeyDown);
-  }, [displayedNode]);
+  }, [displayedNode, hoveredNode, scheduleHideHover]);
 
   useEffect(() => {
     if (!activeKeyboardNode) return;
