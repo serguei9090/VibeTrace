@@ -206,7 +206,8 @@ export class WebGPURenderer {
     nodes: GPUNodeData[],
     edges: GPUEdgeData[],
     viewport: { x: number; y: number; zoom: number },
-    timeMs: number
+    timeMs: number,
+    reduceMotion = false
   ): void {
     // Update FPS counter
     const now = performance.now();
@@ -222,9 +223,9 @@ export class WebGPURenderer {
     if (width === 0 || height === 0) return;
 
     if (this.ctx2d) {
-      this.renderCanvas2D(nodes, edges, viewport, timeMs);
+      this.renderCanvas2D(nodes, edges, viewport, timeMs, reduceMotion);
     } else if (this.gl) {
-      this.renderWebGL(nodes, edges, viewport, timeMs);
+      this.renderWebGL(nodes, edges, viewport, timeMs, reduceMotion);
     }
   }
 
@@ -232,7 +233,8 @@ export class WebGPURenderer {
     nodes: GPUNodeData[],
     edges: GPUEdgeData[],
     viewport: { x: number; y: number; zoom: number },
-    timeMs: number
+    timeMs: number,
+    reduceMotion = false
   ): void {
     const ctx = this.ctx2d;
     if (!ctx) return;
@@ -256,12 +258,12 @@ export class WebGPURenderer {
       ctx.lineTo(e.x2, e.y2);
 
       if (e.isTrace) {
-        // Glowing animated pulse for active trace edges
-        const pulse = Math.sin(timeMs * 0.005 + i) * 0.3 + 0.7;
+        // Static high-contrast highlight when motion is paused/reduced; glowing pulse otherwise
+        const pulse = reduceMotion ? 1.0 : Math.sin(timeMs * 0.005 + i) * 0.3 + 0.7;
         ctx.strokeStyle = `rgba(239, 68, 68, ${pulse})`;
-        ctx.lineWidth = 3.5 / viewport.zoom;
+        ctx.lineWidth = (reduceMotion ? 4.0 : 3.5) / viewport.zoom;
         ctx.shadowColor = "#ef4444";
-        ctx.shadowBlur = 8;
+        ctx.shadowBlur = reduceMotion ? 6 : 8;
       } else {
         const [r, g, b, a] = e.color;
         ctx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`;
@@ -280,12 +282,12 @@ export class WebGPURenderer {
 
       const [r, g, b, a] = n.color;
       if (n.isTrace) {
-        const pulse = Math.sin(timeMs * 0.008) * 0.4 + 0.6;
+        const pulse = reduceMotion ? 1.0 : Math.sin(timeMs * 0.008) * 0.4 + 0.6;
         ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2 / viewport.zoom;
+        ctx.lineWidth = (reduceMotion ? 2.5 : 2) / viewport.zoom;
         ctx.shadowColor = "#ef4444";
-        ctx.shadowBlur = 12;
+        ctx.shadowBlur = reduceMotion ? 8 : 12;
       } else {
         ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`;
         ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
@@ -312,7 +314,8 @@ export class WebGPURenderer {
     nodes: GPUNodeData[],
     edges: GPUEdgeData[],
     viewport: { x: number; y: number; zoom: number },
-    timeMs: number
+    timeMs: number,
+    reduceMotion = false
   ): void {
     const gl = this.gl;
     if (!gl || !this.glProgram || !this.glEdgeBuffer || !this.glNodeBuffer) return;
@@ -348,7 +351,7 @@ export class WebGPURenderer {
         const e = edges[i];
         let [r, g, b, a] = e.color;
         if (e.isTrace) {
-          const pulse = Math.sin(timeMs * 0.005 + i) * 0.3 + 0.7;
+          const pulse = reduceMotion ? 1.0 : Math.sin(timeMs * 0.005 + i) * 0.3 + 0.7;
           r = 0.94;
           g = 0.27;
           b = 0.27;
@@ -400,7 +403,7 @@ export class WebGPURenderer {
         let [r, g, b, a] = n.color;
         let size = n.radius * 2;
         if (n.isTrace) {
-          const pulse = Math.sin(timeMs * 0.008) * 0.4 + 0.6;
+          const pulse = reduceMotion ? 1.0 : Math.sin(timeMs * 0.008) * 0.4 + 0.6;
           r = 0.94;
           g = 0.27;
           b = 0.27;

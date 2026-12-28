@@ -1,7 +1,7 @@
 import axios from "axios";
 import { BookOpen, Layers, RefreshCw, Search } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import {
   AccessibleTabPanel,
   extractErrorMessage,
@@ -42,6 +42,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const { announcePolite, runAction } = useActionFeedback();
+  const catalogsHeadingId = useId();
 
   const fetchCatalogs = useCallback(
     async (force = false) => {
@@ -178,7 +179,7 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
         className="docs-workspace-grid"
       >
         {/* Left Pane: Doc Libraries & Refresh Manager */}
-        <aside className="glass-panel docs-catalogs-pane">
+        <aside aria-labelledby={catalogsHeadingId} className="glass-panel docs-catalogs-pane">
           <div
             style={{
               padding: "16px 18px",
@@ -192,9 +193,12 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
               <Layers size={17} color="#a855f7" aria-hidden="true" style={{ flexShrink: 0 }} />
-              <strong style={{ fontSize: "0.84375rem" }}>
+              <h2
+                id={catalogsHeadingId}
+                style={{ margin: 0, fontSize: "0.84375rem", fontWeight: 700 }}
+              >
                 {DOCS_COPY.librariesHeading} ({catalogs.length})
-              </strong>
+              </h2>
             </div>
             <button
               type="button"
@@ -250,14 +254,30 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
             >
               {loadingCatalogs ? DOCS_COPY.loadingLibraries : null}
             </StatusRegion>
-            {catalogs.map((cat) => (
-              <CatalogCard
-                key={`${cat.scope}-${cat.name}`}
-                catalog={cat}
-                indexing={indexingCatalog === cat.name || indexingCatalog === "ALL"}
-                onIndex={(name, isGlobal) => handleIndexCatalog(name, isGlobal)}
-              />
-            ))}
+            {catalogs.length > 0 && (
+              <ul
+                // biome-ignore lint/a11y/noRedundantRoles: Preserve list semantics in WebKit/Safari when list-style: none is applied
+                role="list"
+                className="vibe-semantic-list"
+                aria-labelledby={catalogsHeadingId}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  minWidth: 0,
+                }}
+              >
+                {catalogs.map((cat) => (
+                  <li key={`${cat.scope}-${cat.name}`}>
+                    <CatalogCard
+                      catalog={cat}
+                      indexing={indexingCatalog === cat.name || indexingCatalog === "ALL"}
+                      onIndex={(name, isGlobal) => handleIndexCatalog(name, isGlobal)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </aside>
 
@@ -309,14 +329,13 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
             </button>
           </form>
 
-          <div className="docs-chunks-grid">
+          <div className="docs-chunks-container">
             <StatusRegion
               politeness="assertive"
               visuallyHidden={!searchError}
               style={
                 searchError
                   ? {
-                      gridColumn: "1 / -1",
                       padding: "10px 14px",
                       borderRadius: 8,
                       background: "rgba(239, 68, 68, 0.15)",
@@ -330,9 +349,20 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               {searchError || null}
             </StatusRegion>
 
-            {searchResults.map((chunk) => (
-              <DocChunkCard key={chunk.id} chunk={chunk} allScores={resultScores} />
-            ))}
+            {searchResults.length > 0 && (
+              <ul
+                // biome-ignore lint/a11y/noRedundantRoles: Preserve list semantics in WebKit/Safari when list-style: none is applied
+                role="list"
+                className="docs-chunks-grid vibe-semantic-list"
+                aria-label="Documentation search results"
+              >
+                {searchResults.map((chunk) => (
+                  <li key={chunk.id}>
+                    <DocChunkCard chunk={chunk} allScores={resultScores} />
+                  </li>
+                ))}
+              </ul>
+            )}
 
             <StatusRegion
               politeness="polite"
@@ -342,7 +372,6 @@ export const DocsWorkspaceView: React.FC<DocsWorkspaceViewProps> = ({ apiUrl }) 
               style={
                 hasSearched && searchResults.length === 0 && !searching && !searchError
                   ? {
-                      gridColumn: "1 / -1",
                       textAlign: "center",
                       color: "var(--text-muted)",
                       fontSize: 13,

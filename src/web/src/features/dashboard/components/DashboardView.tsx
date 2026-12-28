@@ -522,7 +522,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
 
         {/* 4 Executive KPI Cards */}
-        <div className="dashboard-kpi-grid">
+        <section aria-label="Quality Gate KPIs" className="dashboard-kpi-grid">
           {/* Card 1: Security, IaC & Git Secrets */}
           <div className="glass-panel dashboard-kpi-card">
             <div
@@ -535,7 +535,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 marginBottom: 6,
               }}
             >
-              <span>SECURITY, IaC & GIT SECRETS</span>
+              <h2 className="dashboard-kpi-title">SECURITY, IaC & GIT SECRETS</h2>
               {report ? (
                 <ShieldCheck
                   size={15}
@@ -587,7 +587,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 marginBottom: 6,
               }}
             >
-              <span>ARCHITECTURAL SPLITS</span>
+              <h2 className="dashboard-kpi-title">ARCHITECTURAL SPLITS</h2>
               <GitFork
                 size={15}
                 color={!report ? "#64748b" : splitIssueCount === 0 ? "#a78bfa" : "#fdba74"}
@@ -635,7 +635,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 marginBottom: 6,
               }}
             >
-              <span>TEST COVERAGE GATE ({covThreshold}%)</span>
+              <h2 className="dashboard-kpi-title">TEST COVERAGE GATE ({covThreshold}%)</h2>
               <TestTube2
                 size={15}
                 color={!report || isCovNA ? "#64748b" : covOk ? "#34d399" : "#fbbf24"}
@@ -725,7 +725,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 marginBottom: 6,
               }}
             >
-              <span>CALLER GUARD & BLAST RADIUS</span>
+              <h2 className="dashboard-kpi-title">CALLER GUARD & BLAST RADIUS</h2>
               <PhoneCall size={15} color={report ? "#38bdf8" : "#64748b"} aria-hidden="true" />
             </div>
             {report ? (
@@ -748,7 +748,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </>
             )}
           </div>
-        </div>
+        </section>
 
         {/* Interactive Triage Tables / Error Recovery / Initial Loading */}
         {report ? (

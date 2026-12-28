@@ -11,6 +11,7 @@ import {
   getTabPanelElementId,
   LiveAnnouncerProvider,
   SkipLink,
+  useDocumentTitle,
 } from "./components/ui";
 import { DashboardView } from "./features/dashboard/components/DashboardView";
 import { DocsWorkspaceView } from "./features/docs/components/DocsWorkspaceView";
@@ -34,6 +35,12 @@ import { API_URL, useMapRoomState } from "./features/map-room/hooks/useMapRoomSt
 import type { ViewMode, WorkspaceMode } from "./features/map-room/types";
 import type { RendererBackend } from "./features/map-room/utils/webgpuRenderer";
 import { onAuthRequired, onAuthSuccess } from "./utils/apiAuth";
+
+const WORKSPACE_TITLES: Record<WorkspaceMode, string> = {
+  map: "VibeTrace: Map Room",
+  dashboard: "VibeTrace: Quality Gate Dashboard",
+  docs: "VibeTrace: Docs Workspace",
+};
 
 const nodeTypes = {
   vibeNode: VibeNode,
@@ -132,6 +139,7 @@ export default function App() {
     };
   }, []);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("map");
+  useDocumentTitle(WORKSPACE_TITLES[workspaceMode]);
   const [webGpuTurbo, setWebGpuTurbo] = useState(false);
   const [gpuBackend, setGpuBackend] = useState<RendererBackend>("canvas2d");
   const [gpuFps, setGpuFps] = useState(60);
