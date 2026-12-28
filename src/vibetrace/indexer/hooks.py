@@ -11,6 +11,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from vibetrace.config import is_repo_trusted
+
 HOOK_SCRIPT_BLOCK = """# --- VibeTrace Automated Indexer ---
 if command -v uv >/dev/null 2>&1; then
     uv run vibetrace index
@@ -23,30 +25,172 @@ fi
 """
 
 
-def _get_git_hooks_dir(root: Path) -> Path | None:
-    """Resolve the git hooks directory, supporting regular repos, worktrees, and submodules."""
-    git_entry = root / ".git"
+def _has_valid_git_metadata(git_dir: Path) -> bool:
+    """Verify that a resolved directory contains genuine Git repository metadata."""
+    head = git_dir / "HEAD"
+    if head.is_symlink() or not head.is_file():
+        return False
+    config = git_dir / "config"
+    objects = git_dir / "objects"
+    has_config = not config.is_symlink() and config.is_file()
+    has_objects = not objects.is_symlink() and objects.is_dir()
+    return has_config or has_objects
+
+
+def _validate_hooks_dir(git_dir: Path, hooks_dir: Path) -> str | None:
+    """Ensure the hooks directory is not a symlink and stays within the validated Git directory."""
+    if hooks_dir.is_symlink():
+        return f"Refusing to use symlinked Git hooks directory '{hooks_dir}'."
+    if hooks_dir.exists():
+        if not hooks_dir.is_dir():
+            return f"Git hooks path '{hooks_dir}' is not a directory."
+        try:
+            resolved_hooks_dir = hooks_dir.resolve()
+        except OSError as e:
+            return f"Failed to resolve Git hooks directory '{hooks_dir}': {e}"
+        if not resolved_hooks_dir.is_relative_to(git_dir):
+            return f"Refusing to use Git hooks directory '{hooks_dir}' outside '{git_dir}'."
+    return None
+
+
+def _validate_hook_file(git_dir: Path, hook_path: Path) -> str | None:
+    """Ensure a hook script path is not a symlink and stays within the validated Git directory."""
+    if hook_path.is_symlink():
+        return f"Refusing to access symlinked Git hook '{hook_path}'."
+    if hook_path.exists():
+        if not hook_path.is_file():
+            return f"Git hook path '{hook_path}' is not a regular file."
+        try:
+            resolved_hook = hook_path.resolve()
+        except OSError as e:
+            return f"Failed to resolve Git hook '{hook_path}': {e}"
+        if not resolved_hook.is_relative_to(git_dir):
+            return f"Refusing to access Git hook '{hook_path}' outside '{git_dir}'."
+    return None
+
+
+def _resolve_git_hooks_dir(root: Path) -> tuple[Path | None, Path | None, str | None]:
+    """Resolve and validate the Git hooks directory and owning Git directory.
+
+    Returns ``(hooks_dir, git_dir, error_message)``.
+    When no ``.git`` entry exists, returns ``(None, None, None)``.
+    """
+    try:
+        resolved_root = root.resolve()
+    except OSError as e:
+        return None, None, f"Failed to resolve project root '{root}': {e}"
+
+    git_entry = resolved_root / ".git"
+    if git_entry.is_symlink():
+        return None, None, f"Refusing to use symlinked .git entry in '{resolved_root}'."
     if not git_entry.exists():
-        return None
+        return None, None, None
+
     if git_entry.is_dir():
-        return git_entry / "hooks"
+        try:
+            resolved_git_dir = git_entry.resolve()
+        except OSError as e:
+            return None, None, f"Failed to resolve Git directory '{git_entry}': {e}"
+        if not resolved_git_dir.is_relative_to(resolved_root):
+            return (
+                None,
+                None,
+                f"Refusing to use Git directory '{resolved_git_dir}' outside '{resolved_root}'.",
+            )
+        hooks_dir = resolved_git_dir / "hooks"
+        err = _validate_hooks_dir(resolved_git_dir, hooks_dir)
+        if err:
+            return None, None, err
+        return hooks_dir, resolved_git_dir, None
+
+    if not git_entry.is_file():
+        return None, None, f"Invalid .git entry in '{resolved_root}'."
+
     # In worktrees/submodules, .git is a file containing 'gitdir: <path>'
     try:
         content = git_entry.read_text(encoding="utf-8").strip()
-        if content.startswith("gitdir:"):
-            git_path = Path(content.split(":", 1)[1].strip())
-            if not git_path.is_absolute():
-                git_path = (root / git_path).resolve()
-            common_dir_file = git_path / "commondir"
-            if common_dir_file.exists():
-                common_dir = Path(common_dir_file.read_text(encoding="utf-8").strip())
-                if not common_dir.is_absolute():
-                    common_dir = (git_path / common_dir).resolve()
-                return common_dir / "hooks"
-            return git_path / "hooks"
-    except OSError:
-        pass
-    return None
+    except OSError as e:
+        return None, None, f"Failed to read .git file in '{resolved_root}': {e}"
+
+    if not content.startswith("gitdir:"):
+        return None, None, f"Invalid .git file in '{resolved_root}' (missing gitdir directive)."
+
+    raw_gitdir = content.split(":", 1)[1].strip()
+    if not raw_gitdir:
+        return None, None, f"Invalid .git file in '{resolved_root}' (empty gitdir path)."
+
+    try:
+        raw_git_path = Path(raw_gitdir)
+        git_path = (
+            raw_git_path.resolve()
+            if raw_git_path.is_absolute()
+            else (resolved_root / raw_git_path).resolve()
+        )
+    except OSError as e:
+        return None, None, f"Failed to resolve gitdir path in '{resolved_root}': {e}"
+
+    if not git_path.exists() or not git_path.is_dir():
+        return None, None, f"Resolved Git directory '{git_path}' does not exist."
+
+    effective_git_dir = git_path
+    common_dir_file = git_path / "commondir"
+    if common_dir_file.is_symlink():
+        return None, None, f"Refusing to follow symlinked commondir in '{git_path}'."
+    if common_dir_file.exists():
+        if not common_dir_file.is_file():
+            return None, None, f"Invalid commondir entry in '{git_path}'."
+        try:
+            raw_common_text = common_dir_file.read_text(encoding="utf-8").strip()
+        except OSError as e:
+            return None, None, f"Failed to read commondir in '{git_path}': {e}"
+        if not raw_common_text:
+            return None, None, f"Empty commondir entry in '{git_path}'."
+        try:
+            raw_common = Path(raw_common_text)
+            effective_git_dir = (
+                raw_common.resolve()
+                if raw_common.is_absolute()
+                else (git_path / raw_common).resolve()
+            )
+        except OSError as e:
+            return None, None, f"Failed to resolve commondir path in '{git_path}': {e}"
+        if not effective_git_dir.exists() or not effective_git_dir.is_dir():
+            return (
+                None,
+                None,
+                f"Resolved Git common directory '{effective_git_dir}' does not exist.",
+            )
+
+    if not _has_valid_git_metadata(effective_git_dir):
+        return (
+            None,
+            None,
+            f"Resolved Git directory '{effective_git_dir}' does not contain valid Git metadata.",
+        )
+
+    is_external = not git_path.is_relative_to(
+        resolved_root
+    ) or not effective_git_dir.is_relative_to(resolved_root)
+    if is_external and not is_repo_trusted(resolved_root):
+        return (
+            None,
+            None,
+            f"Refusing to access external Git directory '{effective_git_dir}' for untrusted "
+            f"repository '{resolved_root}'. Trust the repository first to allow external "
+            "worktree or submodule hooks.",
+        )
+
+    hooks_dir = effective_git_dir / "hooks"
+    err = _validate_hooks_dir(effective_git_dir, hooks_dir)
+    if err:
+        return None, None, err
+    return hooks_dir, effective_git_dir, None
+
+
+def _get_git_hooks_dir(root: Path) -> Path | None:
+    """Resolve the git hooks directory, supporting regular repos, worktrees, and submodules."""
+    hooks_dir, _git_dir, _err = _resolve_git_hooks_dir(root)
+    return hooks_dir
 
 
 def detect_hook_provider(project_root: Path) -> str:
@@ -70,21 +214,26 @@ def get_hooks_status(project_root: Path) -> dict[str, Any]:
         except OSError:
             pass
 
-    git_hooks_dir = _get_git_hooks_dir(root)
+    git_hooks_dir, git_dir, _err = _resolve_git_hooks_dir(root)
     git_pc_installed = False
     git_pm_installed = False
 
-    if git_hooks_dir and git_hooks_dir.exists():
+    if (
+        git_hooks_dir
+        and git_dir
+        and git_hooks_dir.exists()
+        and _validate_hooks_dir(git_dir, git_hooks_dir) is None
+    ):
         post_commit_file = git_hooks_dir / "post-commit"
         post_merge_file = git_hooks_dir / "post-merge"
 
-        if post_commit_file.exists():
+        if _validate_hook_file(git_dir, post_commit_file) is None and post_commit_file.exists():
             try:
                 git_pc_installed = "vibetrace" in post_commit_file.read_text(encoding="utf-8")
             except OSError:
                 pass
 
-        if post_merge_file.exists():
+        if _validate_hook_file(git_dir, post_merge_file) is None and post_merge_file.exists():
             try:
                 git_pm_installed = "vibetrace" in post_merge_file.read_text(encoding="utf-8")
             except OSError:
@@ -267,18 +416,37 @@ def install_lefthook_config(project_root: Path) -> tuple[bool, str]:
 def install_git_hooks(project_root: Path) -> tuple[bool, str]:
     """Install native Git hook scripts into .git/hooks/."""
     root = project_root.resolve()
-    hooks_dir = _get_git_hooks_dir(root)
-    if not hooks_dir:
+    hooks_dir, git_dir, err = _resolve_git_hooks_dir(root)
+    if err is not None:
+        return False, err
+    if not hooks_dir or not git_dir:
         return False, f"Directory '{root}' is not a Git repository (.git not found or invalid)."
+
+    dir_err = _validate_hooks_dir(git_dir, hooks_dir)
+    if dir_err is not None:
+        return False, dir_err
+
+    for hook_name in ("post-commit", "post-merge"):
+        hook_err = _validate_hook_file(git_dir, hooks_dir / hook_name)
+        if hook_err is not None:
+            return False, hook_err
 
     try:
         hooks_dir.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         return False, f"Failed to create hooks directory: {e}"
 
+    dir_err = _validate_hooks_dir(git_dir, hooks_dir)
+    if dir_err is not None:
+        return False, dir_err
+
     installed_hooks: list[str] = []
     for hook_name in ("post-commit", "post-merge"):
         hook_path = hooks_dir / hook_name
+        hook_err = _validate_hook_file(git_dir, hook_path)
+        if hook_err is not None:
+            return False, hook_err
+
         current_content = ""
         if hook_path.exists():
             try:
@@ -340,8 +508,20 @@ def uninstall_hooks(project_root: Path) -> tuple[bool, str]:
                 pass
 
     # 2. Clean .git/hooks
-    git_hooks_dir = _get_git_hooks_dir(root)
-    if git_hooks_dir and git_hooks_dir.exists():
+    git_hooks_dir, git_dir, err = _resolve_git_hooks_dir(root)
+    if err is not None:
+        return False, err
+
+    if git_hooks_dir and git_dir and git_hooks_dir.exists():
+        dir_err = _validate_hooks_dir(git_dir, git_hooks_dir)
+        if dir_err is not None:
+            return False, dir_err
+
+        for hook_name in ("post-commit", "post-merge"):
+            hook_err = _validate_hook_file(git_dir, git_hooks_dir / hook_name)
+            if hook_err is not None:
+                return False, hook_err
+
         for hook_name in ("post-commit", "post-merge"):
             hook_path = git_hooks_dir / hook_name
             if hook_path.exists():

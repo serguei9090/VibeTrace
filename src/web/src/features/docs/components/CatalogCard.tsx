@@ -1,5 +1,6 @@
 import { Folder, RefreshCw } from "lucide-react";
 import type React from "react";
+import { DOCS_COPY } from "../../../lib/uiCopy";
 import type { DocCatalog } from "../types";
 
 interface CatalogCardProps {
@@ -63,31 +64,19 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
               border: `1px solid ${isGlobal ? "rgba(168, 85, 247, 0.4)" : "rgba(16, 185, 129, 0.4)"}`,
             }}
           >
-            {catalog.scope.toUpperCase()}
+            {DOCS_COPY.scopeLabels[catalog.scope]}
           </span>
         </div>
 
         <button
           type="button"
+          className="vibe-btn vibe-btn-sm"
           disabled={indexing}
           aria-label={indexing ? `Indexing... ${catalog.name}` : `Re-Index ${catalog.name}`}
           onClick={() => onIndex(catalog.name, isGlobal)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "5px",
-            background: "rgba(99, 102, 241, 0.15)",
-            border: "1px solid rgba(99, 102, 241, 0.3)",
-            color: "#a5b4fc",
-            padding: "4px 8px",
-            borderRadius: "5px",
-            fontSize: "0.6875rem",
-            fontWeight: 600,
-            cursor: indexing ? "not-allowed" : "pointer",
-          }}
         >
           <RefreshCw size={12} className={indexing ? "spin" : ""} aria-hidden="true" />
-          {indexing ? "Indexing..." : "Re-Index"}
+          {indexing ? DOCS_COPY.refreshing : DOCS_COPY.refresh}
         </button>
       </div>
 
@@ -101,10 +90,12 @@ export const CatalogCard: React.FC<CatalogCardProps> = ({ catalog, onIndex, inde
         }}
       >
         <span>
-          <strong style={{ color: "var(--text-main)" }}>{catalog.doc_count}</strong> files
+          <strong style={{ color: "var(--text-main)" }}>{catalog.doc_count}</strong>{" "}
+          {DOCS_COPY.formatFileCount(catalog.doc_count)}
         </span>
         <span>
-          <strong style={{ color: "var(--text-main)" }}>{catalog.chunk_count}</strong> chunks
+          <strong style={{ color: "var(--text-main)" }}>{catalog.chunk_count}</strong>{" "}
+          {DOCS_COPY.formatSectionCount(catalog.chunk_count)}
         </span>
       </div>
 

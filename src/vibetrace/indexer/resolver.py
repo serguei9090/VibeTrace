@@ -58,7 +58,8 @@ class ModuleResolver:
     ):
         self.project_root = project_root.resolve()
         self.ignore_spec = ignore_spec
-        self.module_map: dict[str, str] = {}
+        self._module_map: dict[str, str] = {}
+        self._path_to_modules: dict[str, list[str]] | None = {}
         self.known_files: set[str] = set()
         self._sorted_known_files: list[str] | None = None
         self._cpp_files: set[str] = set()
@@ -67,6 +68,25 @@ class ModuleResolver:
         self._build_map()
         self.go_module: str | None = next(iter(self.go_modules.keys()), None)
         self.cargo_package: str | None = next(iter(self.cargo_packages.keys()), None)
+
+    @property
+    def module_map(self) -> dict[str, str]:
+        """Return the mapping of module names to relative file paths."""
+        return self._module_map
+
+    @module_map.setter
+    def module_map(self, value: dict[str, str]) -> None:
+        self._module_map = value
+        self._path_to_modules = None
+
+    def _ensure_path_to_modules(self) -> dict[str, list[str]]:
+        """Return the reverse path-to-modules index, rebuilding lazily if needed."""
+        if self._path_to_modules is None:
+            rebuilt: dict[str, list[str]] = {}
+            for name, path in self._module_map.items():
+                rebuilt.setdefault(path, []).append(name)
+            self._path_to_modules = rebuilt
+        return self._path_to_modules
 
     @property
     def has_cpp_files(self) -> bool:
@@ -183,8 +203,10 @@ class ModuleResolver:
 
     def _set_module_mapping(self, module_name: str, path: str) -> None:
         """Sets a module mapping with deterministic priority for conflicts."""
-        if module_name in self.module_map and self.module_map[module_name] != path:
-            existing = self.module_map[module_name]
+        existing = self._module_map.get(module_name)
+        if existing is not None:
+            if existing == path:
+                return
             # Priority order: prefer src/ and include/ over lib/, python/, or root
             existing_score = (
                 2
@@ -210,7 +232,18 @@ class ModuleResolver:
                 existing,
                 path,
             )
-        self.module_map[module_name] = path
+            if self._path_to_modules is not None:
+                old_modules = self._path_to_modules.get(existing)
+                if old_modules is not None:
+                    try:
+                        old_modules.remove(module_name)
+                    except ValueError:
+                        pass
+                    if not old_modules:
+                        del self._path_to_modules[existing]
+        self._module_map[module_name] = path
+        if self._path_to_modules is not None:
+            self._path_to_modules.setdefault(path, []).append(module_name)
 
     def add_file(self, rel_path: str) -> None:
         """Register a new or updated file in the module resolver."""
@@ -218,6 +251,8 @@ class ModuleResolver:
         if rel_path_str.startswith("./"):
             rel_path_str = rel_path_str[2:]
         if not rel_path_str.endswith(self.SUPPORTED_EXTENSIONS):
+            return
+        if rel_path_str in self.known_files:
             return
         self.known_files.add(rel_path_str)
         self._sorted_known_files = None
@@ -236,12 +271,13 @@ class ModuleResolver:
         rel_path_str = rel_path.replace("\\", "/")
         if rel_path_str.startswith("./"):
             rel_path_str = rel_path_str[2:]
-        self.known_files.discard(rel_path_str)
-        self._sorted_known_files = None
+        if rel_path_str in self.known_files:
+            self.known_files.remove(rel_path_str)
+            self._sorted_known_files = None
         self._cpp_files.discard(rel_path_str)
-        to_del = [k for k, v in self.module_map.items() if v == rel_path_str]
-        for k in to_del:
-            del self.module_map[k]
+        path_to_modules = self._ensure_path_to_modules()
+        for k in path_to_modules.pop(rel_path_str, ()):
+            self._module_map.pop(k, None)
 
     def resolve(self, module_name: str, current_file: str | None = None) -> str | None:
         """Resolves a module name to a relative path within the project."""
@@ -447,7 +483,7 @@ class ModuleResolver:
         norm_path = file_path.replace("\\", "/")
         if norm_path.startswith("./"):
             norm_path = norm_path[2:]
-        candidates = [name for name, path in self.module_map.items() if path == norm_path]
+        candidates = self._ensure_path_to_modules().get(norm_path)
 
         if candidates:
             for c in candidates:

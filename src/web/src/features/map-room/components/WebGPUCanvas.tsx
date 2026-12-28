@@ -38,6 +38,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   onSelectNode,
   onRendererStatusChange,
 }) => {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<WebGPURenderer | null>(null);
   const viewport = useViewport();
@@ -141,6 +142,22 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     }
     return edges;
   }, [rawEdges, nodeCoordMap, traceEdgeKeys]);
+
+  // Mark underlying React Flow viewport inert while WebGPUCanvas covers the graph
+  // so keyboard focus cannot land on obscured DOM nodes or inner node buttons (WCAG 2.4.11).
+  useEffect(() => {
+    const reactFlowRoot = wrapperRef.current?.closest(".react-flow");
+    const viewportEl = reactFlowRoot?.querySelector<HTMLElement>(".react-flow__viewport");
+    if (!viewportEl) return;
+
+    viewportEl.setAttribute("inert", "");
+    viewportEl.setAttribute("aria-hidden", "true");
+
+    return () => {
+      viewportEl.removeAttribute("inert");
+      viewportEl.removeAttribute("aria-hidden");
+    };
+  }, []);
 
   // Initialize renderer
   useEffect(() => {
@@ -318,7 +335,10 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   };
 
   return (
-    <div style={{ position: "absolute", inset: 0, pointerEvents: "auto", zIndex: 4 }}>
+    <div
+      ref={wrapperRef}
+      style={{ position: "absolute", inset: 0, pointerEvents: "auto", zIndex: 4 }}
+    >
       <canvas
         ref={canvasRef}
         role="img"
