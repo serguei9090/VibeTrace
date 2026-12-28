@@ -17,7 +17,7 @@ from typing import Any
 
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
-    is_local_tools_allowed,
+    cached_tool_probe,
     normalize_finding_path,
     resolve_binary,
     sanitize_cli_path_arg,
@@ -51,65 +51,66 @@ class PyrightAdapter(LinterSubEngine):
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
         """Determines the best working executable runner for Pyright in the workspace."""
-        if self._cached_runner is not None:
-            return self._cached_runner
 
-        candidates: list[list[str]] = []
-        is_win = os.name == "nt"
-        venv_bin = "Scripts" if is_win else "bin"
-        cmd_suffix = ".cmd" if is_win else ""
-        exe_suffix = ".exe" if is_win else ""
-        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
+        def _probe(trusted: bool) -> list[str] | None:
+            candidates: list[list[str]] = []
+            is_win = os.name == "nt"
+            venv_bin = "Scripts" if is_win else "bin"
+            cmd_suffix = ".cmd" if is_win else ""
+            exe_suffix = ".exe" if is_win else ""
 
-        if trusted:
-            venv_pyright = resolve_binary(
-                project_root / ".venv" / venv_bin / f"pyright{cmd_suffix}",
-                project_root,
-                allow_local_tools=True,
-            )
-            if venv_pyright:
-                candidates.append([venv_pyright])
-
-        for suffix in (exe_suffix, cmd_suffix):
-            active_pyright = resolve_binary(
-                Path(sys.executable).parent / f"pyright{suffix}",
-                project_root,
-                allow_local_tools=trusted,
-            )
-            if active_pyright and [active_pyright] not in candidates:
-                candidates.append([active_pyright])
-
-        which_pyright = resolve_binary("pyright", project_root, allow_local_tools=trusted)
-        if which_pyright and [which_pyright] not in candidates:
-            candidates.append([which_pyright])
-
-        which_uv = resolve_binary("uv", project_root, allow_local_tools=trusted)
-        if trusted and (project_root / ".venv").is_dir() and which_uv:
-            candidates.append([which_uv, "run", "--no-sync", "pyright"])
-
-        which_uvx = resolve_binary("uvx", project_root, allow_local_tools=trusted)
-        if which_uvx:
-            candidates.append([which_uvx, "pyright"])
-        elif which_uv:
-            candidates.append([which_uv, "tool", "run", "pyright"])
-
-        for cand in candidates:
-            try:
-                res = subprocess.run(
-                    [*cand, "--version"],
-                    cwd=str(project_root),
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=5.0,
+            if trusted:
+                venv_pyright = resolve_binary(
+                    project_root / ".venv" / venv_bin / f"pyright{cmd_suffix}",
+                    project_root,
+                    allow_local_tools=True,
                 )
-                if res.returncode == 0:
-                    self._cached_runner = cand
-                    return self._cached_runner
-            except (OSError, subprocess.SubprocessError):
-                continue
+                if venv_pyright:
+                    candidates.append([venv_pyright])
 
-        return None
+            for suffix in (exe_suffix, cmd_suffix):
+                active_pyright = resolve_binary(
+                    Path(sys.executable).parent / f"pyright{suffix}",
+                    project_root,
+                    allow_local_tools=trusted,
+                )
+                if active_pyright and [active_pyright] not in candidates:
+                    candidates.append([active_pyright])
+
+            which_pyright = resolve_binary("pyright", project_root, allow_local_tools=trusted)
+            if which_pyright and [which_pyright] not in candidates:
+                candidates.append([which_pyright])
+
+            which_uv = resolve_binary("uv", project_root, allow_local_tools=trusted)
+            if trusted and (project_root / ".venv").is_dir() and which_uv:
+                candidates.append([which_uv, "run", "--no-sync", "pyright"])
+
+            which_uvx = resolve_binary("uvx", project_root, allow_local_tools=trusted)
+            if which_uvx:
+                candidates.append([which_uvx, "pyright"])
+            elif which_uv:
+                candidates.append([which_uv, "tool", "run", "pyright"])
+
+            for cand in candidates:
+                try:
+                    res = subprocess.run(
+                        [*cand, "--version"],
+                        cwd=str(project_root),
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=5.0,
+                    )
+                    if res.returncode == 0:
+                        return cand
+                except (OSError, subprocess.SubprocessError):
+                    continue
+
+            return None
+
+        runner = cached_tool_probe(self, project_root, _probe)
+        self._cached_runner = runner
+        return runner
 
     def is_available(self, project_root: Path) -> bool:
         """Verifies if Pyright can be executed."""

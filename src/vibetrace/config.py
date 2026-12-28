@@ -28,6 +28,15 @@ def normalize_embedding_device(device: str | None) -> str:
     )
 
 
+def clamp_audit_workers(value: Any) -> int:
+    """Coerce and clamp audit adapter worker count to the bounded range [1, 8]."""
+    if value is None:
+        return 4
+    if isinstance(value, bool):
+        raise ValueError("max_workers must be an integer between 1 and 8")
+    return max(1, min(8, int(value)))
+
+
 class ProjectConfig(BaseModel):
     """Metadata identifying the project workspace."""
 
@@ -179,6 +188,17 @@ class QualityConfig(BaseModel):
         default_factory=LinterConfigs,
         description="Sub-engine configuration resolution preferences ('project' | 'strict')",
     )
+    max_workers: int = Field(
+        default=4,
+        ge=1,
+        le=8,
+        description="Maximum concurrent external quality adapters (clamped between 1 and 8)",
+    )
+
+    @field_validator("max_workers", mode="before")
+    @classmethod
+    def _clamp_max_workers(cls, value: Any) -> int:
+        return clamp_audit_workers(value)
 
 
 class SecurityConfig(BaseModel):
@@ -200,6 +220,17 @@ class SecurityConfig(BaseModel):
         default=True,
         description="Auto-run Trivy container/IaC scanner when Dockerfiles or K8s manifests exist",
     )
+    max_workers: int = Field(
+        default=4,
+        ge=1,
+        le=8,
+        description="Maximum concurrent external security adapters (clamped between 1 and 8)",
+    )
+
+    @field_validator("max_workers", mode="before")
+    @classmethod
+    def _clamp_max_workers(cls, value: Any) -> int:
+        return clamp_audit_workers(value)
 
 
 class DeadCodeConfig(BaseModel):

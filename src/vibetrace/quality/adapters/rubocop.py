@@ -17,8 +17,8 @@ from typing import Any
 
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
+    cached_tool_probe,
     extract_json_payload,
-    is_local_tools_allowed,
     resolve_binary,
 )
 from vibetrace.quality.models import QualityCategory, QualityFinding, QualitySeverity
@@ -117,72 +117,74 @@ class RuboCopAdapter(LinterSubEngine):
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
         """Finds rubocop or bundle exec rubocop executable for trusted repositories."""
-        # RuboCop evaluates Gemfile (via Bundler) and arbitrary Ruby plugins/requires
-        # configured in .rubocop.yml inside project_root, so require explicit repo trust.
-        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
+        resolved_root = project_root.resolve(strict=False)
+
+        def _probe(trusted: bool) -> list[str] | None:
+            # RuboCop evaluates Gemfile (via Bundler) and arbitrary Ruby plugins/requires
+            # configured in .rubocop.yml inside project_root, so require explicit repo trust.
+            if not trusted:
+                return None
+
+            candidates: list[list[str]] = []
+            is_win = os.name == "nt"
+
+            # 1. Check bundler
+            bundle_bin = resolve_binary(
+                "bundle.bat" if is_win else "bundle",
+                project_root,
+                allow_local_tools=self.allow_local_tools,
+            )
+            if bundle_bin and self._find_gemfile(project_root):
+                candidates.append([bundle_bin, "exec", "rubocop"])
+
+            # 2. Check global rubocop
+            rubo_bin = resolve_binary(
+                "rubocop.bat" if is_win else "rubocop",
+                project_root,
+                allow_local_tools=self.allow_local_tools,
+            )
+            if rubo_bin:
+                candidates.append([rubo_bin])
+
+            # 3. Check ~/.vibetrace/bin or C:/tools/ruby*/bin
+            local_rubo = resolve_binary(
+                Path.home() / ".vibetrace" / "bin" / ("rubocop.bat" if is_win else "rubocop"),
+                project_root,
+                allow_local_tools=self.allow_local_tools,
+            )
+            if local_rubo:
+                candidates.append([local_rubo])
+            if is_win:
+                for ruby_dir in Path("C:/tools").glob("ruby*/bin/rubocop.bat"):
+                    resolved_win = resolve_binary(
+                        ruby_dir,
+                        project_root,
+                        allow_local_tools=self.allow_local_tools,
+                    )
+                    if resolved_win:
+                        candidates.append([resolved_win])
+
+            for cmd in candidates:
+                try:
+                    res = subprocess.run(
+                        [*cmd, "--version"],
+                        capture_output=True,
+                        text=True,
+                        timeout=20.0,
+                        cwd=str(project_root),
+                        check=False,
+                    )
+                    if res.returncode == 0:
+                        return cmd
+                except Exception:
+                    continue
+
             return None
 
-        resolved_root = project_root.resolve(strict=False)
-        cached = self._cached_runners.get(resolved_root)
-        if cached is not None:
-            return cached
-
-        candidates: list[list[str]] = []
-        is_win = os.name == "nt"
-
-        # 1. Check bundler
-        bundle_bin = resolve_binary(
-            "bundle.bat" if is_win else "bundle",
-            project_root,
-            allow_local_tools=self.allow_local_tools,
-        )
-        if bundle_bin and self._find_gemfile(project_root):
-            candidates.append([bundle_bin, "exec", "rubocop"])
-
-        # 2. Check global rubocop
-        rubo_bin = resolve_binary(
-            "rubocop.bat" if is_win else "rubocop",
-            project_root,
-            allow_local_tools=self.allow_local_tools,
-        )
-        if rubo_bin:
-            candidates.append([rubo_bin])
-
-        # 3. Check ~/.vibetrace/bin or C:/tools/ruby*/bin
-        local_rubo = resolve_binary(
-            Path.home() / ".vibetrace" / "bin" / ("rubocop.bat" if is_win else "rubocop"),
-            project_root,
-            allow_local_tools=self.allow_local_tools,
-        )
-        if local_rubo:
-            candidates.append([local_rubo])
-        if is_win:
-            for ruby_dir in Path("C:/tools").glob("ruby*/bin/rubocop.bat"):
-                resolved_win = resolve_binary(
-                    ruby_dir,
-                    project_root,
-                    allow_local_tools=self.allow_local_tools,
-                )
-                if resolved_win:
-                    candidates.append([resolved_win])
-
-        for cmd in candidates:
-            try:
-                res = subprocess.run(
-                    [*cmd, "--version"],
-                    capture_output=True,
-                    text=True,
-                    timeout=20.0,
-                    cwd=str(project_root),
-                    check=False,
-                )
-                if res.returncode == 0:
-                    self._cached_runners[resolved_root] = cmd
-                    return cmd
-            except Exception:
-                continue
-
-        return None
+        runner = cached_tool_probe(self, project_root, _probe)
+        if runner is not None:
+            self._cached_runners[resolved_root] = runner
+        return runner
 
     def is_available(self, project_root: Path) -> bool:
         return self._find_runner(project_root) is not None

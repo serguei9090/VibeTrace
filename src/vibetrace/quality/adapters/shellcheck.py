@@ -17,6 +17,7 @@ from pathlib import Path
 
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
+    cached_tool_probe,
     normalize_finding_path,
     sanitize_cli_path_args,
 )
@@ -50,35 +51,36 @@ class ShellCheckAdapter(LinterSubEngine):
 
     def _find_runner(self, project_root: Path | None = None) -> list[str] | None:
         """Finds shellcheck executable in PATH."""
-        _ = project_root
-        if self._cached_runner is not None:
-            return self._cached_runner
 
-        is_win = os.name == "nt"
-        binary = shutil.which("shellcheck.exe" if is_win else "shellcheck")
-        if not binary:
-            # Check ~/.vibetrace/bin
-            bin_name = "shellcheck.exe" if is_win else "shellcheck"
-            local_bin = Path.home() / ".vibetrace" / "bin" / bin_name
-            if local_bin.is_file():
-                binary = str(local_bin)
+        def _probe(_trusted: bool) -> list[str] | None:
+            is_win = os.name == "nt"
+            binary = shutil.which("shellcheck.exe" if is_win else "shellcheck")
+            if not binary:
+                # Check ~/.vibetrace/bin
+                bin_name = "shellcheck.exe" if is_win else "shellcheck"
+                local_bin = Path.home() / ".vibetrace" / "bin" / bin_name
+                if local_bin.is_file():
+                    binary = str(local_bin)
 
-        if binary:
-            try:
-                res = subprocess.run(
-                    [binary, "-V"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5.0,
-                    check=False,
-                )
-                if res.returncode == 0:
-                    self._cached_runner = [binary]
-                    return [binary]
-            except Exception:
-                pass
+            if binary:
+                try:
+                    res = subprocess.run(
+                        [binary, "-V"],
+                        capture_output=True,
+                        text=True,
+                        timeout=5.0,
+                        check=False,
+                    )
+                    if res.returncode == 0:
+                        return [binary]
+                except Exception:
+                    pass
 
-        return None
+            return None
+
+        runner = cached_tool_probe(self, project_root, _probe)
+        self._cached_runner = runner
+        return runner
 
     def is_available(self, project_root: Path) -> bool:
         return self._find_runner(project_root) is not None

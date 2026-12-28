@@ -17,8 +17,8 @@ from typing import Any
 
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
+    cached_tool_probe,
     extract_json_payload,
-    is_local_tools_allowed,
     normalize_finding_path,
     resolve_binary,
     sanitize_cli_path_arg,
@@ -215,55 +215,56 @@ class BiomeAdapter(LinterSubEngine):
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
         """Determines the best working executable runner for Biome in the workspace."""
-        if self._cached_runner is not None:
-            return self._cached_runner
 
-        candidates: list[list[str]] = []
-        is_win = os.name == "nt"
-        cmd_ext = ".cmd" if is_win else ""
-        exe_ext = ".exe" if is_win else ""
-        trusted = is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools)
+        def _probe(trusted: bool) -> list[str] | None:
+            candidates: list[list[str]] = []
+            is_win = os.name == "nt"
+            cmd_ext = ".cmd" if is_win else ""
+            exe_ext = ".exe" if is_win else ""
 
-        # 1. Local node_modules/.bin/biome (only when explicitly trusted)
-        if trusted:
-            node_bin = resolve_binary(
-                project_root / "node_modules" / ".bin" / f"biome{cmd_ext}",
-                project_root,
-                allow_local_tools=True,
-            )
-            if node_bin:
-                candidates.append([node_bin])
-
-        # 2. Standalone cached binary in ~/.vibetrace/bin/biome
-        user_cached = resolve_binary(
-            Path.home() / ".vibetrace" / "bin" / f"biome{exe_ext}",
-            project_root,
-            allow_local_tools=trusted,
-        )
-        if user_cached:
-            candidates.append([user_cached])
-
-        # 3. Global biome on PATH
-        which_biome = resolve_binary("biome", project_root, allow_local_tools=trusted)
-        if which_biome:
-            candidates.append([which_biome])
-
-        for cand in candidates:
-            try:
-                res = subprocess.run(
-                    [*cand, "--version"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=5.0,
+            # 1. Local node_modules/.bin/biome (only when explicitly trusted)
+            if trusted:
+                node_bin = resolve_binary(
+                    project_root / "node_modules" / ".bin" / f"biome{cmd_ext}",
+                    project_root,
+                    allow_local_tools=True,
                 )
-                if res.returncode == 0:
-                    self._cached_runner = cand
-                    return self._cached_runner
-            except (OSError, subprocess.SubprocessError):
-                continue
+                if node_bin:
+                    candidates.append([node_bin])
 
-        return None
+            # 2. Standalone cached binary in ~/.vibetrace/bin/biome
+            user_cached = resolve_binary(
+                Path.home() / ".vibetrace" / "bin" / f"biome{exe_ext}",
+                project_root,
+                allow_local_tools=trusted,
+            )
+            if user_cached:
+                candidates.append([user_cached])
+
+            # 3. Global biome on PATH
+            which_biome = resolve_binary("biome", project_root, allow_local_tools=trusted)
+            if which_biome:
+                candidates.append([which_biome])
+
+            for cand in candidates:
+                try:
+                    res = subprocess.run(
+                        [*cand, "--version"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=5.0,
+                    )
+                    if res.returncode == 0:
+                        return cand
+                except (OSError, subprocess.SubprocessError):
+                    continue
+
+            return None
+
+        runner = cached_tool_probe(self, project_root, _probe)
+        self._cached_runner = runner
+        return runner
 
     def is_available(self, project_root: Path) -> bool:
         """Returns True if a working Biome runner is available."""

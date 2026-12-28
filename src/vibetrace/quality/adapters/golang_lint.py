@@ -17,6 +17,7 @@ from typing import Any
 
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
+    cached_tool_probe,
     is_local_tools_allowed,
     normalize_finding_path,
     resolve_binary,
@@ -80,80 +81,82 @@ class GolangLintAdapter(LinterSubEngine):
 
     def _find_runner(self, project_root: Path) -> list[str] | None:
         """Finds golangci-lint executable in PATH or workspace for trusted repositories."""
-        # golangci-lint loads .golangci.yml and invokes Go tooling inside project_root,
-        # so require explicit repository trust before discovering or running it.
-        if not is_local_tools_allowed(project_root, allow_local_tools=self.allow_local_tools):
-            return None
-
         resolved_root = project_root.resolve(strict=False)
-        cached = self._cached_runners.get(resolved_root)
-        if cached is not None:
-            return cached
 
-        candidates: list[list[str]] = []
-        is_win = os.name == "nt"
-        exe_ext = ".exe" if is_win else ""
+        def _probe(trusted: bool) -> list[str] | None:
+            # golangci-lint loads .golangci.yml and invokes Go tooling inside project_root,
+            # so require explicit repository trust before discovering or running it.
+            if not trusted:
+                return None
 
-        # 1. System PATH
-        which_gl = resolve_binary(
-            "golangci-lint",
-            project_root,
-            allow_local_tools=self.allow_local_tools,
-        )
-        if which_gl:
-            candidates.append([which_gl])
+            candidates: list[list[str]] = []
+            is_win = os.name == "nt"
+            exe_ext = ".exe" if is_win else ""
 
-        # 2. GOPATH / GOBIN
-        gopath = os.environ.get("GOPATH")
-        if gopath:
-            bin_gl = resolve_binary(
-                Path(gopath) / "bin" / f"golangci-lint{exe_ext}",
+            # 1. System PATH
+            which_gl = resolve_binary(
+                "golangci-lint",
                 project_root,
                 allow_local_tools=self.allow_local_tools,
             )
-            if bin_gl:
-                candidates.append([bin_gl])
+            if which_gl:
+                candidates.append([which_gl])
 
-        # 3. User home go/bin
-        home_go_bin = resolve_binary(
-            Path.home() / "go" / "bin" / f"golangci-lint{exe_ext}",
-            project_root,
-            allow_local_tools=self.allow_local_tools,
-        )
-        if home_go_bin:
-            candidates.append([home_go_bin])
-
-        # 4. go run fallback if go exists (pinned version)
-        which_go = resolve_binary(
-            "go",
-            project_root,
-            allow_local_tools=self.allow_local_tools,
-        )
-        if which_go:
-            candidates.append(
-                [
-                    which_go,
-                    "run",
-                    "github.com/golangci/golangci-lint/cmd/golangci-lint@v1.61.0",
-                ]
-            )
-
-        for cand in candidates:
-            try:
-                res = subprocess.run(
-                    [*cand, "version"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=5.0,
+            # 2. GOPATH / GOBIN
+            gopath = os.environ.get("GOPATH")
+            if gopath:
+                bin_gl = resolve_binary(
+                    Path(gopath) / "bin" / f"golangci-lint{exe_ext}",
+                    project_root,
+                    allow_local_tools=self.allow_local_tools,
                 )
-                if res.returncode == 0:
-                    self._cached_runners[resolved_root] = cand
-                    return cand
-            except (OSError, subprocess.SubprocessError):
-                continue
+                if bin_gl:
+                    candidates.append([bin_gl])
 
-        return None
+            # 3. User home go/bin
+            home_go_bin = resolve_binary(
+                Path.home() / "go" / "bin" / f"golangci-lint{exe_ext}",
+                project_root,
+                allow_local_tools=self.allow_local_tools,
+            )
+            if home_go_bin:
+                candidates.append([home_go_bin])
+
+            # 4. go run fallback if go exists (pinned version)
+            which_go = resolve_binary(
+                "go",
+                project_root,
+                allow_local_tools=self.allow_local_tools,
+            )
+            if which_go:
+                candidates.append(
+                    [
+                        which_go,
+                        "run",
+                        "github.com/golangci/golangci-lint/cmd/golangci-lint@v1.61.0",
+                    ]
+                )
+
+            for cand in candidates:
+                try:
+                    res = subprocess.run(
+                        [*cand, "version"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=5.0,
+                    )
+                    if res.returncode == 0:
+                        return cand
+                except (OSError, subprocess.SubprocessError):
+                    continue
+
+            return None
+
+        runner = cached_tool_probe(self, project_root, _probe)
+        if runner is not None:
+            self._cached_runners[resolved_root] = runner
+        return runner
 
     def is_available(self, project_root: Path) -> bool:
         """Returns True if repository is trusted, runner is found, and go.mod or .go exists."""
