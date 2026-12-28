@@ -235,11 +235,12 @@ export interface CoverageGateReportUI {
   threshold_pct: number;
   enforced: boolean;
   passed: boolean;
+  status?: "PASSED" | "FAILED" | "ADVISORY" | "N/A" | string;
   total_target_symbols: number;
   tested_symbols_count: number;
-  ast_symbol_coverage_pct: number;
+  ast_symbol_coverage_pct: number | null;
   line_coverage_pct?: number | null;
-  effective_coverage_pct: number;
+  effective_coverage_pct: number | null;
   coverage_source: string;
   untested_symbols: UntestedSymbolUI[];
 }
