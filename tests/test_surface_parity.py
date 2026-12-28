@@ -197,6 +197,11 @@ SHARED_CAPABILITIES: dict[str, CapabilitySpec] = {
         mcp=("vibetrace_project_links",),
         rest=("GET /api/project/links",),
     ),
+    "architecture_report": CapabilitySpec(
+        cli=("report",),
+        mcp=("vibetrace_architecture_report",),
+        rest=("GET /api/report",),
+    ),
 }
 
 CLI_ONLY_COMMANDS: set[str] = {

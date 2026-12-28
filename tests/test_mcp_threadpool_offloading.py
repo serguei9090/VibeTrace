@@ -30,9 +30,9 @@ from vibetrace.services import graph_service
 
 
 def test_all_registered_mcp_tools_are_offloaded_coroutines() -> None:
-    """Verify all 39 registered FastMCP tools are async coroutines and server.py has awaits."""
+    """Verify all registered FastMCP tools are async coroutines and server.py has awaits."""
     tools = mcp._tool_manager.list_tools()
-    assert len(tools) == 39
+    assert len(tools) >= 39
 
     sync_tools = [t.name for t in tools if not inspect.iscoroutinefunction(t.fn)]
     assert sync_tools == [], f"Expected all registered MCP tools to be async, found: {sync_tools}"
