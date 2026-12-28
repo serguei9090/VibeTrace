@@ -6,7 +6,7 @@ export interface DisclosureTriggerProps {
   ref: React.RefObject<HTMLButtonElement | null>;
   type: "button";
   "aria-expanded": boolean;
-  "aria-controls": string;
+  "aria-controls"?: string;
   "aria-haspopup"?: React.AriaAttributes["aria-haspopup"];
   onClick: () => void;
 }
@@ -180,7 +180,7 @@ export function Disclosure({
     ref: triggerRef,
     type: "button",
     "aria-expanded": open,
-    "aria-controls": panelId,
+    ...(open ? { "aria-controls": panelId } : {}),
     ...(haspopup ? { "aria-haspopup": haspopup } : {}),
     onClick: toggle,
   };

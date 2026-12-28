@@ -211,3 +211,61 @@ def test_ignore_spec_custom_pathspec_pattern(tmp_path: Path) -> None:
     spec = pathspec.PathSpec.from_lines("gitignore", ["fixtures/"])
     resolver = ModuleResolver(tmp_path, ignore_spec=spec)
     assert resolver.known_files == {"src/a.py"}
+
+
+def test_add_file_existing_and_remove_file_missing_preserve_sorted_cache(tmp_path: Path) -> None:
+    """Re-adding an existing file or removing a missing file must keep _sorted_known_files."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("pass\n", encoding="utf-8")
+
+    resolver = ModuleResolver(tmp_path)
+
+    # Populate _sorted_known_files via an unresolved lookup
+    assert resolver.resolve("nonexistent_external_pkg", current_file="src/main.py") is None
+    cached_list = resolver._sorted_known_files
+    assert cached_list is not None
+
+    # Re-adding an already registered file (including with ./ prefix) must preserve the cached list
+    resolver.add_file("src/main.py")
+    assert resolver._sorted_known_files is cached_list
+
+    resolver.add_file("./src/main.py")
+    assert resolver._sorted_known_files is cached_list
+
+    # Removing an unregistered file must also preserve the cached list
+    resolver.remove_file("src/does_not_exist.py")
+    assert resolver._sorted_known_files is cached_list
+
+
+def test_get_module_name_reverse_index_overrides_removals_and_reassignment(tmp_path: Path) -> None:
+    """get_module_name must stay accurate across overrides, removals, and map reassignment."""
+    (tmp_path / "lib" / "pkg").mkdir(parents=True)
+    (tmp_path / "lib" / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+
+    resolver = ModuleResolver(tmp_path)
+    assert resolver.get_module_name("lib/pkg/mod.py") == "pkg.mod"
+
+    # Higher-priority src/pkg/mod.py overrides "pkg.mod"; lib/pkg/mod.py keeps "lib.pkg.mod"
+    resolver.add_file("src/pkg/mod.py")
+    assert resolver.resolve("pkg.mod") == "src/pkg/mod.py"
+    assert resolver.get_module_name("src/pkg/mod.py") == "pkg.mod"
+    assert resolver.get_module_name("lib/pkg/mod.py") == "lib.pkg.mod"
+
+    # Removing src/pkg/mod.py deletes only its keys from module_map and reverse index
+    resolver.remove_file("src/pkg/mod.py")
+    assert "pkg.mod" not in resolver.module_map
+    assert "src.pkg.mod" not in resolver.module_map
+    assert resolver.module_map.get("lib.pkg.mod") == "lib/pkg/mod.py"
+    assert resolver.get_module_name("lib/pkg/mod.py") == "lib.pkg.mod"
+
+    # Direct reassignment of module_map lazily rebuilds reverse index in insertion order
+    resolver.module_map = {
+        "src.custom.alias": "src/custom/tool.py",
+        "custom.first": "src/custom/tool.py",
+        "custom.second": "src/custom/tool.py",
+        "solo_mod": "solo.py",
+    }
+    assert resolver._path_to_modules is None
+    assert resolver.get_module_name("src/custom/tool.py") == "custom.first"
+    assert resolver.get_module_name("solo.py") == "solo_mod"
+    assert resolver._path_to_modules is not None

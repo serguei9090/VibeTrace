@@ -25,6 +25,7 @@ import {
   ToggleGroup,
   useAnnouncer,
 } from "../../../components/ui";
+import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import type { GraphData, RawGraphEdge, RawGraphNode } from "../types";
 import { buildFileTree } from "../utils/treeHierarchy";
 
@@ -417,7 +418,7 @@ export const TreeSidebar: React.FC<TreeSidebarProps> = ({
             checked={showAnonymous}
             onChange={(e) => onToggleAnonymous(e.target.checked)}
           />
-          <span>Show Anonymous Closures</span>
+          <span>{MAP_ROOM_COPY.showUnnamedFunctions}</span>
         </label>
         <button
           type="button"

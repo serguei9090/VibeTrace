@@ -379,6 +379,201 @@ def test_semgrep_composite_patterns_not_and_inside(tmp_path) -> None:
     assert custom_findings[0].non_compliant_snippet == "eval(user_input)"
 
 
+def test_pattern_inside_nested_scopes_top_level_and_negative_patterns(tmp_path) -> None:
+    """Verifies nested scopes, top-level non-enclosed matches, and negative patterns."""
+    from vibetrace.security.models import Severity
+    from vibetrace.security.rule_sync import DeclarativeRule, RuleCatalogManager
+
+    rule = DeclarativeRule(
+        id="test:nested-scoped-eval",
+        cwe_id="CWE-95",
+        severity=Severity.HIGH,
+        title="Nested eval in api_handler",
+        message="Avoid eval in api_handler",
+        pattern=r"\beval\s*\(",
+        languages=("py",),
+        negative_pattern=r"safe_literal",
+        patterns_not=(r"trusted_expr",),
+        pattern_inside=r"def\s+api_handler\s*\(",
+    )
+    (tmp_path / "nested.py").write_text(
+        "eval(top_level_before)\n"
+        "def helper(x):\n"
+        "    if x:\n"
+        "        eval(x)\n"
+        "def api_handler(user_input):\n"
+        "    if user_input:\n"
+        "        for item in user_input:\n"
+        "            eval(safe_literal)\n"
+        "            eval(trusted_expr)\n"
+        "            eval(item)\n"
+        "eval(top_level_after)\n",
+        encoding="utf-8",
+    )
+
+    findings = RuleCatalogManager.scan_file_with_rules("nested.py", tmp_path, [rule])
+    assert len(findings) == 1
+    assert findings[0].start_line == 10
+    assert findings[0].non_compliant_snippet == "eval(item)"
+
+
+def test_is_enclosed_by_direct_str_compiled_and_edge_cases() -> None:
+    """Verifies _is_enclosed_by handles str, compiled, empty patterns, and top-level lines."""
+    import re
+
+    from vibetrace.security.rule_sync import _is_enclosed_by
+
+    lines = [
+        "def outer_fn():",
+        "    if True:",
+        "        inner_call()",
+        "def other_fn():",
+        "    inner_call()",
+        "top_level_call()",
+    ]
+
+    # Direct str calls
+    assert _is_enclosed_by(lines, 3, r"def\s+outer_fn\s*\(") is True
+    assert _is_enclosed_by(lines, 5, r"def\s+outer_fn\s*\(") is False
+    assert _is_enclosed_by(lines, 6, r"def\s+outer_fn\s*\(") is False
+    assert _is_enclosed_by(lines, 6, "") is True
+
+    # Pre-compiled re.Pattern calls
+    compiled = re.compile(r"def\s+outer_fn\s*\(")
+    assert _is_enclosed_by(lines, 3, compiled) is True
+    assert _is_enclosed_by(lines, 5, compiled) is False
+    assert _is_enclosed_by(lines, 6, compiled) is False
+    assert _is_enclosed_by(lines, 6, re.compile("")) is True
+
+
+def test_declarative_rule_equality_hashing_and_invalid_regex_guard(tmp_path) -> None:
+    """Verifies compiled fields preserve equality/hashing and invalid regexes are skipped."""
+    from vibetrace.security.models import Severity
+    from vibetrace.security.rule_sync import DeclarativeRule, RuleCatalogManager
+
+    r1 = DeclarativeRule(
+        id="test:eq",
+        cwe_id="CWE-95",
+        severity=Severity.HIGH,
+        title="Eval",
+        message="Avoid eval",
+        pattern=r"\beval\s*\(",
+        languages=("py",),
+        negative_pattern=r"safe",
+        patterns_not=(r"trusted",),
+        pattern_inside=r"def\s+handler",
+    )
+    r2 = DeclarativeRule(
+        id="test:eq",
+        cwe_id="CWE-95",
+        severity=Severity.HIGH,
+        title="Eval",
+        message="Avoid eval",
+        pattern=r"\beval\s*\(",
+        languages=("py",),
+        negative_pattern=r"safe",
+        patterns_not=(r"trusted",),
+        pattern_inside=r"def\s+handler",
+    )
+    assert r1 == r2
+    assert hash(r1) == hash(r2)
+    assert len({r1, r2}) == 1
+
+    # Malformed regex patterns in _rule_from_dict return None instead of raising re.error
+    assert (
+        RuleCatalogManager._rule_from_dict(
+            {"id": "bad:pat", "pattern-regex": "[unclosed", "languages": ["py"]}
+        )
+        is None
+    )
+    assert (
+        RuleCatalogManager._rule_from_dict(
+            {
+                "id": "bad:neg",
+                "pattern-regex": r"\beval\(",
+                "pattern-not-regex": "(unclosed",
+                "languages": ["py"],
+            }
+        )
+        is None
+    )
+
+    # Batch load skips malformed local rule while preserving valid sibling rule
+    rules_dir = tmp_path / ".vibetrace" / "rules"
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    (rules_dir / "mixed.json").write_text(
+        '{"rules": ['
+        '{"id": "custom:bad", "pattern-regex": "[invalid", "languages": ["py"]},'
+        '{"id": "custom:good", "pattern-regex": "\\\\beval\\\\(", "languages": ["py"]}'
+        "]}",
+        encoding="utf-8",
+    )
+    db = IndexerDB(str(tmp_path / ".vibetrace" / "vibetrace.db"))
+    db.upsert_node(_node("p1", "py_fn", 1, 5))
+    loaded = RuleCatalogManager.sync_and_load_rules(db, tmp_path)
+    loaded_ids = {r.id for r in loaded}
+    assert "custom:bad" not in loaded_ids
+    assert "custom:good" in loaded_ids
+
+
+def test_scan_file_defers_is_enclosed_by_on_non_matching_and_top_level_lines(
+    tmp_path, monkeypatch
+) -> None:
+    """Regression: _is_enclosed_by must not run on non-matching or walk top-level lines."""
+    from vibetrace.security import rule_sync
+    from vibetrace.security.models import Severity
+    from vibetrace.security.rule_sync import DeclarativeRule, RuleCatalogManager
+
+    scoped_rules = [
+        DeclarativeRule(
+            id=f"test:scoped-{i}",
+            cwe_id="CWE-95",
+            severity=Severity.HIGH,
+            title=f"Scoped {i}",
+            message=f"Scoped {i}",
+            pattern=rf"\bspecial_sink_{i}\s*\(",
+            languages=("py",),
+            pattern_inside=rf"def\s+handler_{i}\s*\(",
+        )
+        for i in range(10)
+    ]
+
+    lines = []
+    for i in range(500):
+        if i % 10 == 0:
+            lines.append(f"top_const_{i} = {i}")
+        elif i % 10 == 1:
+            lines.append(f"def safe_func_{i}(val):")
+        else:
+            lines.append(f"    res_{i} = val + {i}")
+    (tmp_path / "large_clean.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    orig_is_enclosed_by = rule_sync._is_enclosed_by
+    calls: list[int] = []
+
+    def spy_is_enclosed_by(file_lines, line_idx, pattern):
+        calls.append(line_idx)
+        return orig_is_enclosed_by(file_lines, line_idx, pattern)
+
+    monkeypatch.setattr(rule_sync, "_is_enclosed_by", spy_is_enclosed_by)
+
+    findings = RuleCatalogManager.scan_file_with_rules("large_clean.py", tmp_path, scoped_rules)
+    assert findings == []
+    assert calls == []
+
+    # Verify top-level line short-circuits immediately without walking preceding lines
+    class _FailOnBackwardWalk(list):
+        def __getitem__(self, index):
+            if isinstance(index, int) and index < len(self) - 1:
+                raise AssertionError(f"Unexpected backward walk to line index {index}")
+            return super().__getitem__(index)
+
+    top_level_lines = _FailOnBackwardWalk(["def handler_0():", "    x = 1", "special_sink_0(x)"])
+    compiled_inside = scoped_rules[0]._compiled_pattern_inside
+    assert compiled_inside is not None
+    assert orig_is_enclosed_by(top_level_lines, 3, compiled_inside) is False
+
+
 def test_language_aware_rule_filtering_and_initial_seed(tmp_path) -> None:
     """Verifies project-language detection filters rules to only languages in the repo."""
     from vibetrace.security.rule_sync import RuleCatalogManager

@@ -188,6 +188,7 @@ export default function App() {
       <div className="graph-container">
         <SkipLink />
         <MapHeader
+          apiUrl={API_URL}
           workspaceMode={workspaceMode}
           onWorkspaceModeChange={setWorkspaceMode}
           filter={filter}

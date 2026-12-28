@@ -127,11 +127,11 @@ test.describe("Dedicated overlay layer, centered recovery cards, and ErrorBounda
     // Assertive screen reader announcement
     await expect(page.locator('[data-announcer="assertive"]')).toContainText("Error:");
 
-    // Header, controls, and legend remain visible and unobstructed
+    // Header, controls, and legend toggle remain visible and unobstructed
     const header = page.locator(".vibe-header");
     await expect(header).toBeVisible();
     await expect(page.locator(".react-flow__controls")).toBeVisible();
-    await expect(page.getByText("Nodes:")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Legend" })).toBeVisible();
 
     const headerBox = await header.boundingBox();
     const cardBox = await card.boundingBox();

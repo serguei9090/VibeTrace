@@ -101,6 +101,64 @@ body {
   box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
+.vibe-input-sm {
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  border-radius: 6px;
+  max-width: none;
+}
+
+.vibe-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--input-bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
+  padding: 8px 32px 8px 12px;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.vibe-select:hover:not(:disabled) {
+  border-color: var(--text-dim);
+}
+
+.vibe-select:focus {
+  border-color: var(--primary-color);
+  background-color: var(--input-focus-bg);
+}
+
+.vibe-select:focus:not(:focus-visible) {
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.vibe-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.vibe-select option {
+  background: #0f172a;
+  color: var(--text-main);
+}
+
+.vibe-select-sm {
+  padding: 4px 28px 4px 10px;
+  font-size: 0.75rem;
+  border-radius: 6px;
+  background-position: right 8px center;
+}
+
 /* Modern Button */
 .vibe-button {
   display: flex;

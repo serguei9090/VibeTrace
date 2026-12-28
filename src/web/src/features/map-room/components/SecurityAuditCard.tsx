@@ -9,7 +9,13 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Disclosure } from "../../../components/ui";
+import {
+  ApprovalComposer,
+  Disclosure,
+  SECURITY_DISPOSITION_OPTIONS,
+  useActionFeedback,
+} from "../../../components/ui";
+import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import type { SecurityAuditReportUI, SecurityFindingUI } from "../types";
 
 interface SecurityAuditCardProps {
@@ -47,12 +53,11 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
 }) => {
   const [findings, setFindings] = useState<SecurityFindingUI[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [rationale, setRationale] = useState("Security review verified");
-  const [tag, setTag] = useState("risk-accepted");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [composingId, setComposingId] = useState<string | null>(null);
+  const { runAction, copyText, isCopied } = useActionFeedback();
 
   useEffect(() => {
+    setComposingId(null);
     if (!filePath || filePath === "external") {
       setFindings([]);
       return;
@@ -80,32 +85,49 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
     };
   }, [apiUrl, filePath, startLine, endLine]);
 
-  const approve = async (f: SecurityFindingUI) => {
-    setBusyId(f.id);
-    try {
-      await axios.post(`${apiUrl}/api/security/approve`, {
-        finding_id: f.id,
-        rule_id: f.rule_id,
-        file_path: f.file_path,
-        code_hash: f.code_hash,
-        severity: f.severity,
-        rationale: rationale || "Security review verified",
-        status: "APPROVED",
-        tag,
-        reviewed_by: "developer",
-      });
-      setFindings((prev) =>
-        prev.map((x) => (x.id === f.id ? { ...x, status: "APPROVED", tag, rationale } : x))
-      );
-    } finally {
-      setBusyId(null);
+  const approve = async (f: SecurityFindingUI, nextRationale: string, nextTag: string) => {
+    let actionErr: unknown;
+    await runAction(
+      async () => {
+        await axios.post(`${apiUrl}/api/security/approve`, {
+          finding_id: f.id,
+          rule_id: f.rule_id,
+          file_path: f.file_path,
+          code_hash: f.code_hash,
+          severity: f.severity,
+          rationale: nextRationale,
+          status: "APPROVED",
+          tag: nextTag,
+          reviewed_by: "developer",
+        });
+        setFindings((prev) =>
+          prev.map((x) =>
+            x.id === f.id ? { ...x, status: "APPROVED", tag: nextTag, rationale: nextRationale } : x
+          )
+        );
+        setComposingId(null);
+      },
+      {
+        pending: `Approving security exception for ${f.cwe_id}...`,
+        success: `Approved security exception for ${f.cwe_id}.`,
+        error: (_err, msg) => `Failed to approve security exception: ${msg}`,
+        onError: (err) => {
+          actionErr = err;
+        },
+      }
+    );
+    if (actionErr) {
+      throw actionErr;
     }
   };
 
   const copyPrompt = async (f: SecurityFindingUI) => {
-    await navigator.clipboard.writeText(buildFixPrompt(f));
-    setCopiedId(f.id);
-    setTimeout(() => setCopiedId(null), 1500);
+    await copyText(buildFixPrompt(f), {
+      key: f.id,
+      successMessage: `Copied fix prompt for ${f.cwe_id}.`,
+      errorMessage: "Failed to copy fix prompt to clipboard.",
+      resetDelayMs: 1500,
+    });
   };
 
   if (findings.length === 0) return null;
@@ -125,21 +147,27 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
       {findings.map((f) => {
         const open = openId === f.id;
         const approved = f.status === "APPROVED";
+        const isComposing = composingId === f.id;
         const color = SEVERITY_COLOR[f.severity] ?? "#94a3b8";
         return (
           <Disclosure
             key={f.id}
             open={open}
-            onOpenChange={(next) => setOpenId(next ? f.id : null)}
+            onOpenChange={(next) => {
+              setOpenId(next ? f.id : null);
+              if (!next && composingId === f.id) {
+                setComposingId(null);
+              }
+            }}
             closeOnEscape
           >
             {({ triggerProps, panelProps, containerProps }) => (
               <div {...containerProps} style={{ fontSize: 11, color: "#e2e8f0" }}>
                 <button {...triggerProps} className="vibe-disclosure-trigger">
                   {approved ? (
-                    <ShieldCheck size={13} color="#34d399" />
+                    <ShieldCheck size={13} color="#34d399" aria-hidden="true" />
                   ) : (
-                    <ShieldAlert size={13} color={color} />
+                    <ShieldAlert size={13} color={color} aria-hidden="true" />
                   )}
                   <span style={{ color, fontWeight: 700 }}>{f.severity}</span>
                   <span
@@ -157,7 +185,11 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                   <span style={{ flex: 1 }}>
                     {f.cwe_id} · {f.title} (L{f.start_line})
                   </span>
-                  {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  {open ? (
+                    <ChevronUp size={13} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={13} aria-hidden="true" />
+                  )}
                 </button>
                 {open && (
                   <div
@@ -166,12 +198,22 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                   >
                     <div>{f.message}</div>
                     {f.metadata?.taint_path && (
-                      <div style={{ color: "#fdba74" }}>
-                        Reachable from untrusted input: {f.metadata.taint_path.join(" → ")}
+                      <div
+                        style={{
+                          color: "#fdba74",
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          gap: 6,
+                        }}
+                      >
+                        <span>
+                          Reachable from untrusted input: {f.metadata.taint_path.join(" → ")}
+                        </span>
                         {onShowPath && (
                           <button
                             type="button"
-                            style={{ marginLeft: 8 }}
+                            className="vibe-btn vibe-btn-sm"
                             onClick={() =>
                               onShowPath(
                                 f.metadata?.taint_path?.[0] ?? "",
@@ -187,7 +229,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                     {f.metadata?.tainted_variables &&
                       Object.keys(f.metadata.tainted_variables).length > 0 && (
                         <div style={{ fontSize: 10.5, color: "#cbd5e1" }}>
-                          Tainted Def-Use variables:{" "}
+                          {MAP_ROOM_COPY.untrustedDataVariables}:{" "}
                           {Object.entries(f.metadata.tainted_variables)
                             .map(([fn, vars]) => `${fn}(${vars.join(", ")})`)
                             .join(" → ")}
@@ -209,40 +251,46 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                         Approved{f.tag ? ` [${f.tag}]` : ""}: {f.rationale}
                       </div>
                     )}
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <button type="button" onClick={() => copyPrompt(f)}>
-                        {copiedId === f.id ? <Check size={11} /> : <ClipboardCopy size={11} />} Copy
-                        AI fix prompt
+                    <div
+                      style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}
+                    >
+                      <button
+                        type="button"
+                        className="vibe-btn vibe-btn-sm"
+                        onClick={() => copyPrompt(f)}
+                      >
+                        {isCopied(f.id) ? (
+                          <Check size={11} aria-hidden="true" />
+                        ) : (
+                          <ClipboardCopy size={11} aria-hidden="true" />
+                        )}{" "}
+                        Copy AI fix prompt
                       </button>
-                      {!approved && (
-                        <>
-                          <select
-                            aria-label="Disposition tag"
-                            value={tag}
-                            onChange={(e) => setTag(e.target.value)}
-                            style={{ fontSize: 11 }}
-                          >
-                            <option value="risk-accepted">risk-accepted</option>
-                            <option value="no-alternative">no-alternative</option>
-                            <option value="false-positive">false-positive</option>
-                            <option value="compensating-control">compensating-control</option>
-                          </select>
-                          <input
-                            aria-label="Approval rationale"
-                            value={rationale}
-                            onChange={(e) => setRationale(e.target.value)}
-                            style={{ flex: 1, fontSize: 11 }}
-                          />
-                          <button
-                            type="button"
-                            disabled={busyId === f.id}
-                            onClick={() => approve(f)}
-                          >
-                            Approve exception
-                          </button>
-                        </>
+                      {!approved && !isComposing && (
+                        <button
+                          type="button"
+                          className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                          onClick={() => setComposingId(f.id)}
+                        >
+                          Approve Exception
+                        </button>
                       )}
                     </div>
+                    {!approved && isComposing && (
+                      <ApprovalComposer
+                        compact
+                        dispositionOptions={SECURITY_DISPOSITION_OPTIONS}
+                        defaultDisposition="risk-accepted"
+                        dispositionLabel="Disposition tag"
+                        rationaleLabel="Approval rationale"
+                        rationalePlaceholder="Explain why this security exception is approved..."
+                        confirmLabel="Confirm Approval"
+                        onCancel={() => setComposingId(null)}
+                        onConfirm={({ rationale, tag }) =>
+                          approve(f, rationale, tag || "risk-accepted")
+                        }
+                      />
+                    )}
                   </div>
                 )}
               </div>

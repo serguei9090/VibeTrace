@@ -405,13 +405,15 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(docsTab).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("main")).toHaveCount(1);
     await expect(page.locator("h1")).toHaveCount(1);
-    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Documentation Search" })
+    ).toBeVisible();
     await expect(page.getByRole("tabpanel", { name: "Docs" })).toBeVisible();
 
     // Verify Docs search label, scope toggles, and DocChunkCard disclosure
     const docsSearch = page.getByLabel("Search documentation");
     await expect(docsSearch).toBeVisible();
-    const allScopeBtn = page.getByRole("button", { name: "ALL", exact: true });
+    const allScopeBtn = page.getByRole("button", { name: "All", exact: true });
     await expect(allScopeBtn).toHaveAttribute("aria-pressed", "true");
 
     const expandChunkBtn = page.getByRole("button", { name: /Expand docs\/ARCHITECTURE\.md/i });
@@ -446,7 +448,11 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.keyboard.press("Escape");
     await expect(projectBtn).toHaveAttribute("aria-expanded", "false");
 
-    // MapHeader: View mode toggles, Follow AI Agent, GPU Turbo
+    // MapHeader: Tools popover houses view mode toggles, Follow AI Agent, GPU Turbo
+    const toolsBtn = page.getByRole("button", { name: "Tools", exact: true });
+    await expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
+    await toolsBtn.click();
+    await expect(toolsBtn).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByRole("button", { name: "Hierarchical Explorer" })).toHaveAttribute(
       "aria-pressed",
       "true"
@@ -457,8 +463,10 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "false");
     await followAgentBtn.click();
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "true");
-    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
+    const gpuToggle = page.getByRole("button", { name: "Fast rendering" });
     await expect(gpuToggle).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.press("Escape");
+    await expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
 
     // TreeSidebar: Open via IconButton, verify filter label, kind chips, tree disclosures, row IconButtons
     const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
@@ -495,7 +503,10 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     );
     await hideFilterBtn.click();
 
-    // TracePathBar: labeled select, From/To inputs, Trace, Save bookmark, cancel IconButton, route toggles
+    // TracePathBar: collapsed pill expands on click -> labeled select, From/To inputs, Trace, Save bookmark, cancel IconButton, route toggles
+    const tracepathTrigger = page.getByRole("button", { name: "Tracepath" });
+    await expect(tracepathTrigger).toHaveAttribute("aria-expanded", "false");
+    await tracepathTrigger.click();
     const savedSelect = page.getByLabel("Saved Architectural Traces");
     await expect(savedSelect).toBeVisible();
     await page.getByLabel("From symbol").fill("src.App");
@@ -522,12 +533,14 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.getByRole("button", { name: "Cancel bookmark" }).click();
     await page.getByRole("button", { name: "Clear tracepath" }).click();
 
-    // WebGPUCanvas: Enable GPU Turbo, verify role="img" + aria-label, keyboard-select node -> opens CodeInspectorDrawer
-    await gpuToggle.click();
-    await expect(page.getByRole("button", { name: /GPU \(/i })).toHaveAttribute(
+    // WebGPUCanvas: Enable Fast rendering via Tools popover, verify role="img" + aria-label, keyboard-select node -> opens CodeInspectorDrawer
+    await toolsBtn.click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
+    await expect(page.getByRole("button", { name: "Fast rendering" })).toHaveAttribute(
       "aria-pressed",
       "true"
     );
+    await page.keyboard.press("Escape");
     const gpuCanvas = page.locator("canvas[role='img']");
     await expect(gpuCanvas).toHaveAttribute("aria-label", /Interactive architecture graph canvas/i);
 
@@ -573,14 +586,15 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
 
     const sidebarToggle = page.getByRole("button", { name: /Code Hierarchy Sidebar/i });
     await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false");
-    const controlsId = await sidebarToggle.getAttribute("aria-controls");
-    expect(controlsId).toBeTruthy();
+    await expect(sidebarToggle).not.toHaveAttribute("aria-controls");
 
     // Open via keyboard (Enter)
     await sidebarToggle.focus();
     await page.keyboard.press("Enter");
 
     await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
+    const controlsId = await sidebarToggle.getAttribute("aria-controls");
+    expect(controlsId).toBeTruthy();
     const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
     await expect(sidebar).toBeVisible();
     await expect(sidebar).toHaveAttribute("id", controlsId!);
@@ -618,8 +632,10 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // Enable GPU Turbo to use keyboard symbol navigator trigger
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    // Enable Fast rendering via Tools popover to use keyboard symbol navigator trigger
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
+    await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
@@ -860,7 +876,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
       "true"
     );
     await expect(
-      dialog.getByRole("button", { name: "Inspect calls edge from Caller6 to App at line 20" })
+      dialog.getByRole("button", { name: "L20: Inspect calls edge from Caller6 to App" })
     ).toBeVisible();
 
     const showAllCalleesBtn = dialog.getByRole("button", { name: /Show all 8 callees/i });
@@ -874,7 +890,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
 
     // Activate outgoing call-site edge button via keyboard (Enter)
     const callee7EdgeBtn = dialog.getByRole("button", {
-      name: "Inspect calls edge from App to Callee7 at line 46",
+      name: "L46: Inspect calls edge from App to Callee7",
     });
     await expect(callee7EdgeBtn).toBeVisible();
     await callee7EdgeBtn.focus();
@@ -888,7 +904,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
 
     // Activate incoming caller edge button via keyboard (Space) -> switches to caller source and highlights line 22
     const incomingEdgeBtn = dialog.getByRole("button", {
-      name: "Inspect routes edge from get_graph to App at line 22",
+      name: "L22: Inspect routes edge from get_graph to App",
     });
     await incomingEdgeBtn.focus();
     await page.keyboard.press("Space");
@@ -909,8 +925,10 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // Enable WebGPU Turbo mode
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    // Enable Fast rendering mode via Tools popover
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
+    await page.keyboard.press("Escape");
     const gpuCanvas = page.locator("canvas[role='img']");
     await expect(gpuCanvas).toBeVisible();
 
@@ -1123,6 +1141,7 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
     await expectNoColorContrastViolations(page, "Map Room");
 
     // 2. Map Room with active Trace (Route 1 & Route 2)
+    await page.getByRole("button", { name: "Tracepath" }).click();
     await page.getByLabel("From symbol").fill("src.App");
     await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
     await page.getByRole("button", { name: "Trace", exact: true }).click();
@@ -1134,8 +1153,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
     await page.getByRole("button", { name: "Clear tracepath" }).click();
 
     // 3. Code Inspector Drawer with Split, Security, and Quality audit cards
-    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
-    await gpuToggle.click();
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
+    await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
@@ -1161,7 +1181,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
 
     // 5. Docs Workspace (Search Results + Catalogs)
     await page.getByRole("tab", { name: "Docs" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Documentation Search" })
+    ).toBeVisible();
     await expectNoColorContrastViolations(page, "Docs Workspace (Search)");
 
     const catalogsTab = page.getByRole("tab", { name: /Catalogs/i });
@@ -1260,7 +1282,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
       expect(inspectSize.height).toBeGreaterThanOrEqual(24);
       await inspectBtn.click();
     } else {
-      await page.getByRole("button", { name: /GPU Turbo/i }).click();
+      await page.getByRole("button", { name: "Tools", exact: true }).click();
+      await page.getByRole("button", { name: "Fast rendering" }).click();
+      await page.keyboard.press("Escape");
       const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
       await navigatorBtn.focus();
       await page.keyboard.press("Enter");
@@ -1287,7 +1311,9 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
 
     // 5. Docs Workspace with SearchInput clear button + DocChunkCard
     await page.getByRole("tab", { name: "Docs" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Documentation Search" })
+    ).toBeVisible();
     const docsSearch = page.getByLabel("Search documentation");
     await docsSearch.fill("architecture");
     await expect(page.getByRole("button", { name: "Clear documentation search" })).toBeVisible();
@@ -1317,11 +1343,14 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
       await expect(symbolSearch).toBeFocused();
       await expectVisibleFocusOutline(symbolSearch, `${modeLabel} symbol search input`);
 
-      // Open Code Inspector via GPU Turbo keyboard navigator and verify audit disclosure triggers
-      const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
-      if ((await gpuToggle.count()) > 0) {
+      // Open Code Inspector via Fast rendering keyboard navigator and verify audit disclosure triggers
+      const toolsBtn = page.getByRole("button", { name: "Tools", exact: true });
+      await toolsBtn.click();
+      const gpuToggle = page.getByRole("button", { name: "Fast rendering" });
+      if ((await gpuToggle.getAttribute("aria-pressed")) !== "true") {
         await gpuToggle.click();
       }
+      await page.keyboard.press("Escape");
       const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
       await navigatorBtn.focus();
       await page.keyboard.press("Enter");
@@ -1407,7 +1436,8 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(assertiveAnnouncer).toHaveClass(/sr-only/);
     await expect(assertiveAnnouncer).toHaveText("");
 
-    // AgentRadarBadge mounts a pre-mounted polite status region next to Follow AI Agent
+    // AgentRadarBadge mounts a pre-mounted polite status region next to Follow AI Agent inside Tools popover
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
     const followAgentBtn = page.getByRole("button", { name: "Follow AI Agent" });
     const radarStatus = followAgentBtn.locator("xpath=following-sibling::span[@role='status']");
     await expect(radarStatus).toHaveCount(1);
@@ -1415,7 +1445,8 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await expect(radarStatus).toHaveAttribute("aria-atomic", "true");
 
     // WebGPUCanvas keyboard navigation announces via root polite announcer (no duplicate local live region)
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
+    await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await expect(politeAnnouncer).toContainText("App, function, 1 of 3");
@@ -1550,6 +1581,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await page.goto("/");
 
     const politeAnnouncer = page.locator('[data-announcer="polite"]');
+    await page.getByRole("button", { name: "Tracepath" }).click();
     await page.getByLabel("From symbol").fill("src.App");
     await expect(politeAnnouncer).toContainText("1 reachable symbol from src.App");
 
@@ -1635,7 +1667,9 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await page.goto("/");
 
     // Open CodeInspectorDrawer via WebGPU keyboard navigator
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
+    await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
@@ -1749,28 +1783,200 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     releaseReview();
     await page.getByRole("tab", { name: /Architectural Splits/i }).click();
     await page.getByRole("button", { name: "Approve Baseline" }).click();
+    await page.getByLabel("Approval rationale").fill("Verified split baseline");
+    await page.getByRole("button", { name: "Confirm Baseline" }).click();
     const dashboardAlert = page.locator('[role="alert"]').filter({
       hasText: "Request failed with status code 500",
     });
     await expect(dashboardAlert).toBeVisible();
     await expect(dashboardAlert).toHaveAttribute("aria-live", "assertive");
     await expect(dashboardAlert).toHaveAttribute("aria-atomic", "true");
+    await expect(
+      page.locator('[role="alert"]').filter({ hasText: "Approval backend error" })
+    ).toBeVisible();
 
-    // Docs workspace: polite catalog loading status and empty search status
+    // Docs workspace: polite library loading status and empty search status
     await page.getByRole("tab", { name: "Docs" }).click();
     const catalogsLoading = page.locator('[role="status"]').filter({
-      hasText: "Loading catalogs...",
+      hasText: "Loading libraries...",
     });
     await expect(catalogsLoading).toBeVisible();
     await expect(catalogsLoading).toHaveAttribute("aria-live", "polite");
 
     releaseCatalogs();
     const emptyDocsStatus = page.locator('[role="status"]').filter({
-      hasText: 'No documentation chunks matched "architecture" in ALL scope.',
+      hasText: "No matching documents found",
     });
     await expect(emptyDocsStatus).toBeVisible();
     await expect(emptyDocsStatus).toHaveAttribute("aria-live", "polite");
     await expect(emptyDocsStatus).toHaveAttribute("aria-atomic", "true");
+  });
+
+  test("announces Dashboard scan completion, triage filter counts, and Docs sync/search errors without fake zero-match", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    let indexCalls = 0;
+    await page.route("**/api/docs/index**", async (route) => {
+      indexCalls += 1;
+      await route.fulfill({ json: { ok: true } });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const politeAnnouncer = page.locator('[data-announcer="polite"]');
+
+    // Switch to Quality Gate -> scan completes and politely announces verdict summary
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    await expect(politeAnnouncer).toContainText("Quality Gate scan complete: action required");
+
+    // Re-run Gate -> announces scan start then completion
+    await page.getByRole("button", { name: "Re-run Gate" }).click();
+    await expect(politeAnnouncer).toContainText("Quality Gate scan complete: action required");
+
+    // Filter triage table -> debounced polite announcement
+    const triageFilter = page.getByLabel("Filter symbols or files");
+    await triageFilter.fill("App");
+    await expect(politeAnnouncer).toHaveText("Showing 1 untested symbol.", { timeout: 2500 });
+
+    // Switch to Security tab and toggle Unapproved & CVEs
+    await page.getByRole("tab", { name: /Security, IaC & Secrets/i }).click();
+    await triageFilter.fill("");
+    await expect(politeAnnouncer).toHaveText("Showing 1 security finding.", { timeout: 2500 });
+    await page.getByRole("button", { name: /CVEs \(1\)/i }).click();
+    await expect(politeAnnouncer).toHaveText("Showing 1 CVE security finding.", { timeout: 2500 });
+
+    // Switch to Docs Workspace and trigger Sync All
+    await page.getByRole("tab", { name: "Docs" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Documentation RAG" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Sync All" }).click();
+    await expect(politeAnnouncer).toHaveText("Synced all documentation catalogs.");
+    expect(indexCalls).toBe(1);
+
+    // Fail /api/docs/search -> assertive error alert renders and zero-match status is NOT shown
+    await page.route("**/api/docs/search**", async (route) => {
+      await route.fulfill({
+        status: 500,
+        json: { detail: "Embedding service offline" },
+      });
+    });
+
+    const docsSearch = page.getByLabel("Search documentation");
+    await docsSearch.fill("security");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+
+    const searchErrorAlert = page.locator('[role="alert"]').filter({
+      hasText: "Embedding service offline",
+    });
+    await expect(searchErrorAlert).toBeVisible();
+    await expect(searchErrorAlert).toHaveAttribute("aria-live", "assertive");
+    await expect(
+      page.locator('[role="status"]').filter({ hasText: "No documentation chunks matched" })
+    ).toBeHidden();
+  });
+
+  test("announces Map Room audit approvals, prompt copies, bookmark mutations, and VibeBundle failures", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    await page.route("**/api/quality/audit**", async (route) => {
+      await route.fulfill({
+        json: {
+          total_functions_audited: 1,
+          high_complexity_functions: 1,
+          unapproved_count: 1,
+          complexities: [{ name: "App", start_line: 31, end_line: 120, cognitive_complexity: 26 }],
+          findings: [
+            {
+              id: "QUAL-1",
+              rule_id: "ts:cognitive-complexity",
+              severity: "HIGH",
+              title: "High cognitive complexity",
+              message: "Split nested conditionals.",
+              file_path: "src/web/src/App.tsx",
+              start_line: 31,
+              end_line: 120,
+              code_hash: "abc123",
+              status: "UNAPPROVED",
+            },
+          ],
+        },
+      });
+    });
+
+    await page.route("**/api/quality/approve**", async (route) => {
+      await route.fulfill({ json: { ok: true } });
+    });
+
+    await page.route("**/api/splits/approve**", async (route) => {
+      await route.fulfill({ json: { ok: true } });
+    });
+
+    await page.route("**/api/vibe/bundle**", async (route) => {
+      await route.fulfill({ status: 503, json: { detail: "Bundle packer unavailable" } });
+    });
+
+    await page.route("**/api/saved-traces/**", async (route) => {
+      if (route.request().method() === "DELETE") {
+        await route.fulfill({ status: 500, json: { detail: "Cannot delete bookmark" } });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    const politeAnnouncer = page.locator('[data-announcer="polite"]');
+    const assertiveAnnouncer = page.locator('[data-announcer="assertive"]');
+
+    // TracePathBar: save bookmark announces politely, delete failure surfaces in assertive StatusRegion
+    await page.getByLabel("From symbol").fill("src.App");
+    await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByLabel("Bookmark Name:").fill("CoreFlow");
+    await page
+      .locator("form")
+      .filter({ hasText: "Bookmark Name:" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(politeAnnouncer).toHaveText("Saved trace bookmark CoreFlow.");
+
+    await page.getByLabel("Saved Architectural Traces").selectOption("1");
+    await page.getByRole("button", { name: "Delete saved bookmark" }).click();
+    const deleteError = page.locator('[role="alert"]').filter({
+      hasText: "Cannot delete bookmark",
+    });
+    await expect(deleteError).toBeVisible();
+    await expect(deleteError).toHaveAttribute("aria-live", "assertive");
+
+    // Open CodeInspectorDrawer for src.App
+    await page.getByRole("button", { name: "Inspect src.App (function)" }).click();
+
+    // VibeBundleButton API failure announces assertively
+    await page.getByRole("button", { name: /Copy Vibe Bundle/i }).click();
+    await expect(assertiveAnnouncer).toHaveText(
+      "Failed to pack Vibe Bundle: Bundle packer unavailable"
+    );
+
+    // SplitAuditCard approval announces politely
+    await page.getByRole("button", { name: "Approve Split" }).click();
+    await page.getByRole("button", { name: "Confirm Baseline" }).click();
+    await expect(politeAnnouncer).toHaveText("Approved split baseline for App.");
+
+    // QualityAuditCard copy prompt & approve announce politely
+    await page.getByRole("button", { name: /High cognitive complexity/i }).click();
+    await page.getByRole("button", { name: /Copy Prompt/i }).click();
+    await expect(politeAnnouncer).toHaveText("Copied fix prompt for High cognitive complexity.");
+
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(politeAnnouncer).toHaveText("Approved quality finding High cognitive complexity.");
   });
 });
 
@@ -1880,16 +2086,15 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
     await expect(page.getByRole("main", { name: "Architecture Map Room" })).toBeVisible();
     await assertNoReflowClipping(page, 320);
 
-    // Verify secondary Map Tools disclosure works at 320px without clipping
-    const mapToolsBtn = page.getByRole("button", { name: /Map Tools/i });
+    // Verify header Tools disclosure works at 320px without clipping
+    const mapToolsBtn = page.getByRole("button", { name: "Tools", exact: true });
     await expect(mapToolsBtn).toBeVisible();
     await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "false");
     await mapToolsBtn.click();
     await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByLabel("Search symbols")).toBeVisible();
-    await expect(page.getByRole("button", { name: /Sync Graph/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Hierarchical Explorer" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Follow AI Agent" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /GPU Turbo/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Fast rendering" })).toBeVisible();
     await assertNoReflowClipping(page, 320);
     await page.keyboard.press("Escape");
     await expect(mapToolsBtn).toHaveAttribute("aria-expanded", "false");
@@ -1956,10 +2161,10 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
       .analyze();
     expect(dashboardAxe.violations).toEqual([]);
 
-    // 6. Docs Workspace at 320x568 — both RAG Catalogs and Documentation RAG search/results reachable by vertical scroll
+    // 6. Docs Workspace at 320x568 — both Doc Libraries and Documentation Search results reachable by vertical scroll
     await page.getByRole("tab", { name: "Docs" }).click();
-    await expect(page.getByText(/RAG Catalogs \(1\)/i)).toBeVisible();
-    const docsHeading = page.getByRole("heading", { level: 1, name: "Documentation RAG" });
+    await expect(page.getByText(/Doc Libraries \(1\)/i)).toBeVisible();
+    const docsHeading = page.getByRole("heading", { level: 1, name: "Documentation Search" });
     await docsHeading.scrollIntoViewIfNeeded();
     await expect(docsHeading).toBeVisible();
     const docsSearch = page.getByLabel("Search documentation");
@@ -2005,7 +2210,7 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
       // Docs Workspace at 200% text resize
       await page.getByRole("tab", { name: "Docs" }).click();
       await expect(
-        page.getByRole("heading", { level: 1, name: "Documentation RAG" })
+        page.getByRole("heading", { level: 1, name: "Documentation Search" })
       ).toBeVisible();
       await assertNoTextResizeClipping(page, viewport.width);
     }
@@ -2242,5 +2447,205 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
       }
     }
     expect(reachedNavigator).toBe(true);
+  });
+});
+
+async function expectValidAriaReferences(page: Page, contextLabel: string) {
+  const dangling = await page.evaluate(() => {
+    const issues: Array<{ attr: string; id: string; html: string }> = [];
+    for (const attr of ["aria-controls", "aria-describedby"] as const) {
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`))) {
+        const raw = (el.getAttribute(attr) || "").trim();
+        if (!raw) continue;
+        for (const id of raw.split(/\s+/)) {
+          if (!document.getElementById(id)) {
+            issues.push({
+              attr,
+              id,
+              html: el.outerHTML.slice(0, 160),
+            });
+          }
+        }
+      }
+    }
+    return issues;
+  });
+
+  expect(
+    dangling,
+    `Expected zero dangling aria-controls/aria-describedby references in ${contextLabel}, found:\n${JSON.stringify(dangling, null, 2)}`
+  ).toEqual([]);
+}
+
+async function expectNoLabelContentNameMismatch(page: Page, contextLabel: string) {
+  const results = await new AxeBuilder({ page })
+    .withRules(["label-content-name-mismatch"])
+    .analyze();
+  expect(
+    results.violations,
+    `Expected zero label-content-name-mismatch violations in ${contextLabel}, found:\n${JSON.stringify(
+      results.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        nodes: v.nodes.map((n) => ({
+          target: n.target,
+          html: n.html,
+          failureSummary: n.failureSummary,
+        })),
+      })),
+      null,
+      2
+    )}`
+  ).toEqual([]);
+}
+
+test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => {
+  test("verifies zero label-content-name-mismatch, valid aria-controls/aria-describedby, no Project Workspace aria-haspopup, and visible-first button names across Map Room, Quality Gate, and Docs", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Map Room default: only active tab has aria-controls; Project Workspace has no aria-haspopup
+    const mapTab = page.getByRole("tab", { name: "Map Room" });
+    const gateTab = page.getByRole("tab", { name: "Quality Gate" });
+    const docsTab = page.getByRole("tab", { name: "Docs" });
+    await expect(mapTab).toHaveAttribute("aria-controls", "workspace-panel-map");
+    await expect(gateTab).not.toHaveAttribute("aria-controls");
+    await expect(docsTab).not.toHaveAttribute("aria-controls");
+
+    const projectBtn = page.getByRole("button", { name: /VibeTrace/i });
+    await expect(projectBtn).not.toHaveAttribute("aria-haspopup");
+    await expect(projectBtn).not.toHaveAttribute("aria-controls");
+    await expectValidAriaReferences(page, "Map Room (default)");
+    await expectNoLabelContentNameMismatch(page, "Map Room (default)");
+
+    // Open Project Workspace disclosure -> aria-controls resolves to mounted panel
+    await projectBtn.click();
+    await expect(projectBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(projectBtn).toHaveAttribute("aria-controls");
+    await expectValidAriaReferences(page, "Map Room (Project Workspace open)");
+    await page.keyboard.press("Escape");
+    await expect(projectBtn).not.toHaveAttribute("aria-controls");
+
+    // 2. WebGPUCanvas tooltip linkage via aria-describedby
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await expect(navigatorBtn).not.toHaveAttribute("aria-describedby");
+
+    await navigatorBtn.focus();
+    const tooltip = page.getByRole("tooltip");
+    await expect(tooltip).toBeVisible();
+    const tooltipId = await tooltip.getAttribute("id");
+    expect(tooltipId).toBeTruthy();
+    await expect(navigatorBtn).toHaveAttribute("aria-describedby", tooltipId!);
+    await expectValidAriaReferences(page, "Map Room (WebGPUCanvas tooltip visible)");
+
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+    await expect(navigatorBtn).not.toHaveAttribute("aria-describedby");
+
+    // 3. CodeInspectorDrawer open: zero label-content-name-mismatch, visible-first edge & Focus/Reveal labels
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+
+    await expect(
+      dialog.getByRole("button", {
+        name: "L22: Inspect routes edge from get_graph to App",
+        exact: true,
+      })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", {
+        name: "L80: Inspect calls edge from App to CodeInspectorDrawer",
+        exact: true,
+      })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /^(Focus|\+ Reveal) get_graph$/ })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /^(Focus|\+ Reveal) CodeInspectorDrawer$/ })
+    ).toBeVisible();
+
+    await expectValidAriaReferences(page, "Map Room (CodeInspectorDrawer open)");
+    await expectNoLabelContentNameMismatch(page, "Map Room (CodeInspectorDrawer open)");
+    await dialog.getByRole("button", { name: "Close code inspector" }).click();
+
+    // 4. Quality Gate workspace: active tab aria-controls + visible-first repeated button labels
+    await gateTab.click();
+    await expect(gateTab).toHaveAttribute("aria-controls", "workspace-panel-dashboard");
+    await expect(mapTab).not.toHaveAttribute("aria-controls");
+    await expect(docsTab).not.toHaveAttribute("aria-controls");
+
+    await expect(
+      page.getByRole("button", { name: "Inspect on Map: App", exact: true })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Inspect on Map: CodeInspectorDrawer", exact: true })
+    ).toBeVisible();
+    await expectValidAriaReferences(page, "Quality Gate (Coverage tab)");
+    await expectNoLabelContentNameMismatch(page, "Quality Gate (Coverage tab)");
+
+    await page.getByRole("tab", { name: /Architectural Splits/i }).click();
+    await expect(
+      page.getByRole("button", { name: "Approve Baseline: src.App", exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Map: App", exact: true })).toBeVisible();
+    await expectValidAriaReferences(page, "Quality Gate (Splits tab)");
+    await expectNoLabelContentNameMismatch(page, "Quality Gate (Splits tab)");
+
+    await page.getByRole("tab", { name: /Security, IaC & Secrets/i }).click();
+    await expect(
+      page.getByRole("button", { name: "Approve Exception: Example Vulnerability", exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Map: App", exact: true })).toBeVisible();
+    await expectValidAriaReferences(page, "Quality Gate (Security tab)");
+    await expectNoLabelContentNameMismatch(page, "Quality Gate (Security tab)");
+
+    // 5. Docs workspace: visible-first CatalogCard Re-Index label + valid ARIA references
+    await docsTab.click();
+    await expect(docsTab).toHaveAttribute("aria-controls", "workspace-panel-docs");
+    await expect(mapTab).not.toHaveAttribute("aria-controls");
+    await expect(gateTab).not.toHaveAttribute("aria-controls");
+
+    await expect(
+      page.getByRole("button", { name: "Re-Index architecture", exact: true })
+    ).toBeVisible();
+    await expectValidAriaReferences(page, "Docs workspace");
+    await expectNoLabelContentNameMismatch(page, "Docs workspace");
+  });
+
+  test("verifies CallerGuardBadge renders non-interactive status for 0 callers and interactive Disclosure for >0 callers", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.route("**/api/vibe/guard**", async (route) => {
+      await route.fulfill({
+        json: {
+          found: true,
+          symbol: "App",
+          total_callers: 0,
+          callers: [],
+          safety_advisory: "Safe",
+        },
+      });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
+    await navigatorBtn.focus();
+    await page.keyboard.press("Enter");
+
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("Caller Guard: 0 Callers (Safe)")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /Caller Guard:/i })).toHaveCount(0);
+    await expectValidAriaReferences(page, "CodeInspectorDrawer (0 callers)");
   });
 });
