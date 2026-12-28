@@ -86,52 +86,210 @@ class DBGraphQueriesMixin:
         anon_t = "" if show_anonymous else f" AND {_non_anonymous_sql('t')}"
         anon_s = "" if show_anonymous else f" AND {_non_anonymous_sql('s')}"
         vis = visible_ids if visible_ids is not None else set(unique_ids)
+        vis_list = sorted(vis)
 
         for i in range(0, len(unique_ids), _SQL_IN_CHUNK_SIZE):
             chunk = unique_ids[i : i + _SQL_IN_CHUNK_SIZE]
             placeholders = ",".join("?" for _ in chunk)
 
-            # Outgoing callees (distinct valid target nodes per source)
-            out_rows = conn.execute(
-                f"""
-                SELECT DISTINCT e.from_node_id, e.to_node_id
-                FROM edges e
-                JOIN nodes t ON e.to_node_id = t.id
-                WHERE e.from_node_id IN ({placeholders})
-                  AND (e.relation_type IS NULL OR e.relation_type != 'defines')
-                  {anon_t}
-                """,
-                chunk,
-            ).fetchall()
-            for row in out_rows:
-                src_id = row["from_node_id"]
-                tgt_id = row["to_node_id"]
-                entry = counts.get(src_id)
-                if entry is not None:
-                    entry["total_callees"] += 1
-                    if tgt_id not in vis:
-                        entry["unrevealed_callees"] += 1
+            if not vis_list:
+                # Outgoing callees (all distinct valid target nodes are unrevealed)
+                for row in conn.execute(
+                    f"""
+                    SELECT d.from_node_id, COUNT(*) AS total_cnt
+                    FROM (
+                        SELECT DISTINCT e.from_node_id, e.to_node_id
+                        FROM edges e
+                        JOIN nodes t ON e.to_node_id = t.id
+                        WHERE e.from_node_id IN ({placeholders})
+                          AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                          {anon_t}
+                    ) d
+                    GROUP BY d.from_node_id
+                    """,
+                    chunk,
+                ).fetchall():
+                    entry = counts.get(row["from_node_id"])
+                    if entry is not None:
+                        total = int(row["total_cnt"])
+                        entry["total_callees"] = total
+                        entry["unrevealed_callees"] = total
 
-            # Incoming callers (distinct valid source nodes per target)
-            in_rows = conn.execute(
-                f"""
-                SELECT DISTINCT e.to_node_id, e.from_node_id
-                FROM edges e
-                JOIN nodes s ON e.from_node_id = s.id
-                WHERE e.to_node_id IN ({placeholders})
-                  AND (e.relation_type IS NULL OR e.relation_type != 'defines')
-                  {anon_s}
-                """,
-                chunk,
-            ).fetchall()
-            for row in in_rows:
-                tgt_id = row["to_node_id"]
-                src_id = row["from_node_id"]
-                entry = counts.get(tgt_id)
-                if entry is not None:
-                    entry["total_callers"] += 1
-                    if src_id not in vis:
-                        entry["unrevealed_callers"] += 1
+                # Incoming callers (all distinct valid source nodes are unrevealed)
+                for row in conn.execute(
+                    f"""
+                    SELECT d.to_node_id, COUNT(*) AS total_cnt
+                    FROM (
+                        SELECT DISTINCT e.to_node_id, e.from_node_id
+                        FROM edges e
+                        JOIN nodes s ON e.from_node_id = s.id
+                        WHERE e.to_node_id IN ({placeholders})
+                          AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                          {anon_s}
+                    ) d
+                    GROUP BY d.to_node_id
+                    """,
+                    chunk,
+                ).fetchall():
+                    entry = counts.get(row["to_node_id"])
+                    if entry is not None:
+                        total = int(row["total_cnt"])
+                        entry["total_callers"] = total
+                        entry["unrevealed_callers"] = total
+            elif len(vis_list) <= _SQL_IN_CHUNK_SIZE:
+                vis_placeholders = ",".join("?" for _ in vis_list)
+
+                # Outgoing callees (distinct valid target nodes per source)
+                for row in conn.execute(
+                    f"""
+                    SELECT
+                        d.from_node_id,
+                        COUNT(*) AS total_cnt,
+                        SUM(CASE WHEN d.to_node_id NOT IN ({vis_placeholders}) THEN 1 ELSE 0 END)
+                            AS unrevealed_cnt
+                    FROM (
+                        SELECT DISTINCT e.from_node_id, e.to_node_id
+                        FROM edges e
+                        JOIN nodes t ON e.to_node_id = t.id
+                        WHERE e.from_node_id IN ({placeholders})
+                          AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                          {anon_t}
+                    ) d
+                    GROUP BY d.from_node_id
+                    """,
+                    [*vis_list, *chunk],
+                ).fetchall():
+                    entry = counts.get(row["from_node_id"])
+                    if entry is not None:
+                        entry["total_callees"] = int(row["total_cnt"])
+                        entry["unrevealed_callees"] = int(row["unrevealed_cnt"])
+
+                # Incoming callers (distinct valid source nodes per target)
+                for row in conn.execute(
+                    f"""
+                    SELECT
+                        d.to_node_id,
+                        COUNT(*) AS total_cnt,
+                        SUM(CASE WHEN d.from_node_id NOT IN ({vis_placeholders}) THEN 1 ELSE 0 END)
+                            AS unrevealed_cnt
+                    FROM (
+                        SELECT DISTINCT e.to_node_id, e.from_node_id
+                        FROM edges e
+                        JOIN nodes s ON e.from_node_id = s.id
+                        WHERE e.to_node_id IN ({placeholders})
+                          AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                          {anon_s}
+                    ) d
+                    GROUP BY d.to_node_id
+                    """,
+                    [*vis_list, *chunk],
+                ).fetchall():
+                    entry = counts.get(row["to_node_id"])
+                    if entry is not None:
+                        entry["total_callers"] = int(row["total_cnt"])
+                        entry["unrevealed_callers"] = int(row["unrevealed_cnt"])
+            else:
+                # Large visible_ids (> _SQL_IN_CHUNK_SIZE): compute totals, then sum disjoint
+                # visible chunks and subtract from totals to stay within SQLite bind limits.
+                vis_callees: dict[str, int] = {}
+                for row in conn.execute(
+                    f"""
+                    SELECT d.from_node_id, COUNT(*) AS total_cnt
+                    FROM (
+                        SELECT DISTINCT e.from_node_id, e.to_node_id
+                        FROM edges e
+                        JOIN nodes t ON e.to_node_id = t.id
+                        WHERE e.from_node_id IN ({placeholders})
+                          AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                          {anon_t}
+                    ) d
+                    GROUP BY d.from_node_id
+                    """,
+                    chunk,
+                ).fetchall():
+                    src_id = row["from_node_id"]
+                    entry = counts.get(src_id)
+                    if entry is not None:
+                        entry["total_callees"] = int(row["total_cnt"])
+                        vis_callees[src_id] = 0
+
+                if vis_callees:
+                    for j in range(0, len(vis_list), _SQL_IN_CHUNK_SIZE):
+                        vis_chunk = vis_list[j : j + _SQL_IN_CHUNK_SIZE]
+                        vis_placeholders = ",".join("?" for _ in vis_chunk)
+                        for row in conn.execute(
+                            f"""
+                            SELECT d.from_node_id, COUNT(*) AS vis_cnt
+                            FROM (
+                                SELECT DISTINCT e.from_node_id, e.to_node_id
+                                FROM edges e
+                                JOIN nodes t ON e.to_node_id = t.id
+                                WHERE e.from_node_id IN ({placeholders})
+                                  AND e.to_node_id IN ({vis_placeholders})
+                                  AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                                  {anon_t}
+                            ) d
+                            GROUP BY d.from_node_id
+                            """,
+                            [*chunk, *vis_chunk],
+                        ).fetchall():
+                            src_id = row["from_node_id"]
+                            if src_id in vis_callees:
+                                vis_callees[src_id] += int(row["vis_cnt"])
+                    for src_id, vis_cnt in vis_callees.items():
+                        counts[src_id]["unrevealed_callees"] = max(
+                            0, counts[src_id]["total_callees"] - vis_cnt
+                        )
+
+                vis_callers: dict[str, int] = {}
+                for row in conn.execute(
+                    f"""
+                    SELECT d.to_node_id, COUNT(*) AS total_cnt
+                    FROM (
+                        SELECT DISTINCT e.to_node_id, e.from_node_id
+                        FROM edges e
+                        JOIN nodes s ON e.from_node_id = s.id
+                        WHERE e.to_node_id IN ({placeholders})
+                          AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                          {anon_s}
+                    ) d
+                    GROUP BY d.to_node_id
+                    """,
+                    chunk,
+                ).fetchall():
+                    tgt_id = row["to_node_id"]
+                    entry = counts.get(tgt_id)
+                    if entry is not None:
+                        entry["total_callers"] = int(row["total_cnt"])
+                        vis_callers[tgt_id] = 0
+
+                if vis_callers:
+                    for j in range(0, len(vis_list), _SQL_IN_CHUNK_SIZE):
+                        vis_chunk = vis_list[j : j + _SQL_IN_CHUNK_SIZE]
+                        vis_placeholders = ",".join("?" for _ in vis_chunk)
+                        for row in conn.execute(
+                            f"""
+                            SELECT d.to_node_id, COUNT(*) AS vis_cnt
+                            FROM (
+                                SELECT DISTINCT e.to_node_id, e.from_node_id
+                                FROM edges e
+                                JOIN nodes s ON e.from_node_id = s.id
+                                WHERE e.to_node_id IN ({placeholders})
+                                  AND e.from_node_id IN ({vis_placeholders})
+                                  AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                                  {anon_s}
+                            ) d
+                            GROUP BY d.to_node_id
+                            """,
+                            [*chunk, *vis_chunk],
+                        ).fetchall():
+                            tgt_id = row["to_node_id"]
+                            if tgt_id in vis_callers:
+                                vis_callers[tgt_id] += int(row["vis_cnt"])
+                    for tgt_id, vis_cnt in vis_callers.items():
+                        counts[tgt_id]["unrevealed_callers"] = max(
+                            0, counts[tgt_id]["total_callers"] - vis_cnt
+                        )
 
         return counts
 
@@ -260,31 +418,59 @@ class DBGraphQueriesMixin:
             f"{anon_s})"
         )
         primary_placeholders = ",".join("?" for _ in _PRIMARY_ROOT_NAMES)
-        main_pred_sql = (
-            f"((LENGTH(n.name) <= 7 AND LOWER(n.name) IN ({primary_placeholders})) "
-            "OR LOWER(SUBSTR(n.name, -5)) = '_main' "
-            "OR LOWER(SUBSTR(n.name, -4)) = '_cli')"
-        )
 
         with self._get_conn() as conn:
             selected_roots: list[str] = []
 
-            # Single-pass scan for primary CLI/main entrypoints and HTTP API endpoints
-            cand_rows = conn.execute(
-                f"""
-                SELECT n.id, n.name, n.kind,
-                       CASE WHEN {main_pred_sql} THEN 1 ELSE 0 END AS is_main,
-                       CASE WHEN n.kind = 'endpoint' THEN 1 ELSE 0 END AS is_endpoint
-                FROM nodes n
-                WHERE ({main_pred_sql} OR n.kind = 'endpoint')
-                  AND {anon_n}
-                ORDER BY n.rowid
-                """,
-                (*_PRIMARY_ROOT_NAMES, *_PRIMARY_ROOT_NAMES),
-            ).fetchall()
+            # Indexed lookups for primary CLI/main entrypoints (preserving ORDER BY n.rowid)
+            main_rows_by_rowid: dict[int, str] = {}
+            for sql, query_params in (
+                (
+                    f"""
+                    SELECT n.rowid AS _rowid, n.id
+                    FROM nodes n
+                    WHERE LOWER(n.name) IN ({primary_placeholders})
+                      AND {anon_n}
+                    """,
+                    _PRIMARY_ROOT_NAMES,
+                ),
+                (
+                    f"""
+                    SELECT n.rowid AS _rowid, n.id
+                    FROM nodes n
+                    WHERE LOWER(SUBSTR(n.name, -5)) = '_main'
+                      AND {anon_n}
+                    """,
+                    (),
+                ),
+                (
+                    f"""
+                    SELECT n.rowid AS _rowid, n.id
+                    FROM nodes n
+                    WHERE LOWER(SUBSTR(n.name, -4)) = '_cli'
+                      AND {anon_n}
+                    """,
+                    (),
+                ),
+            ):
+                for row in conn.execute(sql, query_params).fetchall():
+                    main_rows_by_rowid[row["_rowid"]] = row["id"]
 
-            main_cands = [r["id"] for r in cand_rows if r["is_main"]]
-            ep_cands = [r["id"] for r in cand_rows if r["is_endpoint"]]
+            main_cands = [main_rows_by_rowid[rid] for rid in sorted(main_rows_by_rowid)]
+
+            # Indexed lookup for HTTP API endpoints (preserving ORDER BY n.rowid)
+            ep_cands = [
+                r["id"]
+                for r in conn.execute(
+                    f"""
+                    SELECT n.id
+                    FROM nodes n
+                    WHERE n.kind = 'endpoint'
+                      AND {anon_n}
+                    ORDER BY n.rowid
+                    """
+                ).fetchall()
+            ]
 
             def _node_has_outgoing(nid: str) -> bool:
                 row = conn.execute(

@@ -11,6 +11,7 @@ from typing import Any
 
 from vibetrace.indexer.db_graph_queries import (
     _GRAPH_NODE_COLUMNS_NO_DOCSTRING,
+    _SQL_IN_CHUNK_SIZE,
     DBGraphQueriesMixin,
 )
 from vibetrace.indexer.db_queries import DBQueriesMixin, _clean_path
@@ -412,6 +413,11 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
         with self._get_conn() as conn:
             with open(schema_path, encoding="utf-8") as f:
                 conn.executescript(f.read())
+
+            try:
+                conn.execute("DROP INDEX IF EXISTS idx_edges_from")
+            except Exception as e:
+                logger.warning("Error dropping redundant idx_edges_from index: %s", e)
 
             try:
                 conn.execute(
@@ -1083,19 +1089,20 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
         cols = "*" if include_docstring else _GRAPH_NODE_COLUMNS_NO_DOCSTRING
         with self._get_conn() as conn:
             if clean_fp:
-                escaped = (
-                    clean_fp.rstrip("/")
-                    .replace("\\", "\\\\")
-                    .replace("%", "\\%")
-                    .replace("_", "\\_")
-                )
-                pattern = f"{escaped}/%"
-                nodes_cursor = conn.execute(
-                    f"SELECT {cols} FROM nodes WHERE file_path = ? OR file_path LIKE ? ESCAPE '\\'",
-                    (clean_fp, pattern),
-                )
+                prefix = clean_fp.rstrip("/")
+                if prefix:
+                    nodes_cursor = conn.execute(
+                        f"SELECT {cols} FROM nodes "
+                        "WHERE file_path = ? OR (file_path >= ? AND file_path < ?)",
+                        (prefix, f"{prefix}/", f"{prefix}0"),
+                    )
+                else:
+                    nodes_cursor = conn.execute(
+                        f"SELECT {cols} FROM nodes "
+                        "WHERE file_path = ? OR (file_path >= ? AND file_path < ?)",
+                        (clean_fp, "/", "0"),
+                    )
             else:
-                pattern = ""
                 nodes_cursor = conn.execute(f"SELECT {cols} FROM nodes")
 
             nodes = [dict(row) for row in nodes_cursor.fetchall()]
@@ -1103,17 +1110,22 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
                 return {"nodes": [], "edges": []}
 
             if clean_fp:
-                edges_cursor = conn.execute(
-                    """
-                    SELECT * FROM edges WHERE from_node_id IN (
-                        SELECT id FROM nodes WHERE file_path = ? OR file_path LIKE ? ESCAPE '\\'
-                    ) OR to_node_id IN (
-                        SELECT id FROM nodes WHERE file_path = ? OR file_path LIKE ? ESCAPE '\\'
-                    )
-                    """,
-                    (clean_fp, pattern, clean_fp, pattern),
-                )
-                edges = [dict(row) for row in edges_cursor.fetchall()]
+                node_ids = [n["id"] for n in nodes]
+                edges_by_id: dict[int, dict[str, Any]] = {}
+                for i in range(0, len(node_ids), _SQL_IN_CHUNK_SIZE):
+                    chunk = node_ids[i : i + _SQL_IN_CHUNK_SIZE]
+                    placeholders = ",".join("?" for _ in chunk)
+                    for erow in conn.execute(
+                        f"SELECT * FROM edges WHERE from_node_id IN ({placeholders})",
+                        chunk,
+                    ).fetchall():
+                        edges_by_id[erow["id"]] = dict(erow)
+                    for erow in conn.execute(
+                        f"SELECT * FROM edges WHERE to_node_id IN ({placeholders})",
+                        chunk,
+                    ).fetchall():
+                        edges_by_id[erow["id"]] = dict(erow)
+                edges = [edges_by_id[eid] for eid in sorted(edges_by_id)]
             else:
                 edges_cursor = conn.execute("SELECT * FROM edges")
                 edges = [dict(row) for row in edges_cursor.fetchall()]

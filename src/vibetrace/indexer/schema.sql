@@ -60,11 +60,15 @@ CREATE TABLE IF NOT EXISTS edge_targets (
 CREATE INDEX IF NOT EXISTS idx_nodes_file_path ON nodes(file_path);
 CREATE INDEX IF NOT EXISTS idx_nodes_name ON nodes(name);
 CREATE INDEX IF NOT EXISTS idx_nodes_qualified_name ON nodes(qualified_name);
+CREATE INDEX IF NOT EXISTS idx_nodes_kind ON nodes(kind);
+CREATE INDEX IF NOT EXISTS idx_nodes_suffix_main ON nodes(id) WHERE LOWER(SUBSTR(name, -5)) = '_main';
+CREATE INDEX IF NOT EXISTS idx_nodes_suffix_cli ON nodes(id) WHERE LOWER(SUBSTR(name, -4)) = '_cli';
 CREATE INDEX IF NOT EXISTS idx_nodes_lower_name_centrality ON nodes(LOWER(name), centrality DESC);
 CREATE INDEX IF NOT EXISTS idx_nodes_lower_qname_centrality ON nodes(LOWER(qualified_name), centrality DESC);
-CREATE INDEX IF NOT EXISTS idx_edges_from ON edges(from_node_id);
 CREATE INDEX IF NOT EXISTS idx_edges_to ON edges(to_node_id);
 CREATE INDEX IF NOT EXISTS idx_edges_from_to ON edges(from_node_id, to_node_id);
+CREATE INDEX IF NOT EXISTS idx_edges_to_from_rel ON edges(to_node_id, from_node_id, relation_type);
+CREATE INDEX IF NOT EXISTS idx_edges_from_to_rel ON edges(from_node_id, to_node_id, relation_type);
 
 -- Full-Text Search Virtual Table (FTS5 BM25, external content backed by nodes)
 CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(

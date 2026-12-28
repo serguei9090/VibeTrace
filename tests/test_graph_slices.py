@@ -512,3 +512,379 @@ def test_root_slice_benchmark_50k_symbols(tmp_path):
     assert len(slice_data["nodes"]) <= 32
     assert len(encoded) < 100 * 1024, f"Payload too large: {len(encoded)} bytes"
     assert elapsed_ms < 100.0, f"Query + JSON encoding too slow: {elapsed_ms:.2f} ms"
+
+
+def test_explain_query_plan_graph_slices_and_scoped_lookups(tmp_path):
+    """Verify indexes, legacy idx_edges_from cleanup, and indexed EXPLAIN QUERY PLANs."""
+    db_path = tmp_path / "eqp_graph.db"
+    db = IndexerDB(str(db_path))
+
+    # Simulate legacy DB with redundant idx_edges_from and verify _init_db drops it cleanly
+    with db._get_conn() as conn:
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_edges_from ON edges(from_node_id)")
+    db = IndexerDB(str(db_path))
+
+    with db._get_conn() as conn:
+        index_names = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name IS NOT NULL"
+            ).fetchall()
+        }
+        assert "idx_edges_from" not in index_names
+        assert {
+            "idx_edges_to_from_rel",
+            "idx_edges_from_to_rel",
+            "idx_nodes_kind",
+            "idx_nodes_suffix_main",
+            "idx_nodes_suffix_cli",
+            "idx_nodes_lower_name_centrality",
+            "idx_nodes_file_path",
+        }.issubset(index_names)
+
+        plan_checks = [
+            (
+                "root_primary",
+                "SELECT n.rowid AS _rowid, n.id FROM nodes n "
+                "WHERE LOWER(n.name) IN (?, ?, ?, ?, ?, ?)",
+                ("main", "cli", "run", "app", "serve", "handler"),
+                "idx_nodes_lower_name_centrality",
+                "SCAN n",
+            ),
+            (
+                "root_main_suffix",
+                "SELECT n.rowid AS _rowid, n.id FROM nodes n "
+                "WHERE LOWER(SUBSTR(n.name, -5)) = '_main'",
+                (),
+                "idx_nodes_suffix_main",
+                "SCAN nodes",
+            ),
+            (
+                "root_cli_suffix",
+                "SELECT n.rowid AS _rowid, n.id FROM nodes n "
+                "WHERE LOWER(SUBSTR(n.name, -4)) = '_cli'",
+                (),
+                "idx_nodes_suffix_cli",
+                "SCAN nodes",
+            ),
+            (
+                "root_endpoint",
+                "SELECT n.id FROM nodes n WHERE n.kind = 'endpoint' ORDER BY n.rowid",
+                (),
+                "idx_nodes_kind",
+                "SCAN n",
+            ),
+            (
+                "neighbor_out",
+                """
+                SELECT d.from_node_id, COUNT(*) AS total_cnt,
+                       SUM(CASE WHEN d.to_node_id NOT IN (?, ?) THEN 1 ELSE 0 END)
+                           AS unrevealed_cnt
+                FROM (
+                    SELECT DISTINCT e.from_node_id, e.to_node_id
+                    FROM edges e
+                    JOIN nodes t ON e.to_node_id = t.id
+                    WHERE e.from_node_id IN (?, ?)
+                      AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                ) d
+                GROUP BY d.from_node_id
+                """,
+                ("n0", "n1", "n0", "n1"),
+                "COVERING INDEX idx_edges_from_to_rel",
+                "SCAN e",
+            ),
+            (
+                "neighbor_in",
+                """
+                SELECT d.to_node_id, COUNT(*) AS total_cnt,
+                       SUM(CASE WHEN d.from_node_id NOT IN (?, ?) THEN 1 ELSE 0 END)
+                           AS unrevealed_cnt
+                FROM (
+                    SELECT DISTINCT e.to_node_id, e.from_node_id
+                    FROM edges e
+                    JOIN nodes s ON e.from_node_id = s.id
+                    WHERE e.to_node_id IN (?, ?)
+                      AND (e.relation_type IS NULL OR e.relation_type != 'defines')
+                ) d
+                GROUP BY d.to_node_id
+                """,
+                ("n0", "n1", "n0", "n1"),
+                "COVERING INDEX idx_edges_to_from_rel",
+                "SCAN e",
+            ),
+            (
+                "scoped_nodes",
+                "SELECT * FROM nodes WHERE file_path = ? OR (file_path >= ? AND file_path < ?)",
+                ("src/pkg", "src/pkg/", "src/pkg0"),
+                "idx_nodes_file_path",
+                "SCAN nodes",
+            ),
+            (
+                "scoped_edges_from",
+                "SELECT * FROM edges WHERE from_node_id IN (?, ?)",
+                ("n0", "n1"),
+                "idx_edges_from",
+                "SCAN edges",
+            ),
+            (
+                "scoped_edges_to",
+                "SELECT * FROM edges WHERE to_node_id IN (?, ?)",
+                ("n0", "n1"),
+                "idx_edges_to",
+                "SCAN edges",
+            ),
+        ]
+
+        for label, sql, params, expected_idx, forbidden in plan_checks:
+            plan = " | ".join(
+                row["detail"]
+                for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+            )
+            assert expected_idx in plan, f"{label} missing {expected_idx!r}: {plan}"
+            assert forbidden not in plan, f"{label} had unexpected full scan {forbidden!r}: {plan}"
+
+
+def test_root_slice_parity_suffixes_mixed_case_and_high_fan_in_hub(tmp_path):
+    """Verify root parity and SQL neighbor counts on high fan-in hubs and >400 visible_ids."""
+    db_path = tmp_path / "hub_parity.db"
+    db = IndexerDB(str(db_path))
+
+    node_rows = [
+        ("hub", "shared_hub", "core.shared_hub", "function", "src/core.py"),
+        ("m_upper", "Main", "app.Main", "function", "src/app.py"),
+        ("m_suffix", "worker_MAIN", "app.worker_MAIN", "function", "src/worker.py"),
+        ("c_suffix", "admin_CLI", "app.admin_CLI", "function", "src/admin.py"),
+        ("ep_1", "GET /health", "api.health", "endpoint", "src/api.py"),
+        ("anon_caller", "<anonymous_0>", "core.<anonymous_0>", "function", "src/anon.py"),
+        ("anon_callee", "<lambda>", "core.<lambda>", "function", "src/anon.py"),
+    ]
+    for i in range(520):
+        node_rows.append(
+            (
+                f"caller_{i}",
+                f"caller_{i}",
+                f"callers.caller_{i}",
+                "function",
+                f"src/callers/c_{i // 50}.py",
+            )
+        )
+
+    edge_rows = [
+        ("m_upper", "hub", "calls", 1),
+        ("m_suffix", "hub", "calls", 2),
+        ("c_suffix", "hub", "calls", 3),
+        ("ep_1", "hub", "calls", 4),
+        # Duplicate edge to same target should only count once in distinct neighbor counts
+        ("m_upper", "hub", "references", 5),
+        # Defines edge must be excluded from neighbor counts
+        ("hub", "caller_0", "defines", 6),
+        # Valid outgoing callees from hub
+        ("hub", "caller_1", "calls", 7),
+        ("hub", "anon_callee", "calls", 8),
+        # Anonymous incoming caller
+        ("anon_caller", "hub", "calls", 9),
+    ]
+    for i in range(520):
+        edge_rows.append((f"caller_{i}", "hub", "calls", 10))
+
+    with db._get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO nodes (id, name, qualified_name, kind, file_path) VALUES (?, ?, ?, ?, ?)",
+            node_rows,
+        )
+        conn.executemany(
+            "INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line) "
+            "VALUES (?, ?, ?, ?)",
+            edge_rows,
+        )
+        # Insert dangling edges with FK checks off to verify JOIN nodes filtering
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute(
+            "INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line, confidence) "
+            "VALUES ('hub', 'unresolved:missing_fn', 'calls', 11, 'inferred')"
+        )
+        conn.execute(
+            "INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line, confidence) "
+            "VALUES ('unresolved:missing_src', 'hub', 'calls', 12, 'inferred')"
+        )
+
+    # 1. Parity with _reference_find_root_entry_points
+    full = db.get_graph_data(None)
+    for show_anon in (False, True):
+        expected = _reference_find_root_entry_points(
+            full["nodes"], full["edges"], show_anonymous=show_anon
+        )
+        got = db.get_root_slice_graph_data(show_anonymous=show_anon)
+        assert [n["id"] for n in got["nodes"]] == expected
+        assert got["root_node_ids"] == expected
+
+    # 2. High fan-in hub neighbor counts across empty, small, and >_SQL_IN_CHUNK_SIZE visible_ids
+    # Non-anonymous callers of hub: m_upper, m_suffix, c_suffix, ep_1 + 520 callers = 524
+    # Anonymous callers of hub: +1 (anon_caller) = 525
+    empty_counts = db.get_node_neighbor_counts(["hub"], show_anonymous=False, visible_ids=set())
+    assert empty_counts["hub"] == {
+        "total_callers": 524,
+        "unrevealed_callers": 524,
+        "total_callees": 1,
+        "unrevealed_callees": 1,
+    }
+
+    small_vis = {"hub", "m_upper", "caller_0", "caller_1"}
+    small_counts = db.get_node_neighbor_counts(["hub"], show_anonymous=False, visible_ids=small_vis)
+    assert small_counts["hub"] == {
+        "total_callers": 524,
+        "unrevealed_callers": 521,  # m_upper, caller_0, caller_1 visible
+        "total_callees": 1,
+        "unrevealed_callees": 0,  # caller_1 visible
+    }
+
+    # Large visible_ids (> 400) exercises the disjoint chunk subtraction path
+    large_vis = {f"caller_{i}" for i in range(450)} | {
+        "hub",
+        "m_upper",
+        "anon_caller",
+        "anon_callee",
+    }
+    large_counts = db.get_node_neighbor_counts(["hub"], show_anonymous=False, visible_ids=large_vis)
+    assert large_counts["hub"] == {
+        "total_callers": 524,
+        "unrevealed_callers": 524 - 451,  # 450 caller_* + m_upper (anon_caller excluded)
+        "total_callees": 1,
+        "unrevealed_callees": 0,  # caller_1 is in large_vis
+    }
+
+    large_counts_anon = db.get_node_neighbor_counts(
+        ["hub"], show_anonymous=True, visible_ids=large_vis
+    )
+    assert large_counts_anon["hub"] == {
+        "total_callers": 525,
+        "unrevealed_callers": 525 - 452,  # 450 caller_* + m_upper + anon_caller
+        "total_callees": 2,
+        "unrevealed_callees": 0,  # caller_1 + anon_callee
+    }
+
+
+def test_scoped_get_graph_data_prefix_edges_and_chunking(tmp_path):
+    """Verify indexed prefix range, trailing slashes, sibling isolation, and chunked edge dedupe."""
+    db = IndexerDB(str(tmp_path / "scoped_prefix.db"))
+
+    # Create >400 nodes under src/pkg to exercise _SQL_IN_CHUNK_SIZE batching
+    node_rows = [
+        (f"p{i}", f"fn_{i}", f"pkg.fn_{i}", "function", f"src/pkg/mod_{i // 50}.py")
+        for i in range(420)
+    ]
+    # Sibling paths that must NOT match directory prefix "src/pkg"
+    for sid, fp in (
+        ("sib_digit", "src/pkg0/a.py"),
+        ("sib_num", "src/pkg2/a.py"),
+        ("sib_under", "src/pkg_extra/a.py"),
+        ("sib_dash", "src/pkg-v2/a.py"),
+    ):
+        node_rows.append((sid, sid, sid, "function", fp))
+
+    # Intra-directory edges (must be deduplicated) + cross-directory edges
+    edge_rows = [(f"p{i}", f"p{i + 1}", "calls") for i in range(419)]
+    edge_rows.extend(
+        [
+            ("p0", "sib_digit", "calls"),
+            ("sib_num", "p419", "calls"),
+            # Unrelated edge between siblings (must not be returned)
+            ("sib_digit", "sib_num", "calls"),
+        ]
+    )
+
+    with db._get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO nodes (id, name, qualified_name, kind, file_path) VALUES (?, ?, ?, ?, ?)",
+            node_rows,
+        )
+        conn.executemany(
+            "INSERT INTO edges (from_node_id, to_node_id, relation_type) VALUES (?, ?, ?)",
+            edge_rows,
+        )
+
+    scoped = db.get_graph_data("src/pkg")
+    scoped_trailing = db.get_graph_data("src/pkg/")
+
+    assert len(scoped["nodes"]) == 420
+    assert {n["id"] for n in scoped["nodes"]} == {f"p{i}" for i in range(420)}
+    assert len(scoped["edges"]) == 421  # 419 intra-dir (deduplicated) + 2 cross-dir
+    edge_ids = [e["id"] for e in scoped["edges"]]
+    assert edge_ids == sorted(set(edge_ids))
+    assert scoped == scoped_trailing
+
+
+def test_graph_slice_and_scoped_benchmark_15k_nodes(tmp_path):
+    """Verify 15,000-node latency for root slice (with high fan-in hub) and scoped graph queries."""
+    db_path = tmp_path / "bench_15k.db"
+    db = IndexerDB(str(db_path))
+
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("PRAGMA synchronous = OFF")
+    conn.execute("PRAGMA journal_mode = MEMORY")
+    conn.execute("DROP TRIGGER IF EXISTS nodes_ai")
+
+    node_rows = []
+    for i in range(15_000):
+        kind = "endpoint" if i in (5, 15, 25, 35, 45) else "function"
+        name = (
+            "main" if i == 0 else ("app_cli" if i == 1 else ("run_main" if i == 2 else f"sym_{i}"))
+        )
+        node_rows.append(
+            (
+                f"n{i}",
+                name,
+                f"pkg_{i // 300}.{name}",
+                None,
+                kind,
+                f"src/pkg_{i // 300}/mod_{i // 50}.py",
+                1,
+                10,
+                f"def {name}()",
+                "",
+                "[]",
+                "public",
+                0.0,
+            )
+        )
+    conn.executemany(
+        """
+        INSERT INTO nodes (
+            id, name, qualified_name, parent_id, kind, file_path,
+            start_line, end_line, signature, docstring, decorators, visibility, centrality
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        node_rows,
+    )
+
+    edge_rows = []
+    for i in range(14_990):
+        edge_rows.append((f"n{i}", f"n{i + 1}", "calls", 5, "exact"))
+        if i % 3 == 0:
+            edge_rows.append((f"n{i}", "n1", "calls", 6, "exact"))
+    conn.executemany(
+        "INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line, confidence) "
+        "VALUES (?, ?, ?, ?, ?)",
+        edge_rows,
+    )
+    conn.commit()
+    conn.close()
+
+    # Warm-up
+    root_data = db.get_root_slice_graph_data(show_anonymous=False)
+    scoped_data = db.get_graph_data("src/pkg_10")
+
+    t0 = time.perf_counter()
+    root_data = db.get_root_slice_graph_data(show_anonymous=False)
+    root_ms = (time.perf_counter() - t0) * 1000.0
+
+    t1 = time.perf_counter()
+    scoped_data = db.get_graph_data("src/pkg_10")
+    scoped_ms = (time.perf_counter() - t1) * 1000.0
+
+    by_id = {n["id"]: n for n in root_data["nodes"]}
+    assert "n1" in by_id
+    assert by_id["n1"]["total_callers"] == 4997
+    assert len(scoped_data["nodes"]) == 300
+    assert root_ms < 100.0, f"15k get_root_slice_graph_data too slow: {root_ms:.2f} ms"
+    assert scoped_ms < 50.0, f"15k scoped get_graph_data too slow: {scoped_ms:.2f} ms"
