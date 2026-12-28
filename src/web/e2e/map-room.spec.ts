@@ -7,21 +7,20 @@ test.describe("VibeGraph Map Room 2.0 E2E", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // Verify Header brand & Architecture Map badge
+    // Verify Header brand renders canonical VibeTrace name
     const headerTitle = page.locator(".vibe-header h1");
-    await expect(headerTitle).toContainText("VIBEGRAPH");
-    await expect(headerTitle).toContainText("ARCHITECTURE MAP");
+    await expect(headerTitle).toHaveText("VibeTrace");
 
     // Verify React Flow canvas renders
     const flowContainer = page.locator(".react-flow");
     await expect(flowContainer).toBeVisible({ timeout: 10000 });
 
-    // Verify stats panel loads symbol/edge counts
-    const statsPanel = page
-      .locator(".vibe-stat-chip")
-      .filter({ hasText: "/" })
-      .or(page.locator(".vibe-stat-chip").nth(2));
+    // Verify stats panel loads symbol/edge counts inside Tools popover
+    const toolsBtn = page.getByRole("button", { name: "Tools", exact: true });
+    await toolsBtn.click();
+    const statsPanel = page.locator(".vibe-header-tools-popover .vibe-stat-chip");
     await expect(statsPanel).toBeVisible({ timeout: 15000 });
+    await page.keyboard.press("Escape");
 
     // Verify symbol nodes are visible on canvas
     await expect(page.locator(".vibe-node").first()).toBeVisible({ timeout: 15000 });
@@ -56,12 +55,10 @@ test.describe("VibeGraph Map Room 2.0 E2E", () => {
     await page.goto("/");
 
     // Wait for initial load
-    await expect(
-      page
-        .locator(".vibe-stat-chip")
-        .filter({ hasText: "/" })
-        .or(page.locator(".vibe-stat-chip").nth(2))
-    ).toBeVisible({ timeout: 15000 });
+    await expect(page.locator(".vibe-node").first()).toBeVisible({ timeout: 15000 });
+
+    // Expand collapsed Tracepath pill
+    await page.getByRole("button", { name: "Tracepath" }).click();
 
     const fromInput = page.getByPlaceholder("From symbol...");
     const toInput = page.getByPlaceholder("To symbol...");

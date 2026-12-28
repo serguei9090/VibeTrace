@@ -164,6 +164,7 @@ export default function App() {
     <LiveAnnouncerProvider>
       <div className="graph-container">
         <MapHeader
+          apiUrl={API_URL}
           workspaceMode={workspaceMode}
           onWorkspaceModeChange={setWorkspaceMode}
           filter={filter}
