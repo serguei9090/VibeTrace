@@ -9,7 +9,7 @@ import {
   StatusRegion,
   ToggleButton,
   ToggleGroup,
-  useAnnouncer,
+  useActionFeedback,
 } from "../../../components/ui";
 import type {
   RawGraphNode,
@@ -49,7 +49,7 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
   const [showSavePrompt, setShowSavePrompt] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [remoteSymbolOptions, setRemoteSymbolOptions] = useState<string[]>([]);
-  const { announce } = useAnnouncer();
+  const { announce, runAction } = useActionFeedback();
 
   useEffect(() => {
     const query = fromSymbol.trim() || toSymbol.trim();
@@ -211,35 +211,47 @@ export const TracePathBar: React.FC<TracePathBarProps> = ({
 
   const handleSaveTrace = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!saveName.trim() || !fromSymbol.trim() || !toSymbol.trim()) return;
-    try {
-      await axios.post(`${apiUrl}/api/saved-traces`, {
-        name: saveName.trim(),
-        from_symbol: fromSymbol.trim(),
-        to_symbol: toSymbol.trim(),
-        max_depth: 6,
-      });
-      setShowSavePrompt(false);
-      setSaveName("");
-      await fetchSavedTraces();
-    } catch (err: unknown) {
-      if (axios.isAxiosError(err)) {
-        setTraceError(err.response?.data?.detail || "Failed to save trace");
-      } else {
-        setTraceError(err instanceof Error ? err.message : "Failed to save trace");
+    const trimmedName = saveName.trim();
+    if (!trimmedName || !fromSymbol.trim() || !toSymbol.trim()) return;
+    setTraceError(null);
+    await runAction(
+      async () => {
+        await axios.post(`${apiUrl}/api/saved-traces`, {
+          name: trimmedName,
+          from_symbol: fromSymbol.trim(),
+          to_symbol: toSymbol.trim(),
+          max_depth: 6,
+        });
+        setShowSavePrompt(false);
+        setSaveName("");
+        await fetchSavedTraces();
+      },
+      {
+        success: `Saved trace bookmark ${trimmedName}.`,
+        announceError: false,
+        errorFallback: "Failed to save trace",
+        onError: (_err, msg) => setTraceError(msg),
       }
-    }
+    );
   };
 
   const handleDeleteSaved = async () => {
     if (!selectedSavedId) return;
-    try {
-      await axios.delete(`${apiUrl}/api/saved-traces/${selectedSavedId}`);
-      setSelectedSavedId("");
-      await fetchSavedTraces();
-    } catch {
-      // ignore
-    }
+    const deletedName = savedTraces.find((t) => String(t.id) === selectedSavedId)?.name;
+    setTraceError(null);
+    await runAction(
+      async () => {
+        await axios.delete(`${apiUrl}/api/saved-traces/${selectedSavedId}`);
+        setSelectedSavedId("");
+        await fetchSavedTraces();
+      },
+      {
+        success: deletedName ? `Deleted trace bookmark ${deletedName}.` : "Deleted trace bookmark.",
+        announceError: false,
+        errorFallback: "Failed to delete trace bookmark.",
+        onError: (_err, msg) => setTraceError(msg),
+      }
+    );
   };
 
   const handleClear = () => {

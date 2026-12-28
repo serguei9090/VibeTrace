@@ -2,7 +2,7 @@ import axios from "axios";
 import { Check, ChevronDown, ChevronUp, ClipboardCopy, Gauge, Sparkles } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Disclosure } from "../../../components/ui";
+import { Disclosure, useActionFeedback } from "../../../components/ui";
 import type { FunctionComplexityUI, QualityAuditReportUI, QualityFindingUI } from "../types";
 
 interface QualityAuditCardProps {
@@ -67,7 +67,7 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
   const [rationale, setRationale] = useState("Code quality review verified");
   const [tag, setTag] = useState("intentional");
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { runAction, copyText, isCopied } = useActionFeedback();
 
   useEffect(() => {
     if (!filePath || filePath === "external") {
@@ -109,26 +109,35 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
   const approve = async (f: QualityFindingUI) => {
     setBusyId(f.id);
     try {
-      await axios.post(`${apiUrl}/api/quality/approve`, {
-        finding_id: f.id,
-        rule_id: f.rule_id,
-        file_path: f.file_path,
-        code_hash: f.code_hash,
-        severity: f.severity,
-        rationale: rationale || "Code quality review verified",
-        status: "APPROVED",
-        tag,
-        reviewed_by: "developer",
-      });
-      setReport((prev) =>
-        prev
-          ? {
-              ...prev,
-              findings: prev.findings.map((x) =>
-                x.id === f.id ? { ...x, status: "APPROVED", tag, rationale } : x
-              ),
-            }
-          : null
+      await runAction(
+        async () => {
+          await axios.post(`${apiUrl}/api/quality/approve`, {
+            finding_id: f.id,
+            rule_id: f.rule_id,
+            file_path: f.file_path,
+            code_hash: f.code_hash,
+            severity: f.severity,
+            rationale: rationale || "Code quality review verified",
+            status: "APPROVED",
+            tag,
+            reviewed_by: "developer",
+          });
+          setReport((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  findings: prev.findings.map((x) =>
+                    x.id === f.id ? { ...x, status: "APPROVED", tag, rationale } : x
+                  ),
+                }
+              : null
+          );
+        },
+        {
+          pending: `Approving quality finding ${f.title}...`,
+          success: `Approved quality finding ${f.title}.`,
+          error: (_err, msg) => `Failed to approve quality finding: ${msg}`,
+        }
       );
     } finally {
       setBusyId(null);
@@ -136,9 +145,12 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
   };
 
   const copyPrompt = async (f: QualityFindingUI) => {
-    await navigator.clipboard.writeText(buildFixPrompt(f));
-    setCopiedId(f.id);
-    setTimeout(() => setCopiedId(null), 1500);
+    await copyText(buildFixPrompt(f), {
+      key: f.id,
+      successMessage: `Copied fix prompt for ${f.title}.`,
+      errorMessage: "Failed to copy fix prompt to clipboard.",
+      resetDelayMs: 1500,
+    });
   };
 
   const badge = currentComplexity
@@ -365,7 +377,11 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
                               gap: 4,
                             }}
                           >
-                            {copiedId === f.id ? <Check size={11} /> : <ClipboardCopy size={11} />}{" "}
+                            {isCopied(f.id) ? (
+                              <Check size={11} aria-hidden="true" />
+                            ) : (
+                              <ClipboardCopy size={11} aria-hidden="true" />
+                            )}{" "}
                             Copy Prompt
                           </button>
                           {!approved && (
