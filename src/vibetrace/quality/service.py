@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from vibetrace.indexer.db import IndexerDB
+from vibetrace.indexer.db_queries import _clean_path
 from vibetrace.quality.adapters.biome import BiomeAdapter
 from vibetrace.quality.adapters.golang_lint import GolangLintAdapter
 from vibetrace.quality.adapters.php_stan import PhpStanAdapter
@@ -414,9 +415,12 @@ class QualityService:
 
         # Correlate symbol and call-graph context with IndexerDB if available
         if db:
-            for f in raw_findings:
-                if not f.symbol_name:
-                    nodes_in_file = db.get_nodes_in_file(f.file_path)
+            missing_symbol_findings = [f for f in raw_findings if not f.symbol_name]
+            if missing_symbol_findings:
+                unique_files = list(dict.fromkeys(f.file_path for f in missing_symbol_findings))
+                nodes_by_file = db.get_nodes_in_files_batch(unique_files)
+                for f in missing_symbol_findings:
+                    nodes_in_file = nodes_by_file.get(_clean_path(f.file_path), [])
                     for n in nodes_in_file:
                         s_l = int(n.get("start_line") or 0)
                         e_l = int(n.get("end_line") or 0)
@@ -425,15 +429,24 @@ class QualityService:
                             break
 
         # Check inline comment suppressions on all collected findings
+        file_lines_cache: dict[str, list[str] | None] = {}
         for f in raw_findings:
             if f.status != "APPROVED":
-                file_p = project_root / f.file_path
-                if file_p.is_file():
+                cache_key = _clean_path(f.file_path)
+                if cache_key not in file_lines_cache:
+                    file_p = project_root / f.file_path
                     try:
-                        s_lines = file_p.read_text(encoding="utf-8", errors="replace").splitlines()
-                        _check_inline_suppression(f, s_lines)
+                        if file_p.is_file():
+                            file_lines_cache[cache_key] = file_p.read_text(
+                                encoding="utf-8", errors="replace"
+                            ).splitlines()
+                        else:
+                            file_lines_cache[cache_key] = None
                     except OSError:
-                        pass
+                        file_lines_cache[cache_key] = None
+                s_lines = file_lines_cache[cache_key]
+                if s_lines is not None:
+                    _check_inline_suppression(f, s_lines)
 
         for f in raw_findings:
             spec = get_rule_spec(f.rule_id)

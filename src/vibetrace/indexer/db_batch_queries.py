@@ -93,3 +93,32 @@ class DBBatchQueriesMixin:
                     result[target_id].append(row_dict)
 
         return result
+
+    def get_nodes_in_files_batch(
+        self, file_paths: Iterable[str]
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Get all nodes for multiple files in chunked SQL queries, ordered by line and name."""
+        from vibetrace.indexer.db_queries import _clean_path
+
+        unique_paths = list(dict.fromkeys(_clean_path(fp) for fp in file_paths))
+        if not unique_paths:
+            return {}
+
+        result: dict[str, list[dict[str, Any]]] = {fp: [] for fp in unique_paths}
+
+        with self._get_conn() as conn:
+            for i in range(0, len(unique_paths), _BATCH_CHUNK_SIZE):
+                chunk = unique_paths[i : i + _BATCH_CHUNK_SIZE]
+                placeholders = ",".join("?" for _ in chunk)
+                query = (
+                    "SELECT id, name, qualified_name, kind, file_path, "
+                    "start_line, end_line, signature, docstring FROM nodes "
+                    f"WHERE file_path IN ({placeholders}) "
+                    "ORDER BY file_path ASC, start_line ASC, name ASC"
+                )
+                cursor = conn.execute(query, tuple(chunk))
+                for row in cursor.fetchall():
+                    row_dict = dict(row)
+                    result[row_dict["file_path"]].append(row_dict)
+
+        return result

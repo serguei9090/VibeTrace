@@ -490,3 +490,115 @@ def test_batch_queries_chunking_over_1200_node_ids(tmp_path: Path) -> None:
         assert down_batch[nid] == db.get_neighbors(nid, "down")
         assert up_batch[nid] == db.get_neighbors(nid, "up", relation_types=("calls", "routes"))
         assert dep_batch[nid] == db.get_incoming_dependents(nid)
+
+
+def test_get_nodes_in_files_batch_parity_and_normalization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """get_nodes_in_files_batch matches get_nodes_in_file across path variants and missing files."""
+    db = IndexerDB(str(tmp_path / "nodes_batch.db"))
+    nodes = [
+        Node(
+            id="core_b",
+            name="beta",
+            qualified_name="core.beta",
+            kind="function",
+            file_path="src/core.py",
+            start_line=10,
+            end_line=20,
+            signature="def beta():",
+            docstring="Beta doc",
+        ),
+        Node(
+            id="core_a",
+            name="alpha",
+            qualified_name="core.alpha",
+            kind="function",
+            file_path="src/core.py",
+            start_line=10,
+            end_line=15,
+            signature="def alpha():",
+            docstring="Alpha doc",
+        ),
+        Node(
+            id="core_early",
+            name="zeta",
+            qualified_name="core.zeta",
+            kind="function",
+            file_path="src/core.py",
+            start_line=1,
+            end_line=8,
+        ),
+        Node(
+            id="svc_fn",
+            name="handle",
+            qualified_name="svc.handle",
+            kind="function",
+            file_path="src/svc.py",
+            start_line=5,
+            end_line=25,
+        ),
+    ]
+    db.batch_save_workspace_index([("src/bulk.py", "h1", nodes, [], None, None)])
+
+    # Empty input opens 0 connections and returns {}
+    empty_conns, empty_res = _count_connects(monkeypatch, lambda: db.get_nodes_in_files_batch([]))
+    assert empty_conns == 0
+    assert empty_res == {}
+
+    # Single file parity (including start_line ASC, name ASC tie-breaking)
+    single_conns, single_res = _count_connects(
+        monkeypatch, lambda: db.get_nodes_in_files_batch(["src/core.py"])
+    )
+    assert single_conns == 1
+    assert single_res == {"src/core.py": db.get_nodes_in_file("src/core.py")}
+    assert [n["name"] for n in single_res["src/core.py"]] == ["zeta", "alpha", "beta"]
+
+    # Duplicates, unnormalized paths (./ and backslashes), and missing files
+    raw_paths = [
+        "./src/core.py",
+        "src\\core.py",
+        "src/core.py",
+        "././src/svc.py",
+        "src/does_not_exist.py",
+        "./src/does_not_exist.py",
+    ]
+    batch_conns, batch_res = _count_connects(
+        monkeypatch, lambda: db.get_nodes_in_files_batch(raw_paths)
+    )
+    assert batch_conns == 1
+    assert list(batch_res.keys()) == ["src/core.py", "src/svc.py", "src/does_not_exist.py"]
+    for norm_path in batch_res:
+        assert batch_res[norm_path] == db.get_nodes_in_file(norm_path)
+    assert batch_res["src/does_not_exist.py"] == []
+
+
+def test_get_nodes_in_files_batch_chunking_over_500_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """get_nodes_in_files_batch must chunk >500 file paths cleanly in one connection."""
+    db = IndexerDB(str(tmp_path / "nodes_chunking.db"))
+    num_files = 1100
+    nodes = [
+        Node(
+            id=f"n_{i}",
+            name=f"fn_{i:04d}",
+            qualified_name=f"mod_{i:04d}.fn_{i:04d}",
+            kind="function",
+            file_path=f"src/file_{i:04d}.py",
+            start_line=1,
+            end_line=10,
+        )
+        for i in range(num_files)
+    ]
+    db.batch_save_workspace_index([("src/chunk_files.py", "hf", nodes, [], None, None)])
+
+    all_paths = [f"src/file_{i:04d}.py" for i in range(num_files)] + ["src/missing_tail.py"]
+    conns, batch = _count_connects(monkeypatch, lambda: db.get_nodes_in_files_batch(all_paths))
+    assert conns == 1
+    assert len(batch) == num_files + 1
+    assert batch["src/missing_tail.py"] == []
+
+    for idx in (0, 1, 499, 500, 501, 999, 1000, 1099):
+        fp = f"src/file_{idx:04d}.py"
+        assert batch[fp] == db.get_nodes_in_file(fp)
