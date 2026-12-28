@@ -86,7 +86,8 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
   }, [apiUrl, filePath, startLine, endLine]);
 
   const approve = async (f: SecurityFindingUI, nextRationale: string, nextTag: string) => {
-    const outcome = await runAction(
+    let actionErr: unknown;
+    await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/security/approve`, {
           finding_id: f.id,
@@ -101,9 +102,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
         });
         setFindings((prev) =>
           prev.map((x) =>
-            x.id === f.id
-              ? { ...x, status: "APPROVED", tag: nextTag, rationale: nextRationale }
-              : x
+            x.id === f.id ? { ...x, status: "APPROVED", tag: nextTag, rationale: nextRationale } : x
           )
         );
         setComposingId(null);
@@ -112,10 +111,13 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
         pending: `Approving security exception for ${f.cwe_id}...`,
         success: `Approved security exception for ${f.cwe_id}.`,
         error: (_err, msg) => `Failed to approve security exception: ${msg}`,
+        onError: (err) => {
+          actionErr = err;
+        },
       }
     );
-    if (!outcome.ok) {
-      throw outcome.error;
+    if (actionErr) {
+      throw actionErr;
     }
   };
 

@@ -27,7 +27,6 @@ import {
   ToggleButton,
   ToggleGroup,
 } from "../../../components/ui";
-import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import { API_URL } from "../hooks/useMapRoomState";
 import type {
   AgentFocusEvent,
@@ -109,6 +108,8 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
   onFocusNode,
   webGpuTurbo = false,
   onToggleWebGpuTurbo,
+  rendererMode = "canvas2d",
+  liveFps = 60,
 }) => {
   const [projectStatus, setProjectStatus] = useState<ProjectStatusUI | null>(null);
   const [projectError, setProjectError] = useState<string | null>(null);
@@ -236,7 +237,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
               closeOnEscape
               portal
             >
-              {({ triggerProps, panelProps, containerProps, renderPanel }) => (
+              {({ open, triggerProps, panelProps, containerProps, renderPanel }) => (
                 <div {...containerProps} style={{ position: "relative" }}>
                   <button
                     {...triggerProps}

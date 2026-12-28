@@ -111,7 +111,8 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
   );
 
   const approve = async (f: QualityFindingUI, nextRationale: string, nextTag: string) => {
-    const outcome = await runAction(
+    let actionErr: unknown;
+    await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/quality/approve`, {
           finding_id: f.id,
@@ -142,10 +143,13 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
         pending: `Approving quality finding ${f.title}...`,
         success: `Approved quality finding ${f.title}.`,
         error: (_err, msg) => `Failed to approve quality finding: ${msg}`,
+        onError: (err) => {
+          actionErr = err;
+        },
       }
     );
-    if (!outcome.ok) {
-      throw outcome.error;
+    if (actionErr) {
+      throw actionErr;
     }
   };
 

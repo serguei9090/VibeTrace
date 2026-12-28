@@ -456,7 +456,6 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                     </div>
                   </div>
 
-
                   {!isApproved && isExpanded && (
                     <ApprovalComposer
                       header={

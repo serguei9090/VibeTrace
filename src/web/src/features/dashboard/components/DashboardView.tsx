@@ -214,7 +214,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     rationale: string
   ) => {
     setActionError(null);
-    const outcome = await runAction(
+    let actionErr: unknown;
+    await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/splits/approve`, {
           symbol: split.symbol,
@@ -233,13 +234,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         success: `Approved split baseline for ${split.symbol}.`,
         announceError: false,
         onError: (err) => {
+          actionErr = err;
           console.error("Failed to approve split:", err);
           setActionError(err instanceof Error ? err.message : "Failed to update split status.");
         },
       }
     );
-    if (!outcome.ok) {
-      throw outcome.error;
+    if (actionErr) {
+      throw actionErr;
     }
   };
 
@@ -249,7 +251,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     rationale: string
   ) => {
     setActionError(null);
-    const outcome = await runAction(
+    let actionErr: unknown;
+    await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/security/approve`, {
           finding_id: finding.id,
@@ -271,6 +274,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         success: `Approved security exception for ${finding.cwe_id}.`,
         announceError: false,
         onError: (err) => {
+          actionErr = err;
           console.error("Failed to approve security finding:", err);
           setActionError(
             err instanceof Error ? err.message : "Failed to approve security finding."
@@ -278,8 +282,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         },
       }
     );
-    if (!outcome.ok) {
-      throw outcome.error;
+    if (actionErr) {
+      throw actionErr;
     }
   };
 

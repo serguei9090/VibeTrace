@@ -97,9 +97,9 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
   }, [apiUrl, symbolName, qualifiedName]);
 
   const handleApprove = async (nextRationale: string) => {
-  const handleApprove = async (nextRationale: string) => {
     if (!split) return;
-    const outcome = await runAction(
+    let actionErr: unknown;
+    await runAction(
       async () => {
         await axios.post(`${apiUrl}/api/splits/approve`, {
           symbol: split.symbol,
@@ -126,10 +126,13 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
         pending: `Saving split baseline for ${split.symbol}...`,
         success: `Approved split baseline for ${split.symbol}.`,
         error: (_err, msg) => `Failed to approve split baseline: ${msg}`,
+        onError: (err) => {
+          actionErr = err;
+        },
       }
     );
-    if (!outcome.ok) {
-      throw outcome.error;
+    if (actionErr) {
+      throw actionErr;
     }
   };
 
