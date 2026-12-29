@@ -174,28 +174,6 @@ export default function App() {
     return map;
   }, [nodes]);
 
-  const visibleConnectableNodes = useMemo(
-    () =>
-      nodes
-        .filter((n) => n.type === "vibeNode")
-        .map((n) => {
-          const data = n.data as {
-            label?: string;
-            qualified_name?: string | null;
-            kind?: string;
-            file_path?: string;
-          };
-          return {
-            id: n.id,
-            name: String(data.label ?? n.id),
-            qualified_name: data.qualified_name ?? null,
-            kind: String(data.kind ?? "symbol"),
-            file_path: data.file_path,
-          };
-        }),
-    [nodes]
-  );
-
   const handleViewModeChange = useCallback(
     (mode: ViewMode) => {
       setViewMode(mode);
@@ -384,8 +362,6 @@ export default function App() {
                         rawNodes={rawGraphData.nodes}
                         rawEdges={rawGraphData.edges}
                         revealedNodeIds={revealedNodeIds}
-                        visibleNodes={visibleConnectableNodes}
-                        onConnect={onConnect}
                         onClose={() => setSelectedElement(null)}
                         onFocusNode={onFocusNode}
                         onSelectEdge={onSelectEdge}

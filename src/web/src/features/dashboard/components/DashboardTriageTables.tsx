@@ -453,9 +453,8 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                         <button
                           type="button"
                           className="vibe-btn vibe-btn-sm vibe-btn-primary"
-                          aria-label={`Approve Baseline: ${sp.qualified_name}`}
-                          onClick={() => setExpandedSplitKey(key)}
                           aria-label={`Approve Baseline: ${sp.qualified_name || sp.symbol}`}
+                          onClick={() => setExpandedSplitKey(key)}
                         >
                           Approve Baseline
                         </button>
@@ -463,9 +462,8 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       <button
                         type="button"
                         className="vibe-btn vibe-btn-sm"
-                        aria-label={`Map: ${sp.symbol}`}
-                        onClick={() => onInspectSymbolOnMap(sp.symbol, sp.file_path)}
                         aria-label={`Map: ${sp.symbol.split(".").pop() || sp.symbol}`}
+                        onClick={() => onInspectSymbolOnMap(sp.symbol, sp.file_path)}
                       >
                         <ExternalLink size={12} aria-hidden="true" />
                         Map
