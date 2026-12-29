@@ -69,6 +69,7 @@ class SplitAuditReport(BaseModel):
 
 FileLinesCache = dict[str, list[str] | None]
 _EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+_SQLITE_IN_CHUNK_SIZE = 500
 
 
 @dataclass
@@ -229,14 +230,17 @@ def scan_architectural_splits(
     db: IndexerDB,
     project_root: Path,
     file_lines_cache: FileLinesCache | None = None,
+    file_list: list[str] | None = None,
 ) -> list[ArchitecturalSplit]:
     """Scans for functions that branch across multiple modules/packages."""
     cache: FileLinesCache = file_lines_cache if file_lines_cache is not None else {}
     resolved_root = project_root.resolve()
 
-    with db._get_conn() as conn:
-        # Fetch all outgoing call/route branches for candidate symbols in one query
-        query = """
+    normalized_files: list[str] = []
+    if file_list:
+        normalized_files = sorted({norm for fp in file_list if (norm := _normalize_rel_path(fp))})
+
+    base_select = """
         SELECT
             n.id as node_id,
             n.name as symbol,
@@ -254,9 +258,25 @@ def scan_architectural_splits(
         JOIN nodes target ON e.to_node_id = target.id
         WHERE n.kind IN ('function', 'method', 'endpoint')
           AND e.relation_type IN ('calls', 'routes')
-        GROUP BY n.id, e.to_node_id, e.relation_type
-        """
-        rows = conn.execute(query).fetchall()
+    """
+    group_by = "GROUP BY n.id, e.to_node_id, e.relation_type"
+
+    rows: list[Any] = []
+    with db._get_conn() as conn:
+        # Fetch outgoing call/route branches for candidate symbols
+        if normalized_files:
+            for idx in range(0, len(normalized_files), _SQLITE_IN_CHUNK_SIZE):
+                chunk = normalized_files[idx : idx + _SQLITE_IN_CHUNK_SIZE]
+                placeholders = ", ".join("?" for _ in chunk)
+                query = (
+                    f"{base_select}\n"
+                    f"          AND n.file_path IN ({placeholders})\n"
+                    f"        {group_by}"
+                )
+                rows.extend(conn.execute(query, chunk).fetchall())
+        else:
+            query = f"{base_select}\n        {group_by}"
+            rows = conn.execute(query).fetchall()
 
     grouped: dict[str, _CallerSplitAccumulator] = {}
     for r in rows:
@@ -409,6 +429,8 @@ def audit_splits(
     symbol: str | None = None,
     max_lines: int | None = None,
     margin: int | None = None,
+    file_list: list[str] | None = None,
+    include_oversized: bool = True,
 ) -> SplitAuditReport:
     """Audits detected architectural splits against .vibetrace/splits.toml baseline."""
     from vibetrace.config import load_config
@@ -418,7 +440,12 @@ def audit_splits(
     eff_margin = margin if margin is not None else cfg.splits.margin
     file_lines_cache: FileLinesCache = {}
 
-    splits = scan_architectural_splits(db, project_root, file_lines_cache=file_lines_cache)
+    splits = scan_architectural_splits(
+        db,
+        project_root,
+        file_lines_cache=file_lines_cache,
+        file_list=file_list,
+    )
     if symbol:
         splits = [s for s in splits if s.symbol == symbol or s.qualified_name == symbol]
 
@@ -452,20 +479,19 @@ def audit_splits(
             s.status = "NEW_UNAPPROVED"
             new_unapproved += 1
 
-    approved_file_set: set[str] = set(cfg.splits.approved_files)
-    for rec in baseline.values():
-        if (
-            isinstance(rec, dict)
-            and str(rec.get("status", "")).upper() == "APPROVED"
-            and rec.get("symbol") == "<file>"
-            and rec.get("file_path")
-        ):
-            approved_file_set.add(str(rec["file_path"]))
+    oversized_files: list[OversizedFileSplit] = []
+    if include_oversized and not symbol:
+        approved_file_set: set[str] = set(cfg.splits.approved_files)
+        for rec in baseline.values():
+            if (
+                isinstance(rec, dict)
+                and str(rec.get("status", "")).upper() == "APPROVED"
+                and rec.get("symbol") == "<file>"
+                and rec.get("file_path")
+            ):
+                approved_file_set.add(str(rec["file_path"]))
 
-    oversized_files = (
-        []
-        if symbol
-        else scan_oversized_files(
+        oversized_files = scan_oversized_files(
             db,
             project_root,
             max_lines=eff_max_lines,
@@ -474,7 +500,6 @@ def audit_splits(
             approved_files=approved_file_set,
             file_lines_cache=file_lines_cache,
         )
-    )
 
     return SplitAuditReport(
         total_splits=len(splits),

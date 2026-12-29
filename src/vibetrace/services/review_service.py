@@ -18,7 +18,11 @@ from vibetrace.services.caller_guard import (
     parse_git_diff_line_ranges,
 )
 from vibetrace.services.coverage_service import CoverageGateReport, CoverageService
-from vibetrace.services.split_audit_service import ArchitecturalSplit, audit_splits
+from vibetrace.services.split_audit_service import (
+    ArchitecturalSplit,
+    audit_splits,
+    load_split_baseline,
+)
 
 
 class UnifiedReviewReport(BaseModel):
@@ -82,6 +86,35 @@ def _detect_git_changed_files(project_root: Path) -> tuple[set[str], str]:
     except (subprocess.SubprocessError, OSError):
         pass
     return changed, diff_text
+
+
+def _resolve_split_audit_file_scope(
+    project_root: Path,
+    norm_scope: str,
+    changed_files: set[str],
+) -> list[str] | None:
+    """Computes file scope for split auditing on changed-file reviews.
+
+    Returns the normalized union of changed files and baseline-tracked split files,
+    or None to fall back to an unscoped scan when scope is full, changed_files is
+    empty, or any non-file baseline record omits file_path.
+    """
+    if norm_scope != "changed" or not changed_files:
+        return None
+
+    scoped_files: set[str] = {
+        norm for fp in changed_files if (norm := fp.replace("\\", "/").lstrip("/"))
+    }
+    baseline = load_split_baseline(project_root)
+    for rec in baseline.values():
+        if not isinstance(rec, dict) or rec.get("symbol") == "<file>":
+            continue
+        raw_fp = str(rec.get("file_path") or "").replace("\\", "/").lstrip("/")
+        if not raw_fp:
+            return None
+        scoped_files.add(raw_fp)
+
+    return sorted(scoped_files) if scoped_files else None
 
 
 def run_unified_review(
@@ -153,7 +186,13 @@ def run_unified_review(
 
     # 3. Architectural Split Path Audit
     file_ranges = parse_git_diff_line_ranges(diff_text) if diff_text else {}
-    split_report = audit_splits(db, project_root)
+    split_file_list = _resolve_split_audit_file_scope(project_root, norm_scope, changed_files)
+    split_report = audit_splits(
+        db,
+        project_root,
+        file_list=split_file_list,
+        include_oversized=False,
+    )
     active_splits: list[ArchitecturalSplit] = []
     for s in split_report.splits:
         if s.status not in ("NEW_UNAPPROVED", "MODIFIED_CODE", "RISK"):
