@@ -33,6 +33,13 @@ class CodeChangeHandler(FileSystemEventHandler):
         self.debounce_seconds = debounce_seconds
         self._debounce_timer: threading.Timer | None = None
         self._lock = threading.Lock()
+        self._post_sync_running: bool = False
+        self._post_sync_rerun: bool = False
+        self._post_sync_thread: threading.Thread | None = None
+        self._stopped: bool = False
+        self._dirty_files: set[str] = set()
+        self._full_lsp_scan: bool = False
+        self._needs_lsp_sync: bool = False
 
     def _to_rel_path(self, src_path: str) -> str:
         try:
@@ -65,52 +72,137 @@ class CodeChangeHandler(FileSystemEventHandler):
             except Exception as e:
                 logger.exception("Error in watcher callback: %s", e)
 
-    def _schedule_post_sync(self) -> None:
-        """Debounce centrality recalculation and WebSocket broadcast across burst changes."""
+    def _schedule_post_sync(
+        self,
+        modified_file: str | None = None,
+        *,
+        full_lsp_scan: bool = False,
+        skip_lsp: bool = False,
+    ) -> None:
+        """Debounce and serialize post-sync passes across burst changes."""
         with self._lock:
+            if self._stopped:
+                return
+
+            if not skip_lsp:
+                self._needs_lsp_sync = True
+                if full_lsp_scan or not modified_file:
+                    self._full_lsp_scan = True
+                else:
+                    self._dirty_files.add(modified_file)
+
+            if self._post_sync_running:
+                self._post_sync_rerun = True
+                return
+
             if self._debounce_timer is not None:
                 self._debounce_timer.cancel()
 
-            def _run():
-                try:
-                    from vibetrace.indexer.lsp_bridge import (
-                        LSPDaemonManager,
-                        resolve_unresolved_edges,
-                    )
+            timer = threading.Timer(self.debounce_seconds, self._run_post_sync)
+            timer.daemon = True
+            self._debounce_timer = timer
+            timer.start()
 
-                    lsp_client = LSPDaemonManager.get_client(self.root_path)
-                    if lsp_client:
-                        resolve_unresolved_edges(
-                            self.db,
-                            self.root_path,
-                            lsp_client,
-                            verbose=False,
+    def _run_post_sync(self) -> None:
+        """Execute serialized post-sync passes, coalescing mid-pass changes."""
+        current_thread = threading.current_thread()
+        with self._lock:
+            if (
+                self._stopped
+                or self._post_sync_running
+                or (self._debounce_timer is not None and self._debounce_timer is not current_thread)
+            ):
+                return
+            self._post_sync_running = True
+            self._post_sync_thread = current_thread
+            if self._debounce_timer is current_thread:
+                self._debounce_timer = None
+
+        try:
+            while True:
+                with self._lock:
+                    if self._stopped:
+                        self._post_sync_running = False
+                        if self._post_sync_thread is current_thread:
+                            self._post_sync_thread = None
+                        return
+                    self._post_sync_rerun = False
+                    needs_lsp = self._needs_lsp_sync
+                    full_scan = self._full_lsp_scan
+                    dirty_files = sorted(self._dirty_files) if self._dirty_files else []
+                    self._needs_lsp_sync = False
+                    self._full_lsp_scan = False
+                    self._dirty_files.clear()
+
+                if needs_lsp:
+                    try:
+                        from vibetrace.indexer.lsp_bridge import (
+                            LSPDaemonManager,
+                            resolve_unresolved_edges,
                         )
-                except Exception as e:
-                    logger.debug("LSP background incremental resolution skipped: %s", e)
+
+                        lsp_client = LSPDaemonManager.get_client(self.root_path)
+                        if lsp_client:
+                            resolve_unresolved_edges(
+                                self.db,
+                                self.root_path,
+                                lsp_client,
+                                verbose=False,
+                                modified_files=None if full_scan else dirty_files,
+                            )
+                    except Exception as e:
+                        logger.debug("LSP background incremental resolution skipped: %s", e)
+
+                with self._lock:
+                    if self._stopped:
+                        self._post_sync_running = False
+                        if self._post_sync_thread is current_thread:
+                            self._post_sync_thread = None
+                        return
 
                 try:
                     self.db.update_centrality_scores()
                 except Exception as e:
                     print(f"Error updating centrality scores: {e}")
+
+                with self._lock:
+                    if self._stopped:
+                        self._post_sync_running = False
+                        if self._post_sync_thread is current_thread:
+                            self._post_sync_thread = None
+                        return
+
                 self._notify()
 
-            self._debounce_timer = threading.Timer(self.debounce_seconds, _run)
-            self._debounce_timer.daemon = True
-            self._debounce_timer.start()
+                with self._lock:
+                    if self._stopped or not self._post_sync_rerun:
+                        self._post_sync_running = False
+                        if self._post_sync_thread is current_thread:
+                            self._post_sync_thread = None
+                        return
+        finally:
+            with self._lock:
+                if self._post_sync_thread is current_thread:
+                    self._post_sync_running = False
+                    self._post_sync_thread = None
 
-    def stop(self) -> None:
-        """Cancel any pending debounce timer on shutdown and release warm LSP daemon."""
+    def stop(self, timeout: float = 5.0) -> None:
+        """Cancel any pending debounce timer on shutdown, stop warm LSP, and join active pass."""
         with self._lock:
+            self._stopped = True
+            self._post_sync_rerun = False
             if self._debounce_timer is not None:
                 self._debounce_timer.cancel()
                 self._debounce_timer = None
+            active_thread = self._post_sync_thread
         try:
             from vibetrace.indexer.lsp_bridge import LSPDaemonManager
 
             LSPDaemonManager.stop_client(self.root_path)
         except Exception:
             pass
+        if active_thread is not None and active_thread is not threading.current_thread():
+            active_thread.join(timeout=timeout)
 
     def _handle_doc_change(self, src_path: str, is_deleted: bool = False) -> bool:
         """Handle real-time sync for documentation files in local catalogs."""
@@ -165,9 +257,9 @@ class CodeChangeHandler(FileSystemEventHandler):
         )
         if indexed:
             print(f"File modified: {rel_path}")
-            self._schedule_post_sync()
+            self._schedule_post_sync(modified_file=rel_path)
         elif self._handle_doc_change(src_path):
-            self._schedule_post_sync()
+            self._schedule_post_sync(skip_lsp=True)
 
     def on_created(self, event):
         src_path = str(event.src_path)
@@ -184,9 +276,9 @@ class CodeChangeHandler(FileSystemEventHandler):
         if indexed:
             print(f"File created: {rel_path}")
             self.resolver.add_file(rel_path)
-            self._schedule_post_sync()
+            self._schedule_post_sync(full_lsp_scan=True)
         elif self._handle_doc_change(src_path):
-            self._schedule_post_sync()
+            self._schedule_post_sync(skip_lsp=True)
 
     def _clear_directory_index(self, rel_dir: str) -> bool:
         """Removes all files under a relative directory from index and resolver."""
@@ -238,20 +330,20 @@ class CodeChangeHandler(FileSystemEventHandler):
             return
 
         if self._handle_doc_change(src_path, is_deleted=True):
-            self._schedule_post_sync()
+            self._schedule_post_sync(skip_lsp=True)
             return
 
         if event.is_directory:
             rel_dir = self._to_rel_path(src_path)
             if self._clear_directory_index(rel_dir):
                 print(f"Directory deleted: {rel_dir} (cleared indexed files)")
-                self._schedule_post_sync()
+                self._schedule_post_sync(full_lsp_scan=True)
             return
 
         rel_path = self._to_rel_path(src_path)
         if self._clear_single_file_index(rel_path):
             print(f"File deleted: {rel_path}")
-            self._schedule_post_sync()
+            self._schedule_post_sync(full_lsp_scan=True)
 
     def on_moved(self, event):
         src_path = str(event.src_path)
@@ -271,7 +363,7 @@ class CodeChangeHandler(FileSystemEventHandler):
             if not dest_ignored:
                 self._index_directory_tree(dest_path)
             print(f"Directory moved: {rel_src} -> {rel_dest}")
-            self._schedule_post_sync()
+            self._schedule_post_sync(full_lsp_scan=True)
             return
 
         print(f"File moved: {rel_src} -> {rel_dest}")
@@ -291,7 +383,7 @@ class CodeChangeHandler(FileSystemEventHandler):
                 changed = True
 
         if changed:
-            self._schedule_post_sync()
+            self._schedule_post_sync(full_lsp_scan=True)
 
 
 def start_observer(path: str, db: IndexerDB, callback: Callable[[], None] | None = None) -> Any:
