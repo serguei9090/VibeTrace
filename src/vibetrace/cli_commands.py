@@ -512,12 +512,34 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    from vibetrace.skill_installer import initialize_workspace
+    from vibetrace.skill_installer import detect_project_languages, initialize_workspace
 
     root = Path(getattr(args, "path", ".") or ".").resolve()
     no_index = getattr(args, "no_index", False)
     global_skill = getattr(args, "global_skill", False)
     configure_hooks = getattr(args, "hooks", False)
+    use_yes = bool(getattr(args, "yes", False))
+    interactive = bool(getattr(args, "interactive", False))
+
+    if use_yes and interactive:
+        err_msg = "Error: `--yes` and `--interactive` cannot be used together."
+        if getattr(args, "json", False):
+            print(json.dumps({"error": err_msg}))
+        else:
+            print(err_msg, file=sys.stderr)
+        return 2
+
+    if interactive and not sys.stdin.isatty():
+        err_msg = (
+            "`vibetrace init --interactive` requires an interactive TTY terminal. "
+            "For non-interactive setup, omit `--interactive` (or pass `--yes` with flags "
+            "such as `--embed`, `--device`, `--sonar`, or `--include-tests`)."
+        )
+        if getattr(args, "json", False):
+            print(json.dumps({"error": err_msg}))
+        else:
+            print(f"Error: {err_msg}", file=sys.stderr)
+        return 1
 
     include_tests = getattr(args, "include_tests", None) or False
     codebase_embeddings = getattr(args, "codebase_embeddings", None)
@@ -526,7 +548,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     enable_semgrep = True
     enable_trivy = True
 
-    run_prompts = bool(getattr(args, "interactive", False)) and sys.stdin.isatty()
+    run_prompts = interactive
+    overwrite_config = False
 
     # If non-interactive and embedding not explicitly set, default to False
     if codebase_embeddings is None:
@@ -534,7 +557,27 @@ def cmd_init(args: argparse.Namespace) -> int:
     if enable_sonar is None:
         enable_sonar = False
 
-    if run_prompts and not (root / ".vibetrace.toml").exists():
+    cfg_path = root / ".vibetrace.toml"
+    if run_prompts and cfg_path.exists():
+        print(f"Found existing configuration at `{cfg_path}`.")
+        try:
+            ans_overwrite = (
+                input("Reconfigure and overwrite existing .vibetrace.toml? [y/N]: ").strip().lower()
+            )
+        except (EOFError, KeyboardInterrupt):
+            ans_overwrite = "n"
+            print()
+        if ans_overwrite in ("y", "yes"):
+            overwrite_config = True
+        else:
+            print(
+                "Keeping existing .vibetrace.toml and skipping interactive configuration prompts. "
+                "Edit `.vibetrace.toml` directly or run `vibetrace config quality` "
+                "to adjust settings."
+            )
+            run_prompts = False
+
+    if run_prompts:
         try:
             if getattr(args, "include_tests", None) is None:
                 ans = (
@@ -653,6 +696,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         enable_semgrep=enable_semgrep,
         enable_trivy=enable_trivy,
         custom_skills_dir=getattr(args, "skills_dir", None),
+        overwrite_config=overwrite_config,
     )
 
     if getattr(args, "project", False):
@@ -681,20 +725,20 @@ def cmd_init(args: argparse.Namespace) -> int:
     ]
     if res.get("ecosystems"):
         lines.append(f"- **Detected Ecosystems**: {', '.join(res['ecosystems'])}")
+
+    detected_languages = detect_project_languages(root)
+    if detected_languages:
         from vibetrace.indexer.lsp_bridge import get_lsp_command_for_language
 
-        if any("Go" in eco for eco in res["ecosystems"]) and not get_lsp_command_for_language(
-            "go", root
-        ):
-            if getattr(args, "install_lsp", True):
-                from vibetrace.cli_tools import cmd_tools
-
-                cmd_tools(argparse.Namespace(action="install-lsp", language="lsp", path=str(root)))
-            elif not getattr(args, "json", False):
-                lines.append(
-                    "- **LSP Tip**: `gopls` not found. Run `vibetrace tools install-lsp` "
-                    "for compiler-accurate Go resolution."
-                )
+        missing_lsp = [
+            lang for lang in detected_languages if not get_lsp_command_for_language(lang, root)
+        ]
+        if missing_lsp:
+            lines.append(
+                f"- **LSP Tip**: No LSP server detected for {', '.join(missing_lsp)}. "
+                "Run `vibetrace tools install-lsp` to install language servers for deeper "
+                "call resolution."
+            )
     if res.get("doc_catalog_registered"):
         chunks_count = res.get("doc_chunks_indexed", 0)
         lines.append(
@@ -737,15 +781,23 @@ def cmd_init(args: argparse.Namespace) -> int:
         lines.append(
             f"- **Initial Index**: {res['node_count']} symbols, {res['edge_count']} relations"
         )
-    lines.extend(
-        [
-            "\nMajor Modules:",
-            "  Core Graph   : index, search, trace, call-tree, impact, slice, dead-code",
-            "  Audits & Gate: audit security, audit quality, audit splits, review, guard",
-            "  Docs & Tools : docs, bundle, diagnose, serve, mcp",
-            "\nRun `vibetrace -h` for the full command list and options.",
+    if res["indexed"]:
+        next_steps = [
+            "\nNext steps:",
+            '  vibetrace search "<symbol>"        # Hybrid search across code and docs',
+            "  vibetrace summary . --budget 1024  # Get a centrality-ranked repo map",
+            "  vibetrace guard <symbol>           # Check callers before editing a symbol",
+            "\nRun `vibetrace --help` to explore all commands.",
         ]
-    )
+    else:
+        next_steps = [
+            "\nNext steps:",
+            "  vibetrace index .                  # Build the local code intelligence index",
+            '  vibetrace search "<symbol>"        # Hybrid search across code and docs',
+            "  vibetrace guard <symbol>           # Check callers before editing a symbol",
+            "\nRun `vibetrace --help` to explore all commands.",
+        ]
+    lines.extend(next_steps)
     print("\n".join(lines))
     return 0
 

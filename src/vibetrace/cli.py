@@ -22,35 +22,68 @@ def _lazy_cmd(module_name: str, func_name: str) -> Callable[[argparse.Namespace]
     return _dispatch
 
 
+TOP_LEVEL_COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Setup & Workspace", ("init", "index", "config", "hooks", "tools", "project")),
+    (
+        "Search & Navigation",
+        ("search", "summary", "slice", "references", "trace", "call-tree", "call-stack"),
+    ),
+    ("Dependencies & Impact", ("impact", "dependencies", "deps", "dead-code", "report")),
+    (
+        "Pre-Flight Safety, Quality & Audits",
+        ("guard", "diagnose", "review", "audit", "test"),
+    ),
+    ("Docs, Agents & Servers", ("bundle", "docs", "skill", "serve", "mcp")),
+)
+
+
+class _GroupedSubcommandsHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Render top-level subcommands grouped by workflow category."""
+
+    def _format_action(self, action: argparse.Action) -> str:
+        if (
+            isinstance(action, argparse._SubParsersAction)
+            and getattr(action, "dest", None) == "command"
+        ):
+            by_name = {sa.dest: sa.help or "" for sa in action._get_subactions()}
+            width = max((len(name) for name in by_name), default=12) + 2
+            seen: set[str] = set()
+            lines: list[str] = []
+            for heading, cmd_names in TOP_LEVEL_COMMAND_GROUPS:
+                present = [name for name in cmd_names if name in by_name]
+                if not present:
+                    continue
+                if lines:
+                    lines.append("")
+                lines.append(f"  {heading}:")
+                for name in present:
+                    seen.add(name)
+                    lines.append(f"    {name:<{width}}{by_name[name]}")
+            remaining = [name for name in by_name if name not in seen]
+            if remaining:
+                if lines:
+                    lines.append("")
+                lines.append("  Other Commands:")
+                for name in remaining:
+                    lines.append(f"    {name:<{width}}{by_name[name]}")
+            return "\n".join(lines) + "\n"
+        return super()._format_action(action)
+
+
 def build_parser() -> argparse.ArgumentParser:
     epilog = """
 examples:
-  vibetrace index . --embed             # Full index with AST, FTS5, and 256d vectors
-  vibetrace index . --lsp               # Index with dynamic LSP type inference
-  vibetrace guard upsert_node           # Pre-flight caller check before editing code
-  vibetrace bundle "add auth token"     # One-shot context packing (docs+code+guard+tests)
-  vibetrace search "upsert_node"        # 4-stream hybrid search (AST + BM25 + Vector + PageRank)
-  vibetrace trace "GET /graph" get_graph  # Bidirectional BFS trace from route to handler
-  vibetrace trace "GET /graph" get_graph --save-as "GraphFlow"  # Save trace bookmark
-  vibetrace trace --list-saved          # List saved trace queries
-  vibetrace trace --saved "GraphFlow"   # Execute saved trace query
-  vibetrace slice IndexerDB.upsert_node # Surgical source slice + callee contracts
-  vibetrace call-stack upsert_node      # Bidirectional call stack exploration
-  vibetrace call-tree hybrid_search     # Top-down recursive call tree hierarchy
-  vibetrace impact src/vibetrace/db.py  # 3-level blast radius impact analysis
-  vibetrace references upsert_node     # Find incoming callers and references
-  vibetrace dependencies src/db.py     # Categorize file imports (internal/stdlib/third-party)
-  vibetrace hooks status                # Inspect git hook background sync status
-  vibetrace hooks install               # Auto-configure Lefthook or native git hooks
-  vibetrace serve                       # Start Map Room API and WebSocket daemon
-  vibetrace audit splits                # Audit cross-module splits & interactive triage
-  vibetrace audit splits --ci           # CI gate: fail on unapproved or modified splits
+  vibetrace init                        # Initialize workspace config, skill, and local index
+  vibetrace search "upsert_node"        # Hybrid search across AST, FTS5, and vectors
+  vibetrace guard upsert_node           # Check incoming callers before editing a symbol
+  vibetrace impact src/vibetrace/db.py  # Compute 3-level blast radius for a file
+  vibetrace bundle "add auth token"     # Pack docs, code slice, caller guard, and tests
 """
     parser = argparse.ArgumentParser(
         prog="vibetrace",
         description="VibeTrace Code Intelligence CLI (AST + FTS5 BM25 + EmbeddingGemma 2)",
         epilog=epilog,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=_GroupedSubcommandsHelpFormatter,
     )
     parser.add_argument("--root", default=None, help="Project root path override")
     parser.add_argument(
@@ -66,7 +99,9 @@ examples:
         default=False,
         help="Enable verbose step-by-step diagnostic logging and tracebacks",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(
+        dest="command", required=True, title="commands", metavar="<command>"
+    )
 
     # index
     p_idx = sub.add_parser(
@@ -381,7 +416,7 @@ examples:
     # dependencies
     p_deps = sub.add_parser(
         "dependencies",
-        help="Categorize imported modules in a file",
+        help="Inspect file-level imports and inbound dependents (internal/stdlib/third-party)",
         description=(
             "Inspect internal project modules, third-party packages, "
             "and standard library dependencies."
@@ -403,7 +438,7 @@ examples:
     # deps (transitive dependency resolution & root-cause visualization)
     p_transitive_deps = sub.add_parser(
         "deps",
-        help="Resolve transitive package dependencies, causation chains, and diamond conflicts",
+        help="Inspect lockfile package graphs, causation chains, and version conflicts",
         description=(
             "Inspect project package graphs across lockfiles (uv.lock, package-lock.json, "
             "Cargo.lock) to pinpoint why transitive packages are installed and resolve conflicts."
@@ -539,19 +574,20 @@ examples:
         default=None,
         help="Custom directory path to install agent skills (defaults to .agents/skills/)",
     )
-    p_init.add_argument(
+    init_mode_group = p_init.add_mutually_exclusive_group()
+    init_mode_group.add_argument(
         "-y",
         "--yes",
         dest="yes",
         action="store_true",
         default=False,
-        help="Run non-interactively using defaults (1-click automation mode)",
+        help="Run non-interactively using defaults (default behavior; explicit for scripts/CI)",
     )
-    p_init.add_argument(
+    init_mode_group.add_argument(
         "--interactive",
         action="store_true",
         default=False,
-        help="Prompt interactive configuration interview even in non-TTY environments",
+        help="Run interactive configuration prompts (requires an interactive TTY)",
     )
     p_init.add_argument(
         "--embed",
@@ -596,13 +632,13 @@ examples:
         dest="install_lsp",
         action="store_true",
         default=True,
-        help="Auto-install missing LSP servers (e.g., gopls) for detected ecosystems (default)",
+        help="Offer to install missing LSP servers during --interactive setup (default)",
     )
     p_init.add_argument(
         "--no-lsp",
         dest="install_lsp",
         action="store_false",
-        help="Skip auto-installing missing LSP servers during init",
+        help="Skip LSP server installation prompts during --interactive setup",
     )
     p_init.add_argument("--json", action="store_true", default=False, help="Emit JSON output")
     p_init.set_defaults(func=_lazy_cmd("vibetrace.cli_commands", "cmd_init"))

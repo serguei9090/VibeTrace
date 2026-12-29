@@ -636,13 +636,14 @@ def save_default_config(
     enable_trivy: bool = True,
     lsp_mode: str = "auto",
     detected_languages: list[str] | None = None,
+    overwrite: bool = False,
 ) -> Path:
-    """Create default .vibetrace.toml at project root if not already present."""
+    """Create default .vibetrace.toml at project root if not already present (or if overwrite)."""
     root = Path(project_root).resolve()
     if root.is_file():
         root = root.parent
     target = root / ".vibetrace.toml"
-    if not target.exists():
+    if overwrite or not target.exists():
         name = project_name or root.name
         content = generate_default_config_toml(
             name,
