@@ -79,4 +79,5 @@ export {
   useActionFeedback,
   useFilterAnnouncement,
 } from "./useActionFeedback";
+export { useDocumentTitle } from "./useDocumentTitle";
 export { type UseDrawerFocusOptions, useDrawerFocus } from "./useDrawerFocus";

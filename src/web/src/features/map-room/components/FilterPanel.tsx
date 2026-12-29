@@ -534,7 +534,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                         </div>
 
                         {isSymbolsOpen && (
-                          <div {...symbolsPanel} className="filter-symbols-grid">
+                          <fieldset
+                            {...symbolsPanel}
+                            className="vibe-semantic-fieldset filter-symbols-grid"
+                          >
+                            <legend className="sr-only">Symbols</legend>
                             {ALL_SYMBOLS.map((kind) => (
                               <label
                                 key={kind}
@@ -555,7 +559,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                                 <span style={{ textTransform: "capitalize" }}>{kind}</span>
                               </label>
                             ))}
-                          </div>
+                          </fieldset>
                         )}
                       </div>
                     )}
@@ -614,10 +618,12 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                         </div>
 
                         {isConnectionsOpen && (
-                          <div
+                          <fieldset
                             {...connectionsPanel}
+                            className="vibe-semantic-fieldset"
                             style={{ display: "flex", flexDirection: "column", gap: 5 }}
                           >
+                            <legend className="sr-only">Connections</legend>
                             {CONNECTION_TYPES.map((rel) => (
                               <label
                                 key={rel.id}
@@ -663,7 +669,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                                 <span>{rel.label}</span>
                               </label>
                             ))}
-                          </div>
+                          </fieldset>
                         )}
                       </div>
                     )}

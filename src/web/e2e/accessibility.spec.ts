@@ -463,7 +463,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "false");
     await followAgentBtn.click();
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "true");
-    const gpuToggle = page.getByRole("button", { name: "Fast rendering" });
+    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
     await expect(gpuToggle).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.press("Escape");
     await expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
@@ -3058,5 +3058,174 @@ test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => 
     await page.keyboard.press("Escape");
     await expect(nodeSplitBtn).toHaveAttribute("aria-expanded", "false");
     await expect(nodeSplitBtn).toBeFocused();
+  });
+
+  test("verifies dynamic document titles, semantic landmarks/headings/lists/fieldsets, and breadcrumbs (WCAG 2.2 SC 1.3.1 & 2.4.2)", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Dynamic document title across workspace tabs
+    await expect(page).toHaveTitle("VibeTrace: Map Room");
+
+    // 2. FilterPanel native fieldset + legend groupings
+    await page.getByRole("button", { name: /Layout & Filters/i }).click();
+    await expect(page.getByRole("group", { name: "Symbols" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Connections" })).toBeVisible();
+    await expect(page.locator("fieldset legend", { hasText: "Symbols" })).toHaveCount(1);
+    await expect(page.locator("fieldset legend", { hasText: "Connections" })).toHaveCount(1);
+    await page.getByRole("button", { name: "Hide" }).click();
+
+    // 3. Select a downstream node (node-drawer) to populate breadcrumbs and CodeInspectorDrawer
+    await page.getByRole("button", { name: "Inspect src.CodeInspectorDrawer (function)" }).click();
+
+    // CodeInspectorDrawer: h3 Connections, h4 Incoming Callers / Outgoing Callees, ul/li lists
+    const dialog = page.getByRole("dialog", { name: "src.CodeInspectorDrawer" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("heading", { level: 3, name: /Connections/i })).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { level: 4, name: /Incoming Callers/i })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { level: 4, name: /Outgoing Callees/i })
+    ).toBeVisible();
+    const incomingList = dialog.getByRole("list", { name: "Incoming callers" });
+    await expect(incomingList).toBeVisible();
+    await expect(incomingList.getByRole("listitem")).toHaveCount(1);
+
+    // MapHeader: Active branch breadcrumbs inside <nav><ol> with aria-current="location"
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    const breadcrumbNav = page.getByRole("navigation", { name: "Active branch breadcrumbs" });
+    await expect(breadcrumbNav).toBeVisible();
+    const breadcrumbList = breadcrumbNav.locator("ol");
+    await expect(breadcrumbList).toHaveCount(1);
+    await expect(
+      breadcrumbNav.locator('button[aria-current="location"]', { hasText: "CodeInspectorDrawer" })
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: "Close code inspector" }).click();
+
+    // 4. DashboardView: dynamic title, labeled KPI section, four h2 headings, and semantic triage lists
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    await expect(page).toHaveTitle("VibeTrace: Quality Gate Dashboard");
+
+    const kpiSection = page.locator('section[aria-label="Quality Gate KPIs"]');
+    await expect(kpiSection).toBeVisible();
+    await expect(kpiSection.getByRole("heading", { level: 2 })).toHaveCount(4);
+
+    // Untested Symbols tab list + h3 headings
+    const untestedList = page.getByRole("list", { name: "Untested symbols" });
+    await expect(untestedList).toBeVisible();
+    await expect(untestedList.getByRole("listitem")).toHaveCount(2);
+    await expect(untestedList.getByRole("heading", { level: 3 })).toHaveCount(2);
+
+    // Architectural Splits tab list + h3 headings
+    await page.getByRole("tab", { name: /Architectural Splits/i }).click();
+    const splitsList = page.getByRole("list", { name: "Architectural splits" });
+    await expect(splitsList).toBeVisible();
+    await expect(splitsList.getByRole("listitem")).toHaveCount(1);
+    await expect(splitsList.getByRole("heading", { level: 3, name: "src.App" })).toBeVisible();
+
+    // Security tab list + h3 headings
+    await page.getByRole("tab", { name: /Security, IaC & Secrets/i }).click();
+    const securityList = page.getByRole("list", { name: "Security findings" });
+    await expect(securityList).toBeVisible();
+    await expect(securityList.getByRole("listitem")).toHaveCount(1);
+    await expect(
+      securityList.getByRole("heading", { level: 3, name: "Example Vulnerability" })
+    ).toBeVisible();
+
+    // Checklist tab list + h3 headings
+    await page.getByRole("tab", { name: /AI Remediation Checklist/i }).click();
+    const checklistList = page.getByRole("list", { name: "AI remediation checklist" });
+    await expect(checklistList).toBeVisible();
+    await expect(checklistList.getByRole("listitem")).toHaveCount(1);
+    await expect(
+      checklistList.getByRole("heading", { level: 3, name: "Add unit tests for App" })
+    ).toBeVisible();
+
+    const dashboardAxe = await new AxeBuilder({ page })
+      .withRules(["list", "listitem", "heading-order", "landmark-unique"])
+      .analyze();
+    expect(dashboardAxe.violations).toEqual([]);
+
+    // 5. DocsWorkspaceView: dynamic title, labeled complementary landmark, and semantic ul/li lists
+    await page.getByRole("tab", { name: "Docs" }).click();
+    await expect(page).toHaveTitle("VibeTrace: Docs Workspace");
+
+    const catalogsAside = page.getByRole("complementary", { name: /Doc Libraries/i });
+    await expect(catalogsAside).toBeVisible();
+    const catalogsHeading = catalogsAside.getByRole("heading", {
+      level: 2,
+      name: /Doc Libraries \(1\)/i,
+    });
+    await expect(catalogsHeading).toBeVisible();
+    const catalogsHeadingId = await catalogsHeading.getAttribute("id");
+    expect(catalogsHeadingId).toBeTruthy();
+    await expect(catalogsAside).toHaveAttribute("aria-labelledby", catalogsHeadingId!);
+
+    await expect(catalogsAside.getByRole("list").getByRole("listitem")).toHaveCount(1);
+    const searchResultsList = page.getByRole("list", { name: "Documentation search results" });
+    await expect(searchResultsList).toBeVisible();
+    await expect(searchResultsList.getByRole("listitem")).toHaveCount(1);
+
+    const docsAxe = await new AxeBuilder({ page })
+      .withRules(["list", "listitem", "heading-order", "landmark-unique"])
+      .analyze();
+    expect(docsAxe.violations).toEqual([]);
+
+    // Switching back to Map Room restores Map Room title
+    await page.getByRole("tab", { name: "Map Room" }).click();
+    await expect(page).toHaveTitle("VibeTrace: Map Room");
+  });
+
+  test("verifies WebGPUCanvas Pause/Resume trace animation control and prefers-reduced-motion (WCAG 2.2 SC 2.2.2)", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Start an active trace
+    await page.getByRole("button", { name: "Tracepath" }).click();
+    await page.getByLabel("From symbol").fill("src.App");
+    await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Clear tracepath" })).toBeVisible();
+
+    // Enable GPU Turbo mode via Tools popover
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.keyboard.press("Escape");
+
+    const gpuCanvas = page.locator("canvas[role='img']");
+    await expect(gpuCanvas).toHaveAttribute("data-animation-paused", "false");
+
+    const pauseToggle = page.getByRole("button", { name: "Pause Trace Animation" });
+    await expect(pauseToggle).toBeVisible();
+    await expect(pauseToggle).toHaveAttribute("aria-pressed", "false");
+
+    // Keyboard activate Pause Trace Animation
+    await pauseToggle.focus();
+    await page.keyboard.press("Enter");
+
+    const resumeToggle = page.getByRole("button", { name: "Resume Trace Animation" });
+    await expect(resumeToggle).toBeVisible();
+    await expect(resumeToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(gpuCanvas).toHaveAttribute("data-animation-paused", "true");
+
+    // Resume via Space key
+    await page.keyboard.press("Space");
+    await expect(pauseToggle).toBeVisible();
+    await expect(pauseToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(gpuCanvas).toHaveAttribute("data-animation-paused", "false");
+
+    // Emulate prefers-reduced-motion: reduce -> automatically pauses
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(resumeToggle).toBeVisible();
+    await expect(resumeToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(gpuCanvas).toHaveAttribute("data-animation-paused", "true");
   });
 });

@@ -309,9 +309,14 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                 ✅ All target symbols in this scope are covered by tests!
               </div>
             ) : (
-              <div className="dashboard-untested-grid">
+              <ul
+                // biome-ignore lint/a11y/noRedundantRoles: Preserve list semantics in WebKit/Safari when list-style: none is applied
+                role="list"
+                className="dashboard-untested-grid vibe-semantic-list"
+                aria-label="Untested symbols"
+              >
                 {filteredUntested.slice(0, 120).map((u) => (
-                  <div
+                  <li
                     key={`${u.file_path}:${u.symbol}:${u.start_line}`}
                     style={{
                       display: "flex",
@@ -327,16 +332,17 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                     }}
                   >
                     <div style={{ minWidth: 0, flex: "1 1 140px" }}>
-                      <div
+                      <h3
                         className="dashboard-symbol-text"
                         style={{
+                          margin: 0,
                           fontSize: "0.78125rem",
                           fontWeight: 600,
                           color: "#f8fafc",
                         }}
                       >
                         {u.symbol}
-                      </div>
+                      </h3>
                       <div
                         className="dashboard-symbol-text"
                         style={{
@@ -357,21 +363,27 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       <Compass size={12} color="#818cf8" aria-hidden="true" />
                       Inspect on Map
                     </button>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
           </div>
         )}
 
         {activeTab === "splits" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <ul
+            // biome-ignore lint/a11y/noRedundantRoles: Preserve list semantics in WebKit/Safari when list-style: none is applied
+            role="list"
+            className="vibe-semantic-list"
+            aria-label="Architectural splits"
+            style={{ display: "flex", flexDirection: "column", gap: 8 }}
+          >
             {filteredSplits.map((sp) => {
               const isApproved = sp.status === "APPROVED";
               const key = `${sp.file_path}:${sp.qualified_name}`;
               const isExpanded = expandedSplitKey === key;
               return (
-                <div
+                <li
                   key={key}
                   style={{
                     display: "flex",
@@ -403,9 +415,9 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       <div
                         style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}
                       >
-                        <strong style={{ fontSize: 13, color: "#f8fafc" }}>
+                        <h3 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: "#f8fafc" }}>
                           {sp.qualified_name}
-                        </strong>
+                        </h3>
                         <span
                           style={{
                             fontSize: 10,
@@ -478,10 +490,10 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       }}
                     />
                   )}
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
 
         {activeTab === "security" && (
@@ -503,147 +515,155 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                 <div>Zero security, IaC, secret, or call-graph taint vulnerabilities detected.</div>
               </div>
             ) : (
-              filteredSecurity.map((f) => {
-                const isApproved = f.status === "APPROVED";
-                const isExpanded = expandedSecurityId === f.id;
-                return (
-                  <div
-                    key={f.id}
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      padding: "10px 14px",
-                      borderRadius: 8,
-                      background: isApproved
-                        ? "rgba(16, 185, 129, 0.05)"
-                        : "rgba(239, 68, 68, 0.1)",
-                      border: `1px solid ${
-                        isApproved ? "rgba(16, 185, 129, 0.22)" : "rgba(239, 68, 68, 0.35)"
-                      }`,
-                      gap: 10,
-                    }}
-                  >
-                    <div
+              <ul
+                // biome-ignore lint/a11y/noRedundantRoles: Preserve list semantics in WebKit/Safari when list-style: none is applied
+                role="list"
+                className="vibe-semantic-list"
+                aria-label="Security findings"
+                style={{ display: "flex", flexDirection: "column", gap: 8 }}
+              >
+                {filteredSecurity.map((f) => {
+                  const isApproved = f.status === "APPROVED";
+                  const isExpanded = expandedSecurityId === f.id;
+                  return (
+                    <li
+                      key={f.id}
                       style={{
                         display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        flexWrap: "wrap",
-                        gap: 12,
+                        flexDirection: "column",
+                        padding: "10px 14px",
+                        borderRadius: 8,
+                        background: isApproved
+                          ? "rgba(16, 185, 129, 0.05)"
+                          : "rgba(239, 68, 68, 0.1)",
+                        border: `1px solid ${
+                          isApproved ? "rgba(16, 185, 129, 0.22)" : "rgba(239, 68, 68, 0.35)"
+                        }`,
+                        gap: 10,
                       }}
                     >
                       <div
-                        className="dashboard-symbol-text"
-                        style={{ minWidth: 0, flex: "1 1 180px" }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 12,
+                        }}
                       >
                         <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            flexWrap: "wrap",
-                            gap: 8,
-                          }}
+                          className="dashboard-symbol-text"
+                          style={{ minWidth: 0, flex: "1 1 180px" }}
                         >
-                          <span
+                          <div
                             style={{
-                              fontSize: 10,
-                              fontWeight: 700,
-                              padding: "2px 6px",
-                              borderRadius: 4,
-                              background: "rgba(239, 68, 68, 0.25)",
-                              color: "#fca5a5",
-                            }}
-                          >
-                            {f.severity} · {f.cwe_id}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: 10,
-                              padding: "1px 6px",
-                              borderRadius: 4,
-                              background: "rgba(99, 102, 241, 0.2)",
-                              color: "#c7d2fe",
-                            }}
-                          >
-                            {f.category.replace("_", " ")}
-                          </span>
-                          <strong style={{ fontSize: 13 }}>{f.title}</strong>
-                        </div>
-                        <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 3 }}>
-                          {f.file_path}:L{f.start_line} — {f.message}
-                        </div>
-                        {isApproved && f.rationale && (
-                          <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 4 }}>
-                            Rationale: {f.rationale}
-                          </div>
-                        )}
-                      </div>
-
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                        {isApproved ? (
-                          <span
-                            style={{
-                              display: "inline-flex",
+                              display: "flex",
                               alignItems: "center",
-                              gap: 5,
-                              fontSize: 11,
-                              fontWeight: 600,
-                              padding: "3px 8px",
-                              borderRadius: 6,
-                              background: "rgba(16, 185, 129, 0.16)",
-                              border: "1px solid rgba(16, 185, 129, 0.4)",
-                              color: "#6ee7b7",
+                              flexWrap: "wrap",
+                              gap: 8,
                             }}
                           >
-                            <CheckCircle2 size={12} aria-hidden="true" />
-                            <span>Approved{f.tag ? ` [${f.tag}]` : ""}</span>
-                          </span>
-                        ) : (
-                          !isExpanded && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: "2px 6px",
+                                borderRadius: 4,
+                                background: "rgba(239, 68, 68, 0.25)",
+                                color: "#fca5a5",
+                              }}
+                            >
+                              {f.severity} · {f.cwe_id}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                padding: "1px 6px",
+                                borderRadius: 4,
+                                background: "rgba(99, 102, 241, 0.2)",
+                                color: "#c7d2fe",
+                              }}
+                            >
+                              {f.category.replace("_", " ")}
+                            </span>
+                            <h3 style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>{f.title}</h3>
+                          </div>
+                          <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 3 }}>
+                            {f.file_path}:L{f.start_line} — {f.message}
+                          </div>
+                          {isApproved && f.rationale && (
+                            <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 4 }}>
+                              Rationale: {f.rationale}
+                            </div>
+                          )}
+                        </div>
+
+                        <div
+                          style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                        >
+                          {isApproved ? (
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 5,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                padding: "3px 8px",
+                                borderRadius: 6,
+                                background: "rgba(16, 185, 129, 0.16)",
+                                border: "1px solid rgba(16, 185, 129, 0.4)",
+                                color: "#6ee7b7",
+                              }}
+                            >
+                              <CheckCircle2 size={12} aria-hidden="true" />
+                              <span>Approved{f.tag ? ` [${f.tag}]` : ""}</span>
+                            </span>
+                          ) : (
+                            !isExpanded && (
+                              <button
+                                type="button"
+                                className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                                aria-label={`Approve Exception: ${f.title}`}
+                                onClick={() => setExpandedSecurityId(f.id)}
+                              >
+                                Approve Exception
+                              </button>
+                            )
+                          )}
+                          {f.symbol_name && (
                             <button
                               type="button"
-                              className="vibe-btn vibe-btn-sm vibe-btn-primary"
-                              aria-label={`Approve Exception: ${f.title}`}
-                              onClick={() => setExpandedSecurityId(f.id)}
-                              aria-label={`Approve Exception: ${f.title}`}
+                              className="vibe-btn vibe-btn-sm"
+                              aria-label={`Map: ${f.symbol_name}`}
+                              onClick={() => onInspectSymbolOnMap(f.symbol_name || "", f.file_path)}
                             >
-                              Approve Exception
+                              <Compass size={12} aria-hidden="true" />
+                              Map
                             </button>
-                          )
-                        )}
-                        {f.symbol_name && (
-                          <button
-                            type="button"
-                            className="vibe-btn vibe-btn-sm"
-                            aria-label={`Map: ${f.symbol_name}`}
-                            onClick={() => onInspectSymbolOnMap(f.symbol_name || "", f.file_path)}
-                            aria-label={`Map: ${f.symbol_name.split(".").pop() || f.symbol_name}`}
-                          >
-                            <Compass size={12} aria-hidden="true" />
-                            Map
-                          </button>
-                        )}
+                          )}
+                        </div>
                       </div>
-                    </div>
 
-                    {!isApproved && isExpanded && (
-                      <ApprovalComposer
-                        dispositionOptions={SECURITY_DISPOSITION_OPTIONS}
-                        defaultDisposition="risk-accepted"
-                        dispositionLabel="Disposition tag"
-                        rationaleLabel="Approval rationale"
-                        rationalePlaceholder="Explain why this security exception is approved..."
-                        confirmLabel="Confirm Approval"
-                        onCancel={() => setExpandedSecurityId(null)}
-                        onConfirm={async ({ rationale, tag }) => {
-                          await onApproveSecurity(f, tag || "risk-accepted", rationale);
-                          setExpandedSecurityId(null);
-                        }}
-                      />
-                    )}
-                  </div>
-                );
-              })
+                      {!isApproved && isExpanded && (
+                        <ApprovalComposer
+                          dispositionOptions={SECURITY_DISPOSITION_OPTIONS}
+                          defaultDisposition="risk-accepted"
+                          dispositionLabel="Disposition tag"
+                          rationaleLabel="Approval rationale"
+                          rationalePlaceholder="Explain why this security exception is approved..."
+                          confirmLabel="Confirm Approval"
+                          onCancel={() => setExpandedSecurityId(null)}
+                          onConfirm={async ({ rationale, tag }) => {
+                            await onApproveSecurity(f, tag || "risk-accepted", rationale);
+                            setExpandedSecurityId(null);
+                          }}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
         )}
@@ -662,22 +682,39 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                 ✅ No remediation actions required — ready to commit!
               </div>
             ) : (
-              report.actions_required.map((act) => (
-                <div
-                  key={act}
-                  style={{
-                    padding: "10px 14px",
-                    borderRadius: 8,
-                    background: "rgba(255, 255, 255, 0.03)",
-                    border: "1px solid rgba(255, 255, 255, 0.08)",
-                    fontSize: 12.5,
-                    color: "#e2e8f0",
-                    lineHeight: 1.45,
-                  }}
-                >
-                  {act}
-                </div>
-              ))
+              <ul
+                // biome-ignore lint/a11y/noRedundantRoles: Preserve list semantics in WebKit/Safari when list-style: none is applied
+                role="list"
+                className="vibe-semantic-list"
+                aria-label="AI remediation checklist"
+                style={{ display: "flex", flexDirection: "column", gap: 8 }}
+              >
+                {report.actions_required.map((act) => (
+                  <li
+                    key={act}
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 8,
+                      background: "rgba(255, 255, 255, 0.03)",
+                      border: "1px solid rgba(255, 255, 255, 0.08)",
+                      fontSize: 12.5,
+                      color: "#e2e8f0",
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    <h3
+                      style={{
+                        margin: 0,
+                        fontSize: "inherit",
+                        fontWeight: 500,
+                        lineHeight: "inherit",
+                      }}
+                    >
+                      {act}
+                    </h3>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
         )}

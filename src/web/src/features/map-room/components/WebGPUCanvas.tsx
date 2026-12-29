@@ -1,7 +1,8 @@
 import { useViewport } from "@xyflow/react";
+import { Pause, Play } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useAnnouncer } from "../../../components/ui";
+import { ToggleButton, useAnnouncer } from "../../../components/ui";
 import type { RawGraphEdge, RawGraphNode, TracePathResponse } from "../types";
 import {
   type GPUEdgeData,
@@ -29,6 +30,14 @@ const KIND_COLORS: Record<string, [number, number, number, number]> = {
 };
 
 const DEFAULT_COLOR: [number, number, number, number] = [0.388, 0.4, 0.945, 0.8];
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function getPrefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
 
 export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   rawNodes,
@@ -45,10 +54,36 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   const [hoveredNode, setHoveredNode] = useState<GPUNodeData | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
   const [dismissedNodeId, setDismissedNodeId] = useState<string | null>(null);
+  const [prefersReducedMotion, setPrefersReducedMotion] =
+    useState<boolean>(getPrefersReducedMotion);
+  const [userPausedOverride, setUserPausedOverride] = useState<boolean | null>(null);
+  const [renderTrigger, setRenderTrigger] = useState(0);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTooltipHoveredRef = useRef(false);
   const tooltipId = useId();
   const { announce } = useAnnouncer();
+
+  const isAnimationPaused = userPausedOverride ?? prefersReducedMotion;
+  const hasActiveTrace = Boolean(
+    activeTrace && (activeTrace.found || (activeTrace.node_ids?.length ?? 0) > 0)
+  );
+
+  // Sync with OS prefers-reduced-motion media query (WCAG 2.2 SC 2.2.2)
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mediaQuery = window.matchMedia(REDUCED_MOTION_QUERY);
+    setPrefersReducedMotion(mediaQuery.matches);
+    const handleMotionPreferenceChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+      setUserPausedOverride(null);
+    };
+    mediaQuery.addEventListener("change", handleMotionPreferenceChange);
+    return () => {
+      mediaQuery.removeEventListener("change", handleMotionPreferenceChange);
+    };
+  }, []);
 
   const cancelHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -171,10 +206,12 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
       .initialize()
       .then((backend) => {
         onRendererStatusChange?.(backend, renderer.getFps());
+        setRenderTrigger((v) => v + 1);
       })
       .catch((err) => {
         console.warn("WebGPU initialization failed, falling back to 2D canvas:", err);
         onRendererStatusChange?.("canvas2d", 0);
+        setRenderTrigger((v) => v + 1);
       });
 
     const handleResize = () => {
@@ -186,6 +223,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(rect.width * dpr);
       canvas.height = Math.round(rect.height * dpr);
+      setRenderTrigger((v) => v + 1);
     };
     handleResize();
     window.addEventListener("resize", handleResize);
@@ -197,14 +235,26 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     };
   }, [onRendererStatusChange]);
 
-  // Animation frame render loop
+  // Animation frame render loop (halts continuous rAF loop when paused or reduced-motion)
   useEffect(() => {
+    void renderTrigger;
     let animId: number;
+
+    if (isAnimationPaused) {
+      animId = requestAnimationFrame(() => {
+        const renderer = rendererRef.current;
+        if (renderer) {
+          renderer.render(gpuNodes, gpuEdges, viewport, 0, true);
+          onRendererStatusChange?.(renderer.getBackend(), 0);
+        }
+      });
+      return () => cancelAnimationFrame(animId);
+    }
 
     const loop = (time: number) => {
       const renderer = rendererRef.current;
       if (renderer) {
-        renderer.render(gpuNodes, gpuEdges, viewport, time);
+        renderer.render(gpuNodes, gpuEdges, viewport, time, false);
         onRendererStatusChange?.(renderer.getBackend(), renderer.getFps());
       }
       animId = requestAnimationFrame(loop);
@@ -212,7 +262,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
 
     animId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animId);
-  }, [gpuNodes, gpuEdges, viewport, onRendererStatusChange]);
+  }, [gpuNodes, gpuEdges, viewport, onRendererStatusChange, isAnimationPaused, renderTrigger]);
 
   // Mouse hit testing
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -266,13 +316,17 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     const handleWindowKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        const wasTooltipHovered = isTooltipHoveredRef.current;
         isTooltipHoveredRef.current = false;
         setDismissedNodeId(displayedNode.id);
+        if (wasTooltipHovered) {
+          scheduleHideHover();
+        }
       }
     };
     window.addEventListener("keydown", handleWindowKeyDown);
     return () => window.removeEventListener("keydown", handleWindowKeyDown);
-  }, [displayedNode]);
+  }, [displayedNode, scheduleHideHover]);
 
   useEffect(() => {
     if (!dismissedNodeId) return;
@@ -350,6 +404,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
         ref={canvasRef}
         role="img"
         aria-label={`Interactive architecture graph canvas displaying ${gpuNodes.length} symbols and ${gpuEdges.length} connections`}
+        data-animation-paused={isAnimationPaused ? "true" : "false"}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleCanvasMouseLeave}
         onClick={handleClick}
@@ -360,6 +415,28 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
           cursor: hoveredNode ? "pointer" : "default",
         }}
       />
+      {hasActiveTrace && (
+        <ToggleButton
+          pressed={isAnimationPaused}
+          className={`vibe-btn vibe-btn-sm glass-panel webgpu-motion-toggle ${isAnimationPaused ? "vibe-btn-active" : ""}`}
+          onClick={() => {
+            const nextPaused = !isAnimationPaused;
+            setUserPausedOverride(nextPaused);
+            announce(
+              nextPaused ? "Trace pulse animation paused." : "Trace pulse animation resumed.",
+              { politeness: "polite" }
+            );
+          }}
+          title={isAnimationPaused ? "Resume trace pulse animation" : "Pause trace pulse animation"}
+        >
+          {isAnimationPaused ? (
+            <Play size={12} aria-hidden="true" />
+          ) : (
+            <Pause size={12} aria-hidden="true" />
+          )}
+          <span>{isAnimationPaused ? "Resume Trace Animation" : "Pause Trace Animation"}</span>
+        </ToggleButton>
+      )}
       {gpuNodes.length > 0 && (
         <button
           type="button"

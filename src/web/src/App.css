@@ -2081,14 +2081,60 @@ body {
   width: 100%;
 }
 
-.docs-chunks-grid {
+.docs-chunks-container {
   flex: 1 1 auto;
   padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.docs-chunks-grid {
+  flex: 1 1 auto;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 14px;
   align-content: start;
   min-width: 0;
+}
+
+/* Semantic HTML resets (preserve visual layout while retaining AT semantics) */
+.vibe-semantic-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vibe-semantic-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.dashboard-kpi-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.webgpu-motion-toggle {
+  position: absolute;
+  bottom: 212px;
+  right: 16px;
+  z-index: 20;
+  background: rgba(15, 17, 27, 0.94);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.webgpu-motion-toggle:hover {
+  background: rgba(26, 30, 48, 0.98);
+  border-color: rgba(165, 180, 252, 0.45);
 }
 
 /* Quality Gate Dashboard Responsive Layout (WCAG C33) */
@@ -2302,10 +2348,15 @@ body {
   }
 
   .docs-search-form,
-  .docs-chunks-grid,
+  .docs-chunks-container,
   .dashboard-verdict-bar,
   .dashboard-triage-bar {
     padding: 12px;
+  }
+
+  .webgpu-motion-toggle {
+    bottom: 16px;
+    right: 16px;
   }
 
   .react-flow__minimap {
