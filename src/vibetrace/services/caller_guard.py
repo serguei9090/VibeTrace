@@ -6,10 +6,48 @@ import re
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from vibetrace.indexer.db import IndexerDB
-from vibetrace.services.trace_service import read_file_lines
+
+
+def _read_file_lines_cached(
+    resolved_root: Path,
+    rel_file_path: str,
+    start_line: int | None,
+    end_line: int | None,
+    file_lines_cache: dict[str, list[str] | None],
+) -> tuple[str, int, int]:
+    """Safely read a 1-indexed line slice using a request-scoped validated line cache."""
+    clean_rel = rel_file_path.replace("\\", "/").lstrip("/")
+    while clean_rel.startswith("./"):
+        clean_rel = clean_rel[2:]
+
+    if clean_rel in file_lines_cache:
+        lines = file_lines_cache[clean_rel]
+        if lines is None:
+            raise FileNotFoundError(f"Source file not found: '{rel_file_path}'")
+    else:
+        target_file = (resolved_root / clean_rel).resolve()
+        if not target_file.is_relative_to(resolved_root):
+            raise ValueError(f"Path traversal blocked: '{rel_file_path}' is outside project root")
+        if not target_file.is_file():
+            file_lines_cache[clean_rel] = None
+            raise FileNotFoundError(f"Source file not found: '{rel_file_path}'")
+        lines = target_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        file_lines_cache[clean_rel] = lines
+
+    total = len(lines)
+    if total == 0:
+        return "", 0, 0
+    s_line = max(1, start_line or 1)
+    e_line = min(total, end_line or total)
+    if s_line > e_line and total > 0:
+        s_line = min(s_line, total)
+        e_line = s_line
+
+    numbered = [f"{ln}: {lines[ln - 1]}" for ln in range(s_line, e_line + 1)]
+    return "\n".join(numbered), s_line, e_line
 
 
 class CallerSite(BaseModel):
@@ -41,6 +79,8 @@ class CallerGuardReport(BaseModel):
     callers: list[CallerSite] = Field(default_factory=list)
     alternative_candidates: list[str] = Field(default_factory=list)
     safety_advisory: str = ""
+    _target_id: str | None = PrivateAttr(default=None)
+    _incoming_neighbors: list[dict[str, Any]] = PrivateAttr(default_factory=list)
 
 
 class CallerGuardService:
@@ -53,60 +93,89 @@ class CallerGuardService:
         root: Path,
         symbol_name: str,
         file_path: str | None = None,
+        include_snippets: bool = True,
+    ) -> CallerGuardReport:
+        return cls._get_caller_guard_scoped(
+            db=db,
+            root=root,
+            symbol_name=symbol_name,
+            file_path=file_path,
+            include_snippets=include_snippets,
+            resolved_root=None,
+            file_lines_cache=None,
+        )
+
+    @classmethod
+    def _get_caller_guard_scoped(
+        cls,
+        db: IndexerDB,
+        root: Path,
+        symbol_name: str,
+        file_path: str | None = None,
+        include_snippets: bool = True,
+        resolved_root: Path | None = None,
+        file_lines_cache: dict[str, list[str] | None] | None = None,
     ) -> CallerGuardReport:
         clean_name = symbol_name.strip().removesuffix("()")
+        base_root = resolved_root if resolved_root is not None else root.resolve()
         norm_file: str | None = None
         if file_path:
             p = Path(file_path)
             if not p.is_absolute():
                 p = root / p
             try:
-                norm_file = str(p.resolve().relative_to(root.resolve())).replace("\\", "/")
+                norm_file = str(p.resolve().relative_to(base_root)).replace("\\", "/")
             except ValueError:
                 norm_file = file_path.replace("\\", "/")
 
-        matches = db.find_nodes_by_name(clean_name, file_path=norm_file)
-        if not matches and not norm_file:
-            matches = db.search_ast_exact_or_prefix(clean_name, limit=5)
+        with db.connection_scope():
+            matches = db.find_nodes_by_name(clean_name, file_path=norm_file)
+            if not matches and not norm_file:
+                matches = db.search_ast_exact_or_prefix(clean_name, limit=5)
 
-        if not matches:
-            return CallerGuardReport(
-                found=False,
-                symbol=symbol_name,
-                safety_advisory=f"Symbol '{symbol_name}' was not found in the AST graph.",
-            )
-
-        # Disambiguation: if multiple candidates match, rank by incoming caller count / centrality
-        alt_candidates: list[str] = []
-        if len(matches) > 1 and not norm_file:
-            candidates_with_score: list[tuple[int, dict[str, Any]]] = []
-            for m in matches:
-                c_count = len(
-                    [
-                        e
-                        for e in db.get_neighbors(m["id"], "up")
-                        if e.get("relation_type") in ("calls", "routes")
-                    ]
+            if not matches:
+                return CallerGuardReport(
+                    found=False,
+                    symbol=symbol_name,
+                    safety_advisory=f"Symbol '{symbol_name}' was not found in the AST graph.",
                 )
-                candidates_with_score.append((c_count, m))
-            candidates_with_score.sort(
-                key=lambda x: (x[0], x[1].get("centrality", 0.0)), reverse=True
-            )
-            target = candidates_with_score[0][1]
-            alt_candidates = [
-                f"{c[1]['file_path']}:L{c[1].get('start_line', 1)} ({c[0]} callers)"
-                for c in candidates_with_score[1:]
-            ]
-        else:
-            target = matches[0]
 
-        nid = target["id"]
-        rel_file = target["file_path"]
-        s_line = target.get("start_line")
-        sig = target.get("signature")
+            # Disambiguation: rank multiple matches by incoming caller count / centrality
+            alt_candidates: list[str] = []
+            neighbors: list[dict[str, Any]] | None = None
+            if len(matches) > 1 and not norm_file:
+                neighbors_by_id = db.get_neighbors_batch(
+                    [m["id"] for m in matches],
+                    "up",
+                    relation_types=("calls", "routes"),
+                )
+                candidates_with_score: list[tuple[int, dict[str, Any]]] = [
+                    (len(neighbors_by_id.get(m["id"], ())), m) for m in matches
+                ]
+                candidates_with_score.sort(
+                    key=lambda x: (x[0], x[1].get("centrality", 0.0)), reverse=True
+                )
+                target = candidates_with_score[0][1]
+                neighbors = neighbors_by_id.get(target["id"], [])
+                alt_candidates = [
+                    f"{c[1]['file_path']}:L{c[1].get('start_line', 1)} ({c[0]} callers)"
+                    for c in candidates_with_score[1:]
+                ]
+            else:
+                target = matches[0]
 
-        # Query incoming callers
-        neighbors = db.get_neighbors(nid, "up")
+            nid = target["id"]
+            rel_file = target["file_path"]
+            s_line = target.get("start_line")
+            sig = target.get("signature")
+
+            # Query incoming callers (reuse batched rows when disambiguation already fetched them)
+            if neighbors is None:
+                neighbors = db.get_neighbors(nid, "up", relation_types=("calls", "routes"))
+
+        line_cache: dict[str, list[str] | None] = (
+            file_lines_cache if file_lines_cache is not None else {}
+        )
         caller_sites: list[CallerSite] = []
         seen_sites: set[tuple[str, str, int | None]] = set()
 
@@ -124,9 +193,11 @@ class CallerGuardService:
             seen_sites.add(site_key)
 
             snippet: str | None = None
-            if c_line and c_file:
+            if include_snippets and c_line and c_file:
                 try:
-                    snip_text, _, _ = read_file_lines(root, c_file, c_line, c_line)
+                    snip_text, _, _ = _read_file_lines_cached(
+                        base_root, c_file, c_line, c_line, line_cache
+                    )
                     snippet = snip_text.strip()
                 except Exception:
                     snippet = None
@@ -174,7 +245,7 @@ class CallerGuardService:
         else:
             risk = "HIGH"
 
-        return CallerGuardReport(
+        report = CallerGuardReport(
             found=True,
             symbol=clean_name,
             file_path=rel_file,
@@ -186,6 +257,9 @@ class CallerGuardService:
             alternative_candidates=alt_candidates,
             safety_advisory=advisory,
         )
+        report._target_id = nid
+        report._incoming_neighbors = neighbors
+        return report
 
     @classmethod
     def get_staged_caller_guard(
@@ -214,38 +288,52 @@ class CallerGuardService:
             return []
 
         file_ranges = parse_git_diff_line_ranges(diff_text)
+        if not file_ranges:
+            return []
+
         reports: list[CallerGuardReport] = []
         seen_nodes: set[str] = set()
+        resolved_root = root.resolve()
+        file_lines_cache: dict[str, list[str] | None] = {}
 
-        for file_path, ranges in file_ranges.items():
-            norm_file = file_path.replace("\\", "/")
-            nodes = db.get_nodes_in_file(norm_file)
-            for n in nodes:
-                nid = n["id"]
-                if nid in seen_nodes or n.get("kind") in ("module", "file"):
-                    continue
-                s_line = n.get("start_line") or 1
-                e_line = n.get("end_line") or s_line
-                overlaps = any(s_line <= r_end and e_line >= r_start for r_start, r_end in ranges)
-                if overlaps:
-                    seen_nodes.add(nid)
-                    report = cls.get_caller_guard(
-                        db, root, symbol_name=n["name"], file_path=norm_file
+        with db.connection_scope():
+            for file_path, ranges in file_ranges.items():
+                norm_file = file_path.replace("\\", "/")
+                nodes = db.get_nodes_in_file(norm_file)
+                for n in nodes:
+                    nid = n["id"]
+                    if nid in seen_nodes or n.get("kind") in ("module", "file"):
+                        continue
+                    s_line = n.get("start_line") or 1
+                    e_line = n.get("end_line") or s_line
+                    overlaps = any(
+                        s_line <= r_end and e_line >= r_start for r_start, r_end in ranges
                     )
-                    if report.found:
-                        # Check if function signature itself was modified (near start_line)
-                        # vs purely internal body modification
-                        sig_overlap = any(
-                            r_start <= s_line <= r_end or (s_line <= r_start <= s_line + 3)
-                            for r_start, r_end in ranges
+                    if overlaps:
+                        seen_nodes.add(nid)
+                        report = cls._get_caller_guard_scoped(
+                            db=db,
+                            root=root,
+                            symbol_name=n["name"],
+                            file_path=norm_file,
+                            include_snippets=True,
+                            resolved_root=resolved_root,
+                            file_lines_cache=file_lines_cache,
                         )
-                        report.signature_changed = sig_overlap
-                        if not sig_overlap and report.total_callers > 0:
-                            report.safety_advisory = (
-                                f"Notice: {report.total_callers} caller(s) detected, but only "
-                                "function body modified (signature intact). Non-breaking."
+                        if report.found:
+                            # Check if function signature itself was modified (near start_line)
+                            # vs purely internal body modification
+                            sig_overlap = any(
+                                r_start <= s_line <= r_end or (s_line <= r_start <= s_line + 3)
+                                for r_start, r_end in ranges
                             )
-                        reports.append(report)
+                            report.signature_changed = sig_overlap
+                            if not sig_overlap and report.total_callers > 0:
+                                report.safety_advisory = (
+                                    f"Notice: {report.total_callers} caller(s) detected, but only "
+                                    "function body modified (signature intact). Non-breaking."
+                                )
+                            reports.append(report)
 
         return reports
 
