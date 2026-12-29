@@ -111,6 +111,14 @@ export interface DrawerPanelProps {
   titleClassName?: string;
   /** Optional inline styles for the <h2> heading element. */
   titleStyle?: React.CSSProperties;
+  /** Optional pinned sub-header content rendered directly below the drawer header and above the scrollable body. */
+  subHeader?: React.ReactNode;
+  /** Optional className for the scrollable drawer body wrapper. */
+  bodyClassName?: string;
+  /** Optional inline styles for the scrollable drawer body wrapper. */
+  bodyStyle?: React.CSSProperties;
+  /** Optional ref for the scrollable drawer body element. */
+  bodyRef?: React.Ref<HTMLDivElement>;
   /** Dismiss drawer on Escape key (default true). */
   closeOnEscape?: boolean;
   /** Optional ref to focus on open instead of the drawer container. */
@@ -146,6 +154,10 @@ export function DrawerPanel({
   headerStyle,
   titleClassName,
   titleStyle,
+  subHeader,
+  bodyClassName,
+  bodyStyle,
+  bodyRef,
   closeOnEscape = true,
   initialFocusRef,
   returnFocusRef,
@@ -206,6 +218,7 @@ export function DrawerPanel({
         alignItems: subtitle ? "flex-start" : "center",
         gap: 8,
         minWidth: 0,
+        flexShrink: 0,
         ...headerStyle,
       }}
     >
@@ -256,6 +269,25 @@ export function DrawerPanel({
     </div>
   );
 
+  const bodyClasses = bodyClassName ? `vibe-drawer-body ${bodyClassName}` : "vibe-drawer-body";
+  const bodyContent = (
+    <div
+      ref={bodyRef}
+      className={bodyClasses}
+      style={{
+        flex: 1,
+        minHeight: 0,
+        display: "flex",
+        flexDirection: "column",
+        overflowY: "auto",
+        overflowX: "hidden",
+        ...bodyStyle,
+      }}
+    >
+      {children}
+    </div>
+  );
+
   const drawerNode =
     variant === "complementary" ? (
       <aside
@@ -269,7 +301,8 @@ export function DrawerPanel({
         style={drawerTokenStyle}
       >
         {headerContent}
-        {children}
+        {subHeader}
+        {bodyContent}
       </aside>
     ) : (
       <div
@@ -285,7 +318,8 @@ export function DrawerPanel({
         style={drawerTokenStyle}
       >
         {headerContent}
-        {children}
+        {subHeader}
+        {bodyContent}
       </div>
     );
 

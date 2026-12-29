@@ -441,6 +441,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                         <button
                           type="button"
                           className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                          aria-label={`Approve Baseline: ${sp.qualified_name}`}
                           onClick={() => setExpandedSplitKey(key)}
                           aria-label={`Approve Baseline: ${sp.qualified_name || sp.symbol}`}
                         >
@@ -450,6 +451,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                       <button
                         type="button"
                         className="vibe-btn vibe-btn-sm"
+                        aria-label={`Map: ${sp.symbol}`}
                         onClick={() => onInspectSymbolOnMap(sp.symbol, sp.file_path)}
                         aria-label={`Map: ${sp.symbol.split(".").pop() || sp.symbol}`}
                       >
@@ -601,6 +603,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                             <button
                               type="button"
                               className="vibe-btn vibe-btn-sm vibe-btn-primary"
+                              aria-label={`Approve Exception: ${f.title}`}
                               onClick={() => setExpandedSecurityId(f.id)}
                               aria-label={`Approve Exception: ${f.title}`}
                             >
@@ -612,6 +615,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                           <button
                             type="button"
                             className="vibe-btn vibe-btn-sm"
+                            aria-label={`Map: ${f.symbol_name}`}
                             onClick={() => onInspectSymbolOnMap(f.symbol_name || "", f.file_path)}
                             aria-label={`Map: ${f.symbol_name.split(".").pop() || f.symbol_name}`}
                           >

@@ -67,6 +67,10 @@ test.describe("Security audit card", () => {
     await expect(node).toContainText("🛡️ CRITICAL");
     await node.click();
 
+    const auditsTab = page.getByRole("tab", { name: /Audits/i });
+    await expect(auditsTab).toBeVisible({ timeout: 10000 });
+    await auditsTab.click();
+
     const row = page.getByRole("button", { name: /CWE-78/ });
     await expect(row).toBeVisible({ timeout: 10000 });
     await row.click();

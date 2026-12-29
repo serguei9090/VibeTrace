@@ -463,7 +463,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "false");
     await followAgentBtn.click();
     await expect(followAgentBtn).toHaveAttribute("aria-pressed", "true");
-    const gpuToggle = page.getByRole("button", { name: /GPU/i });
+    const gpuToggle = page.getByRole("button", { name: "Fast rendering" });
     await expect(gpuToggle).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.press("Escape");
     await expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
@@ -549,15 +549,15 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(navigatorBtn).toHaveAttribute("aria-label", /Graph symbol 1 of 3: App/i);
     await page.keyboard.press("Enter");
 
-    // CodeInspectorDrawer: named close IconButton, CallerGuardBadge, SplitAuditCard disclosure & rationale input, Escape closes drawer
+    // CodeInspectorDrawer: named close IconButton, Connections tab CallerGuardBadge advisory, Audits tab SplitAuditCard disclosure & rationale input, Escape closes drawer
     const closeInspector = page.getByRole("button", { name: "Close code inspector" });
     await expect(closeInspector).toBeVisible();
 
-    const callerGuardBtn = page.getByRole("button", { name: /Caller Guard:/i });
-    await expect(callerGuardBtn).toHaveAttribute("aria-expanded", "false");
-    await callerGuardBtn.click();
-    await expect(callerGuardBtn).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("tab", { name: /Connections/i }).click();
+    await expect(page.getByText(/Caller Guard: 1 Caller/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Caller Guard:/i })).toHaveCount(0);
 
+    await page.getByRole("tab", { name: /Audits/i }).click();
     const splitBtn = page.getByRole("button", { name: /Split: 2 Routes/i });
     await expect(splitBtn).toHaveAttribute("aria-expanded", "false");
     await splitBtn.click();
@@ -653,13 +653,14 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     );
     expect(isFocusInDialog).toBe(true);
 
-    // Open inner Disclosure (CallerGuardBadge) -> Escape closes only the disclosure, not the drawer
-    const callerGuardBtn = dialog.getByRole("button", { name: /Caller Guard:/i });
-    await callerGuardBtn.click();
-    await expect(callerGuardBtn).toHaveAttribute("aria-expanded", "true");
-    await callerGuardBtn.focus();
+    // Open inner Disclosure (SplitAuditCard in Audits tab) -> Escape closes only the disclosure, not the drawer
+    await dialog.getByRole("tab", { name: /Audits/i }).click();
+    const splitDisclosureBtn = dialog.getByRole("button", { name: /Split: 2 Routes/i });
+    await splitDisclosureBtn.click();
+    await expect(splitDisclosureBtn).toHaveAttribute("aria-expanded", "true");
+    await splitDisclosureBtn.focus();
     await page.keyboard.press("Escape");
-    await expect(callerGuardBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(splitDisclosureBtn).toHaveAttribute("aria-expanded", "false");
     await expect(dialog).toBeVisible();
 
     // Second Escape closes the dialog and restores focus to navigatorBtn
@@ -863,6 +864,9 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     const dialog = page.getByRole("dialog", { name: "src.App" });
     await expect(dialog).toBeVisible();
 
+    // Switch to Connections tab where Incoming Callers and Outgoing Callees live
+    await dialog.getByRole("tab", { name: /Connections/i }).click();
+
     // Initially capped at 5 callers and 6 callees; show-all toggles reveal the rest
     const showAllCallersBtn = dialog.getByRole("button", { name: /Show all 7 callers/i });
     await expect(showAllCallersBtn).toHaveAttribute("aria-expanded", "false");
@@ -885,7 +889,7 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
       "true"
     );
 
-    // Activate outgoing call-site edge button via keyboard (Enter)
+    // Activate outgoing call-site edge button via keyboard (Enter) -> switches to Code tab
     const callee7EdgeBtn = dialog.getByRole("button", {
       name: "L46: Inspect calls edge from App to Callee7",
     });
@@ -893,13 +897,18 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await callee7EdgeBtn.focus();
     await page.keyboard.press("Enter");
 
-    // Edge summary banner appears and line 46 is highlighted in source view
+    // Edge summary banner appears and line 46 is highlighted in source view on the Code tab
+    await expect(dialog.getByRole("tab", { name: "Code", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
     await expect(dialog).toContainText("Edge: src.App → [calls] src.Callee7 at Line 46");
     const highlightedLine46 = dialog.locator('[data-line-number="46"][data-highlighted="true"]');
     await expect(highlightedLine46).toBeVisible();
     await expect(highlightedLine46).toContainText("Callee7()");
 
-    // Activate incoming caller edge button via keyboard (Space) -> switches to caller source and highlights line 22
+    // Switch back to Connections tab and activate incoming caller edge button via keyboard (Space) -> switches to caller source on Code tab and highlights line 22
+    await dialog.getByRole("tab", { name: /Connections/i }).click();
     const incomingEdgeBtn = dialog.getByRole("button", {
       name: "L22: Inspect routes edge from get_graph to App",
     });
@@ -907,6 +916,10 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await page.keyboard.press("Space");
 
     const callerDialog = page.getByRole("dialog", { name: "api.get_graph" });
+    await expect(callerDialog.getByRole("tab", { name: "Code", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
     await expect(callerDialog).toContainText("Edge: api.get_graph → [routes] src.App at Line 22");
     const highlightedLine22 = callerDialog.locator(
       '[data-line-number="22"][data-highlighted="true"]'
@@ -987,13 +1000,17 @@ test.describe("Accessible UI primitives, keyboard navigation, and landmarks", ()
     await expect(tooltip).toHaveCount(0);
 
     // Move pointer away onto empty canvas to clear hover state, then re-hover the node -> tooltip shows again
-    await page.mouse.move(10, 100);
+    const canvasBox = await gpuCanvas.boundingBox();
+    expect(canvasBox).not.toBeNull();
+    const emptyCanvasX = (canvasBox?.x ?? 0) + 10;
+    const emptyCanvasY = (canvasBox?.y ?? 0) + 10;
+    await page.mouse.move(emptyCanvasX, emptyCanvasY);
     await page.waitForTimeout(250);
     await page.mouse.move(nodeScreenX, nodeScreenY);
     await expect(tooltip).toBeVisible();
 
     // Move pointer off the node onto empty canvas -> hides after 150ms hover bridge
-    await page.mouse.move(10, 100);
+    await page.mouse.move(emptyCanvasX, emptyCanvasY);
     await page.waitForTimeout(250);
     await expect(tooltip).toHaveCount(0);
   });
@@ -1158,6 +1175,7 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
     await page.keyboard.press("Enter");
 
     await expect(page.getByRole("button", { name: "Close code inspector" })).toBeVisible();
+    await page.getByRole("tab", { name: /Audits/i }).click();
     await expect(page.getByRole("button", { name: /Unsanitized render input/i })).toBeVisible();
     await expect(
       page.getByRole("button", { name: /High cognitive complexity in App/i })
@@ -1347,6 +1365,7 @@ test.describe("WCAG 2.2 AA contrast tokens and global focus rings", () => {
       await navigatorBtn.focus();
       await page.keyboard.press("Enter");
 
+      await page.getByRole("tab", { name: /Audits/i }).click();
       const securityTrigger = page.getByRole("button", { name: /Unsanitized render input/i });
       await expect(securityTrigger).toBeVisible();
       await securityTrigger.focus();
@@ -1666,21 +1685,23 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await navigatorBtn.focus();
     await page.keyboard.press("Enter");
 
-    // Polite loading StatusRegions in CodeInspectorDrawer and CallerGuardBadge
+    // Polite loading StatusRegions in CodeInspectorDrawer (Code tab) and CallerGuardBadge (Connections tab)
     const sourceLoading = page
       .locator('[role="status"]')
       .filter({ hasText: "Loading source slice..." });
     await expect(sourceLoading).toBeVisible();
     await expect(sourceLoading).toHaveAttribute("aria-live", "polite");
 
+    await page.getByRole("tab", { name: /Connections/i }).click();
     const guardLoading = page
       .locator('[role="status"]')
       .filter({ hasText: "Checking caller guard..." });
     await expect(guardLoading).toBeVisible();
     await expect(guardLoading).toHaveAttribute("aria-live", "polite");
 
-    // Release guard & source -> assertive role="alert" for source error
+    // Release guard & source -> assertive role="alert" for source error on Code tab
     releaseGuard();
+    await page.getByRole("tab", { name: "Code", exact: true }).click();
     releaseSource();
     const sourceError = page.locator('[role="alert"]').filter({
       hasText: "Source file unreadable",
@@ -1961,6 +1982,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     );
 
     // SplitAuditCard approval announces politely
+    await page.getByRole("tab", { name: /Audits/i }).click();
     await page.getByRole("button", { name: "Approve Split" }).click();
     await page.getByLabel("Review rationale").fill("Intentional multi-route split");
     await page.getByRole("button", { name: "Confirm Baseline" }).click();
@@ -2551,7 +2573,10 @@ test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => 
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "src.App" });
     await expect(dialog).toBeVisible();
+    await expectValidAriaReferences(page, "Map Room (CodeInspectorDrawer Code tab)");
+    await expectNoLabelContentNameMismatch(page, "Map Room (CodeInspectorDrawer Code tab)");
 
+    await dialog.getByRole("tab", { name: /Connections/i }).click();
     await expect(
       dialog.getByRole("button", {
         name: "L22: Inspect routes edge from get_graph to App",
@@ -2571,8 +2596,8 @@ test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => 
       dialog.getByRole("button", { name: /^(Focus|\+ Reveal) CodeInspectorDrawer$/ })
     ).toBeVisible();
 
-    await expectValidAriaReferences(page, "Map Room (CodeInspectorDrawer open)");
-    await expectNoLabelContentNameMismatch(page, "Map Room (CodeInspectorDrawer open)");
+    await expectValidAriaReferences(page, "Map Room (CodeInspectorDrawer Connections tab)");
+    await expectNoLabelContentNameMismatch(page, "Map Room (CodeInspectorDrawer Connections tab)");
     await dialog.getByRole("button", { name: "Close code inspector" }).click();
 
     // 4. Quality Gate workspace: active tab aria-controls + visible-first repeated button labels
@@ -2645,6 +2670,7 @@ test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => 
 
     const dialog = page.getByRole("dialog", { name: "src.App" });
     await expect(dialog).toBeVisible();
+    await dialog.getByRole("tab", { name: /Connections/i }).click();
     await expect(dialog.getByText("Caller Guard: 0 Callers (Safe)")).toBeVisible();
     await expect(dialog.getByRole("button", { name: /Caller Guard:/i })).toHaveCount(0);
     await expectValidAriaReferences(page, "CodeInspectorDrawer (0 callers)");

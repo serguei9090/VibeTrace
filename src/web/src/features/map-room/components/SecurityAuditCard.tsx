@@ -24,6 +24,8 @@ interface SecurityAuditCardProps {
   startLine?: number;
   endLine?: number;
   onShowPath?: (from: string, to: string) => void;
+  onActiveCountChange?: (count: number) => void;
+  onHasContentChange?: (hasContent: boolean) => void;
 }
 
 const SEVERITY_COLOR: Record<string, string> = {
@@ -50,6 +52,8 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
   startLine,
   endLine,
   onShowPath,
+  onActiveCountChange,
+  onHasContentChange,
 }) => {
   const [findings, setFindings] = useState<SecurityFindingUI[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -129,6 +133,16 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
       resetDelayMs: 1500,
     });
   };
+
+  const activeSecurityCount = findings.filter((f) => f.status !== "APPROVED").length;
+
+  useEffect(() => {
+    onActiveCountChange?.(activeSecurityCount);
+  }, [activeSecurityCount, onActiveCountChange]);
+
+  useEffect(() => {
+    onHasContentChange?.(findings.length > 0);
+  }, [findings.length, onHasContentChange]);
 
   if (findings.length === 0) return null;
 
