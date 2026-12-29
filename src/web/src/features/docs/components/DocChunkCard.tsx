@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, FileText, Layers } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
-import { Disclosure, IconButton } from "../../../components/ui";
+import { Disclosure, IconButton, ScrollRegion } from "../../../components/ui";
 import { DOCS_COPY, getRelevanceBadge, type RelevanceTier } from "../../../lib/uiCopy";
 import type { DocChunk } from "../types";
 
@@ -161,11 +161,9 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk, allScores }) 
             </div>
           )}
 
-          <section
+          <ScrollRegion
             {...panelProps}
             aria-label={`Content for ${docLabel}`}
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable documentation excerpt requires keyboard focus access (WCAG 2.1.1)
-            tabIndex={0}
             style={{
               fontSize: "12px",
               color: "var(--text-dim)",
@@ -184,7 +182,7 @@ export const DocChunkCard: React.FC<DocChunkCardProps> = ({ chunk, allScores }) 
             {open
               ? chunk.content
               : `${chunk.content.slice(0, 260)}${chunk.content.length > 260 ? "..." : ""}`}
-          </section>
+          </ScrollRegion>
         </div>
       )}
     </Disclosure>

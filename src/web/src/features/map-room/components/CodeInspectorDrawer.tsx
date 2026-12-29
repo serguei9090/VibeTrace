@@ -3,7 +3,7 @@ import axios from "axios";
 import { ArrowDownRight, ArrowUpRight, Code2, FileCode, Network, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
-import { DrawerPanel, StatusRegion } from "../../../components/ui";
+import { DrawerPanel, ScrollRegion, StatusRegion } from "../../../components/ui";
 import { useOptionalMapRoomLayout } from "../hooks/useMapRoomLayout";
 import type { NodeNeighborsResponse, RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
 import { getEdgeId } from "../utils/graphTraversal";
@@ -753,10 +753,8 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
             </div>
           </div>
 
-          <section
+          <ScrollRegion
             aria-label="Source code preview"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region requires keyboard focus access (WCAG 2.1.1)
-            tabIndex={0}
             style={{
               background: "#090a0f",
               border: "1px solid rgba(255,255,255,0.08)",
@@ -809,7 +807,7 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                   </div>
                 );
               })}
-          </section>
+          </ScrollRegion>
         </>
       )}
     </DrawerPanel>

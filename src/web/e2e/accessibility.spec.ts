@@ -1840,7 +1840,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
     await page.getByRole("button", { name: /CVEs \(1\)/i }).click();
     await expect(politeAnnouncer).toHaveText("Showing 1 CVE security finding.", { timeout: 2500 });
 
-    // Switch to Docs Workspace and trigger Sync All
+    // Switch to Docs Workspace and trigger Refresh All
     await page.getByRole("tab", { name: "Docs" }).click();
     await expect(
       page.getByRole("heading", { level: 1, name: "Documentation Search" })
@@ -1973,7 +1973,7 @@ test.describe("WCAG 2.2 SC 4.1.3 StatusRegion and LiveAnnouncer", () => {
 
     await page.getByRole("button", { name: "Approve Finding", exact: true }).click();
     await page.getByLabel("Approval rationale").fill("Acceptable complexity for router");
-    await page.getByRole("button", { name: "Confirm Approval" }).click();
+    await page.getByRole("button", { name: "Confirm Approval", exact: true }).click();
     await expect(politeAnnouncer).toHaveText("Approved quality finding High cognitive complexity.");
   });
 });
@@ -2411,9 +2411,10 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
 
-    await page.getByRole("button", { name: "Tools", exact: true }).click();
-    const gpuToggle = page.getByRole("button", { name: /GPU Turbo/i });
-    await gpuToggle.click();
+    const toolsBtn = page.getByRole("button", { name: "Tools", exact: true });
+    await toolsBtn.click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
+    await page.keyboard.press("Escape");
 
     // Underlying React Flow viewport must be marked inert while WebGPUCanvas overlays it
     const isViewportInert = await page
@@ -2421,10 +2422,9 @@ test.describe("WCAG 2.2 SC 1.4.10 Reflow (320x568) and SC 1.4.4 Resize Text (200
       .evaluate((el) => el.hasAttribute("inert"));
     expect(isViewportInert).toBe(true);
 
-    // Tab forward from active GPU toggle button and verify focus never enters .react-flow__viewport
+    // Tab forward from Tools button and verify focus never enters .react-flow__viewport
     // and reaches the visible keyboard graph navigator button
-    const activeGpuToggle = page.getByRole("button", { name: /GPU/i });
-    await activeGpuToggle.focus();
+    await toolsBtn.focus();
     let reachedNavigator = false;
     for (let i = 0; i < 30; i++) {
       await page.keyboard.press("Tab");
@@ -2530,7 +2530,7 @@ test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => 
 
     // 2. WebGPUCanvas tooltip linkage via aria-describedby
     await page.getByRole("button", { name: "Tools", exact: true }).click();
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
     await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await expect(navigatorBtn).not.toHaveAttribute("aria-describedby");
@@ -2637,7 +2637,7 @@ test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => 
     await page.goto("/");
 
     await page.getByRole("button", { name: "Tools", exact: true }).click();
-    await page.getByRole("button", { name: /GPU Turbo/i }).click();
+    await page.getByRole("button", { name: "Fast rendering" }).click();
     await page.keyboard.press("Escape");
     const navigatorBtn = page.getByRole("button", { name: /graph symbol/i });
     await navigatorBtn.focus();
@@ -2648,5 +2648,389 @@ test.describe("WCAG 2.2 ARIA references and visible-first button labels", () => 
     await expect(dialog.getByText("Caller Guard: 0 Callers (Safe)")).toBeVisible();
     await expect(dialog.getByRole("button", { name: /Caller Guard:/i })).toHaveCount(0);
     await expectValidAriaReferences(page, "CodeInspectorDrawer (0 callers)");
+  });
+
+  test("verifies ScrollRegion and scrollable AccessibleTabPanel keyboard scrolling, inset focus ring, and zero scrollable-region-focusable violations", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    // Override mocks with overflowing lists/content so all six scroll containers genuinely overflow
+    await page.route("**/api/project**", async (route) => {
+      await route.fulfill({
+        json: {
+          project_name: "VibeTrace",
+          is_federated: true,
+          member_count: 14,
+          storage: "sqlite",
+          cross_repo_link_count: 8,
+          members: Array.from({ length: 14 }, (_, i) => ({
+            name: `member-service-${i + 1}`,
+            exists: true,
+            node_count: 42 + i,
+          })),
+        },
+      });
+    });
+
+    await page.route("**/api/source**", async (route) => {
+      const longLines = Array.from(
+        { length: 80 },
+        (_, i) => `${i + 1}: export const line_${i + 1} = "source slice content ${i + 1}";`
+      ).join("\n");
+      await route.fulfill({
+        json: {
+          file_path: "src/web/src/App.tsx",
+          start_line: 1,
+          end_line: 80,
+          source_code: longLines,
+        },
+      });
+    });
+
+    await page.route("**/api/vibe/guard**", async (route) => {
+      await route.fulfill({
+        json: {
+          found: true,
+          symbol: "App",
+          total_callers: 12,
+          callers: Array.from({ length: 12 }, (_, i) => ({
+            caller_name: `caller_fn_${i + 1}`,
+            caller_file: `src/caller_${i + 1}.ts`,
+            call_line: 10 + i,
+            call_snippet: `App(${i + 1})`,
+          })),
+          safety_advisory: "12 callers",
+        },
+      });
+    });
+
+    await page.route("**/api/splits/audit**", async (route) => {
+      await route.fulfill({
+        json: {
+          total_splits: 1,
+          approved_count: 0,
+          modified_count: 0,
+          new_unapproved_count: 1,
+          splits: [
+            {
+              node_id: "node-app",
+              symbol: "App",
+              qualified_name: "src.App",
+              file_path: "src/web/src/App.tsx",
+              start_line: 31,
+              end_line: 120,
+              code_hash: "abcdef1234567890",
+              branches_count: 10,
+              branches: Array.from({ length: 10 }, (_, i) => ({
+                target_name: `DispatchTarget${i + 1}`,
+                target_file: `src/target_${i + 1}.ts`,
+                relation_type: "calls",
+                call_line: 20 + i,
+              })),
+              status: "NEW_UNAPPROVED",
+            },
+          ],
+        },
+      });
+    });
+
+    await page.route("**/api/review**", async (route) => {
+      await route.fulfill({
+        json: {
+          passed: false,
+          scope: "changed",
+          changed_files: ["src/web/src/App.tsx"],
+          unapproved_security_count: 0,
+          modified_security_count: 0,
+          total_security_count: 0,
+          new_splits_count: 0,
+          modified_splits_count: 0,
+          total_splits_count: 0,
+          approved_splits_count: 0,
+          modified_symbols_with_callers: 0,
+          coverage_gate: {
+            passed: true,
+            enforced: true,
+            threshold_pct: 80,
+            ast_symbol_coverage_pct: 90,
+            effective_coverage_pct: 90,
+            total_target_symbols: 10,
+            tested_symbols_count: 9,
+            coverage_source: "ast_call_graph",
+            untested_symbols: [],
+          },
+          all_splits: [],
+          all_security_findings: [],
+          actions_required: Array.from(
+            { length: 24 },
+            (_, i) => `Remediation step ${i + 1}: add unit coverage for critical path ${i + 1}`
+          ),
+        },
+      });
+    });
+
+    await page.route("**/api/docs/search**", async (route) => {
+      await route.fulfill({
+        json: [
+          {
+            id: "chunk-long",
+            scope: "local",
+            catalog: "architecture",
+            score: 0.96,
+            file_path: "docs/ARCHITECTURE.md",
+            start_line: 1,
+            end_line: 120,
+            heading_path: "Architecture > Scroll Regions",
+            content: Array.from(
+              { length: 40 },
+              (_, i) => `Paragraph ${i + 1}: Detailed architecture documentation content.`
+            ).join("\n"),
+            match_sources: ["semantic"],
+          },
+        ],
+      });
+    });
+
+    const assertKeyboardScrollable = async (locator: Locator, label: string) => {
+      await expect(locator).toBeVisible();
+      await expect(locator).toHaveAttribute("tabindex", "0");
+      // Enter keyboard modality so Chromium applies :focus-visible
+      await page.keyboard.press("Tab");
+      await locator.focus();
+      await expect(locator).toBeFocused();
+
+      const before = await locator.evaluate((el) => ({
+        scrollTop: el.scrollTop,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        focusVisible: el.matches(":focus-visible"),
+        outlineOffset: getComputedStyle(el).outlineOffset,
+      }));
+      expect(before.scrollHeight, `${label} should overflow vertically`).toBeGreaterThan(
+        before.clientHeight
+      );
+      expect(before.focusVisible, `${label} should match :focus-visible`).toBe(true);
+      expect(before.outlineOffset, `${label} should use inset focus outline`).toBe("-2px");
+
+      await page.keyboard.press("PageDown");
+      await expect
+        .poll(() => locator.evaluate((el) => el.scrollTop), {
+          message: `${label} should scroll via keyboard PageDown`,
+        })
+        .toBeGreaterThan(before.scrollTop);
+    };
+
+    const assertNoScrollableRegionViolations = async (viewName: string) => {
+      const results = await new AxeBuilder({ page })
+        .withRules(["scrollable-region-focusable"])
+        .analyze();
+      expect(results.violations, `scrollable-region-focusable violations in ${viewName}`).toEqual(
+        []
+      );
+    };
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. MapHeader federated member repositories ScrollRegion
+    const projectBtn = page.getByRole("button", { name: /VibeTrace/i });
+    await projectBtn.click();
+    const reposRegion = page.getByRole("region", { name: "Federated member repositories" });
+    await assertKeyboardScrollable(reposRegion, "MapHeader federated repos");
+    await assertNoScrollableRegionViolations("MapHeader project dropdown");
+    await page.keyboard.press("Escape");
+
+    // 2. CodeInspectorDrawer source viewer + CallerGuardBadge + SplitAuditCard ScrollRegions
+    await page.getByRole("button", { name: "Inspect src.App (function)" }).click();
+    const dialog = page.getByRole("dialog", { name: "src.App" });
+    await expect(dialog).toBeVisible();
+
+    const sourceRegion = dialog.getByRole("region", { name: "Source code preview" });
+    await assertKeyboardScrollable(sourceRegion, "CodeInspectorDrawer source preview");
+
+    await dialog.getByRole("button", { name: /Caller Guard: 12 Callers/i }).click();
+    const callerRegion = dialog.getByRole("region", { name: "Caller sites for App" });
+    await assertKeyboardScrollable(callerRegion, "CallerGuardBadge caller sites");
+
+    await dialog.getByRole("button", { name: /Split: 10 Routes/i }).click();
+    const splitRegion = dialog.getByRole("region", { name: "Dispatch targets for App" });
+    await assertKeyboardScrollable(splitRegion, "SplitAuditCard dispatch targets");
+
+    await assertNoScrollableRegionViolations("CodeInspectorDrawer");
+    await page.keyboard.press("Escape");
+
+    // 3. DashboardTriageTables scrollable AccessibleTabPanel (AI Remediation Checklist)
+    await page.getByRole("tab", { name: "Quality Gate" }).click();
+    const checklistTab = page.getByRole("tab", { name: /AI Remediation Checklist/i });
+    await checklistTab.click();
+    const checklistPanel = page.getByRole("tabpanel", { name: /AI Remediation Checklist/i });
+    await expect(checklistPanel).toHaveAttribute("tabindex", "0");
+    await expect(checklistPanel).toHaveClass(/vibe-scroll-region/);
+    await assertNoScrollableRegionViolations("DashboardTriageTables checklist");
+
+    // 4. Docs Workspace DocChunkCard ScrollRegion
+    await page.getByRole("tab", { name: "Docs" }).click();
+    const expandChunkBtn = page.getByRole("button", { name: /Expand docs\/ARCHITECTURE\.md/i });
+    await expandChunkBtn.click();
+    const docChunkRegion = page.getByRole("region", { name: "Content for docs/ARCHITECTURE.md" });
+    await assertKeyboardScrollable(docChunkRegion, "DocChunkCard content");
+    await assertNoScrollableRegionViolations("Docs Workspace");
+  });
+
+  test("verifies TracePathBar split-point pills and VibeNode metadata Disclosure popovers open via Enter/Space and dismiss via Escape", async ({
+    page,
+  }) => {
+    await mockVibeTraceApis(page);
+
+    const longDecorator = "requires_admin_permission";
+    const longSignature =
+      "def handle_architecture_dispatch(request: Request, graph: GraphContext) -> DispatchResult:";
+
+    await page.route("**/api/graph**", async (route) => {
+      await route.fulfill({
+        json: {
+          nodes: [
+            {
+              id: "node-app",
+              name: "App",
+              qualified_name: "src.App",
+              kind: "function",
+              file_path: "src/web/src/App.tsx",
+              start_line: 31,
+              end_line: 120,
+              decorators: `${longDecorator},cache`,
+              signature: longSignature,
+              docstring: "Root application component.",
+            },
+            {
+              id: "node-drawer",
+              name: "CodeInspectorDrawer",
+              qualified_name: "src.CodeInspectorDrawer",
+              kind: "function",
+              file_path: "src/web/src/features/map-room/components/CodeInspectorDrawer.tsx",
+              start_line: 34,
+              end_line: 140,
+              signature: "def ping() -> bool:",
+              docstring: "Displays code details.",
+            },
+          ],
+          edges: [
+            {
+              from_node_id: "node-app",
+              to_node_id: "node-drawer",
+              relation_type: "calls",
+              call_line: 80,
+            },
+          ],
+        },
+      });
+    });
+
+    await page.route("**/api/trace**", async (route) => {
+      await route.fulfill({
+        json: {
+          found: true,
+          from_symbol: "src.App",
+          to_symbol: "src.CodeInspectorDrawer",
+          node_ids: ["node-app", "node-drawer"],
+          activeRouteIndex: 0,
+          hops: [
+            {
+              step_index: 1,
+              from_node: mockNodes[0],
+              to_node: mockNodes[1],
+              call_line: 80,
+            },
+          ],
+          paths: [
+            [
+              {
+                step_index: 1,
+                from_node: mockNodes[0],
+                to_node: mockNodes[1],
+                call_line: 80,
+              },
+            ],
+          ],
+          split_points: [
+            {
+              node_id: "node-app",
+              symbol_name: "src.App",
+              total_outgoing_branches: 3,
+              branch_names: ["branch_alpha", "branch_beta", "branch_gamma"],
+            },
+          ],
+        },
+      });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. VibeNode truncated decorator Disclosure: Enter opens full decorator, Escape dismisses & restores focus
+    const decoratorBtn = page.getByRole("button", { name: /@requires_a\.\./i });
+    await expect(decoratorBtn).toBeVisible();
+    await expect(decoratorBtn).toHaveClass(/nodrag/);
+    await expect(decoratorBtn).toHaveClass(/nopan/);
+    await expect(decoratorBtn).not.toHaveAttribute("title");
+    await decoratorBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(decoratorBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText(`@${longDecorator}`)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(decoratorBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(decoratorBtn).toBeFocused();
+
+    // 2. VibeNode truncated signature Disclosure: Space opens full signature, Escape dismisses & restores focus
+    const sigBtn = page.getByRole("button", { name: /def handle_architecture_dispatch/i });
+    await expect(sigBtn).toBeVisible();
+    await expect(sigBtn).toHaveClass(/nodrag/);
+    await expect(sigBtn).toHaveClass(/nopan/);
+    await expect(sigBtn).not.toHaveAttribute("title");
+    await sigBtn.focus();
+    await page.keyboard.press("Space");
+    await expect(sigBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText(longSignature)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sigBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(sigBtn).toBeFocused();
+
+    // 3. TracePathBar split-point pill Disclosure: Enter opens branch list, Escape closes ONLY the popover (keeps TracePathBar open)
+    const tracepathTrigger = page.getByRole("button", { name: "Tracepath" });
+    await tracepathTrigger.click();
+    await page.getByLabel("From symbol").fill("src.App");
+    await page.getByLabel("To symbol").fill("src.CodeInspectorDrawer");
+    await page.getByRole("button", { name: "Trace", exact: true }).click();
+
+    const splitPillBtn = page.getByRole("button", { name: /src\.App \(3 calls\)/i });
+    await expect(splitPillBtn).toBeVisible();
+    await expect(splitPillBtn).not.toHaveAttribute("title");
+    await splitPillBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(splitPillBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText("branch_alpha")).toBeVisible();
+    await expect(page.getByText("branch_beta")).toBeVisible();
+    await expect(page.getByText("branch_gamma")).toBeVisible();
+
+    // Pressing Escape dismisses the split-point popover without collapsing TracePathBar
+    await page.keyboard.press("Escape");
+    await expect(splitPillBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(splitPillBtn).toBeFocused();
+
+    // 4. VibeNode split badge (now present from activeTrace split_points): Space opens branch list, Escape dismisses
+    const nodeSplitBtn = page.getByRole("button", { name: /3 branching paths for src\.App/i });
+    await expect(nodeSplitBtn).toBeVisible();
+    await expect(nodeSplitBtn).toHaveClass(/nodrag/);
+    await expect(nodeSplitBtn).toHaveClass(/nopan/);
+    await expect(nodeSplitBtn).not.toHaveAttribute("title");
+    await nodeSplitBtn.focus();
+    await page.keyboard.press("Space");
+    await expect(nodeSplitBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText("Branching Point (3 paths)")).toBeVisible();
+    await expect(page.getByText("branch_alpha")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(nodeSplitBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(nodeSplitBtn).toBeFocused();
   });
 });

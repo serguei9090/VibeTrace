@@ -57,6 +57,50 @@ interface PortalPosition {
   left: number;
 }
 
+interface EscapeStackEntry {
+  containsActiveElement: (active: Element | null) => boolean;
+  dismiss: () => void;
+}
+
+const openEscapeDisclosures: EscapeStackEntry[] = [];
+let documentEscapeListenerAttached = false;
+
+function handleSharedDocumentEscape(e: KeyboardEvent) {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  const active = document.activeElement;
+  for (let i = openEscapeDisclosures.length - 1; i >= 0; i -= 1) {
+    const entry = openEscapeDisclosures[i];
+    if (entry.containsActiveElement(active)) {
+      e.preventDefault();
+      e.stopPropagation();
+      entry.dismiss();
+      return;
+    }
+  }
+}
+
+function registerEscapeDisclosure(entry: EscapeStackEntry): () => void {
+  openEscapeDisclosures.push(entry);
+  if (!documentEscapeListenerAttached && typeof document !== "undefined") {
+    document.addEventListener("keydown", handleSharedDocumentEscape, true);
+    documentEscapeListenerAttached = true;
+  }
+  return () => {
+    const idx = openEscapeDisclosures.indexOf(entry);
+    if (idx !== -1) {
+      openEscapeDisclosures.splice(idx, 1);
+    }
+    if (
+      openEscapeDisclosures.length === 0 &&
+      documentEscapeListenerAttached &&
+      typeof document !== "undefined"
+    ) {
+      document.removeEventListener("keydown", handleSharedDocumentEscape, true);
+      documentEscapeListenerAttached = false;
+    }
+  };
+}
+
 export function Disclosure({
   open: controlledOpen,
   defaultOpen = false,
@@ -144,7 +188,7 @@ export function Disclosure({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (closeOnEscape && open && e.key === "Escape") {
+      if (closeOnEscape && open && e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
@@ -158,22 +202,19 @@ export function Disclosure({
 
   useEffect(() => {
     if (!closeOnEscape || !open) return;
-    const handleDocumentKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const active = document.activeElement;
-      const inContainer = Boolean(active && containerRef.current?.contains(active));
-      const inPortal = Boolean(active && portalRef.current?.contains(active));
-      if (inContainer || inPortal) {
-        e.preventDefault();
-        e.stopPropagation();
+    return registerEscapeDisclosure({
+      containsActiveElement: (active) => {
+        const inContainer = Boolean(active && containerRef.current?.contains(active));
+        const inPortal = Boolean(active && portalRef.current?.contains(active));
+        return inContainer || inPortal;
+      },
+      dismiss: () => {
         setOpen(false);
         queueMicrotask(() => {
           triggerRef.current?.focus();
         });
-      }
-    };
-    document.addEventListener("keydown", handleDocumentKeyDown, true);
-    return () => document.removeEventListener("keydown", handleDocumentKeyDown, true);
+      },
+    });
   }, [closeOnEscape, open, setOpen]);
 
   const triggerProps: DisclosureTriggerProps = {

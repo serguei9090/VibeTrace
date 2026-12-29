@@ -292,7 +292,8 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
       <AccessibleTabPanel
         id={getTabPanelElementId(tabPrefix, activeTab)}
         labelledBy={getTabElementId(tabPrefix, activeTab)}
-        style={{ flex: 1, padding: "14px 18px", minWidth: 0 }}
+        scrollable
+        style={{ flex: 1, padding: "14px 18px", minWidth: 0, overflowY: "auto" }}
       >
         {activeTab === "coverage" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -441,6 +442,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                           type="button"
                           className="vibe-btn vibe-btn-sm vibe-btn-primary"
                           onClick={() => setExpandedSplitKey(key)}
+                          aria-label={`Approve Baseline: ${sp.qualified_name || sp.symbol}`}
                         >
                           Approve Baseline
                         </button>
@@ -449,6 +451,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                         type="button"
                         className="vibe-btn vibe-btn-sm"
                         onClick={() => onInspectSymbolOnMap(sp.symbol, sp.file_path)}
+                        aria-label={`Map: ${sp.symbol.split(".").pop() || sp.symbol}`}
                       >
                         <ExternalLink size={12} aria-hidden="true" />
                         Map
@@ -599,6 +602,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                               type="button"
                               className="vibe-btn vibe-btn-sm vibe-btn-primary"
                               onClick={() => setExpandedSecurityId(f.id)}
+                              aria-label={`Approve Exception: ${f.title}`}
                             >
                               Approve Exception
                             </button>
@@ -609,6 +613,7 @@ export const DashboardTriageTables: React.FC<DashboardTriageTablesProps> = ({
                             type="button"
                             className="vibe-btn vibe-btn-sm"
                             onClick={() => onInspectSymbolOnMap(f.symbol_name || "", f.file_path)}
+                            aria-label={`Map: ${f.symbol_name.split(".").pop() || f.symbol_name}`}
                           >
                             <Compass size={12} aria-hidden="true" />
                             Map

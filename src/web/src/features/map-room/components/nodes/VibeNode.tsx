@@ -2,7 +2,7 @@ import { Handle, Position } from "@xyflow/react";
 import { ArrowDownRight, ArrowUpRight, Code2, Globe, Lock } from "lucide-react";
 import type React from "react";
 import { memo } from "react";
-import { getSymbolKindMeta } from "../../../../components/ui";
+import { Disclosure, getSymbolKindMeta, ScrollRegion } from "../../../../components/ui";
 import type { VibeNodeData } from "../../types";
 
 export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData }) => {
@@ -88,27 +88,47 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
         <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
           {data.stepBadge && <span className="vibe-badge vibe-badge-step">{data.stepBadge}</span>}
           {data.splitBadge && (
-            <span
-              style={{
-                background: "rgba(245, 158, 11, 0.2)",
-                border: "1px solid rgba(245, 158, 11, 0.5)",
-                color: "#fbbf24",
-                fontWeight: 700,
-                fontSize: "10px",
-                padding: "2px 6px",
-                borderRadius: "999px",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 2,
-              }}
-              title={
-                data.splitBranches && data.splitBranches.length > 0
-                  ? `Branching Point (${data.splitBadge} paths):\n${(data.splitBranches as string[]).join("\n")}`
-                  : `Branching Point: splits into ${data.splitBadge} calls`
-              }
-            >
-              ⑂ {data.splitBadge}
-            </span>
+            <Disclosure portal closeOnEscape>
+              {({ triggerProps, panelProps, containerProps, renderPanel }) => (
+                <div {...containerProps} style={{ display: "inline-flex" }}>
+                  <button
+                    {...triggerProps}
+                    className="nodrag nopan vibe-node-split-btn"
+                    aria-label={`${data.splitBadge} branching paths for ${symbolName}`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerProps.onClick();
+                    }}
+                  >
+                    <span aria-hidden="true">⑂</span> {data.splitBadge}
+                  </button>
+                  {renderPanel(
+                    <div {...panelProps} className="vibe-metadata-popover">
+                      <div className="vibe-metadata-popover-title">
+                        Branching Point ({data.splitBadge} paths)
+                      </div>
+                      {data.splitBranches && data.splitBranches.length > 0 ? (
+                        <ScrollRegion
+                          aria-label={`Branching paths for ${symbolName}`}
+                          style={{ maxHeight: 180, overflowY: "auto" }}
+                        >
+                          <ul className="vibe-metadata-popover-list">
+                            {(data.splitBranches as string[]).map((branch) => (
+                              <li key={branch}>{branch}</li>
+                            ))}
+                          </ul>
+                        </ScrollRegion>
+                      ) : (
+                        <div style={{ color: "var(--text-dim)" }}>
+                          Splits into {data.splitBadge} calls
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </Disclosure>
           )}
           {data.securityBadge && (
             <span
@@ -135,11 +155,38 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
           )}
           {decorators.length > 0 && (
             <div className="node-decorators">
-              {decorators.map((d: string) => (
-                <span key={d} className="decorator-badge" title={d}>
-                  @{d.length > 10 ? `${d.substring(0, 10)}..` : d}
-                </span>
-              ))}
+              {decorators.map((d: string) =>
+                d.length > 10 ? (
+                  <Disclosure key={d} portal closeOnEscape>
+                    {({ triggerProps, panelProps, containerProps, renderPanel }) => (
+                      <div {...containerProps} style={{ display: "inline-flex" }}>
+                        <button
+                          {...triggerProps}
+                          className="nodrag nopan decorator-badge decorator-badge-btn"
+                          aria-label={`@${d.substring(0, 10)}.. — show full decorator`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            triggerProps.onClick();
+                          }}
+                        >
+                          @{d.substring(0, 10)}..
+                        </button>
+                        {renderPanel(
+                          <div {...panelProps} className="vibe-metadata-popover">
+                            <div className="vibe-metadata-popover-title">Full Decorator</div>
+                            <pre className="vibe-metadata-popover-code">@{d}</pre>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </Disclosure>
+                ) : (
+                  <span key={d} className="decorator-badge">
+                    @{d}
+                  </span>
+                )
+              )}
             </div>
           )}
         </div>
@@ -151,25 +198,63 @@ export const VibeNode = memo(({ id, data }: { id?: string; data: VibeNodeData })
       >
         {data.qualified_name || data.label}
       </div>
-      {data.signature && (
-        <div
-          style={{
-            marginTop: 6,
-            fontSize: "10px",
-            color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : "#94a3b8",
-            fontFamily: "JetBrains Mono, monospace",
-            background: "rgba(0, 0, 0, 0.25)",
-            padding: "3px 6px",
-            borderRadius: "4px",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-          title={String(data.signature)}
-        >
-          {data.signature.length > 36 ? `${data.signature.substring(0, 36)}...` : data.signature}
-        </div>
-      )}
+      {data.signature &&
+        (data.signature.length > 36 ? (
+          <div className="vibe-node-sig-row">
+            <span
+              className="vibe-node-sig-text"
+              style={{
+                color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : "#94a3b8",
+              }}
+            >
+              {data.signature.substring(0, 36)}
+            </span>
+            <Disclosure portal closeOnEscape>
+              {({ triggerProps, panelProps, containerProps, renderPanel }) => (
+                <div {...containerProps} style={{ display: "inline-flex", flexShrink: 0 }}>
+                  <button
+                    {...triggerProps}
+                    className="nodrag nopan vibe-node-sig-btn"
+                    style={{
+                      color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : "#cbd5e1",
+                    }}
+                    aria-label={`${data.signature!.substring(0, 36)}... — show full signature`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerProps.onClick();
+                    }}
+                  >
+                    ...
+                  </button>
+                  {renderPanel(
+                    <div {...panelProps} className="vibe-metadata-popover">
+                      <div className="vibe-metadata-popover-title">Full Signature</div>
+                      <pre className="vibe-metadata-popover-code">{data.signature}</pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </Disclosure>
+          </div>
+        ) : (
+          <div
+            style={{
+              marginTop: 6,
+              fontSize: "10px",
+              color: isDimmed ? "var(--node-dimmed-subtext, #94a3b8)" : "#94a3b8",
+              fontFamily: "JetBrains Mono, monospace",
+              background: "rgba(0, 0, 0, 0.25)",
+              padding: "3px 6px",
+              borderRadius: "4px",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {data.signature}
+          </div>
+        ))}
 
       <div
         style={{

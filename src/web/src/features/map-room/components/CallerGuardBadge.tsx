@@ -2,7 +2,7 @@ import axios from "axios";
 import { ChevronDown, ChevronUp, ShieldAlert, ShieldCheck } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Disclosure, StatusRegion } from "../../../components/ui";
+import { Disclosure, ScrollRegion, StatusRegion } from "../../../components/ui";
 
 interface CallerSite {
   caller_name: string;
@@ -147,8 +147,9 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
                 </button>
 
                 {open && (
-                  <div
+                  <ScrollRegion
                     {...panelProps}
+                    aria-label={`Caller sites for ${symbolName}`}
                     style={{
                       maxHeight: "130px",
                       overflowY: "auto",
@@ -203,7 +204,7 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
                         No caller site details available.
                       </div>
                     )}
-                  </div>
+                  </ScrollRegion>
                 )}
               </div>
             )}

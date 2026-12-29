@@ -21,12 +21,14 @@ import {
   AccessibleTabs,
   Disclosure,
   IconButton,
+  ScrollRegion,
   SearchInput,
   StatusBadge,
   SymbolKindBadge,
   ToggleButton,
   ToggleGroup,
 } from "../../../components/ui";
+import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import { API_URL } from "../hooks/useMapRoomState";
 import type {
   AgentFocusEvent,
@@ -108,8 +110,6 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
   onFocusNode,
   webGpuTurbo = false,
   onToggleWebGpuTurbo,
-  rendererMode = "canvas2d",
-  liveFps = 60,
 }) => {
   const [projectStatus, setProjectStatus] = useState<ProjectStatusUI | null>(null);
   const [projectError, setProjectError] = useState<string | null>(null);
@@ -319,7 +319,12 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                               {projectStatus.storage}
                             </span>
                           </div>
-                          <div
+                          <ScrollRegion
+                            aria-label={
+                              projectStatus.is_federated
+                                ? "Federated member repositories"
+                                : "Project workspace repositories"
+                            }
                             style={{
                               display: "flex",
                               flexDirection: "column",
@@ -368,7 +373,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                                 </span>
                               </div>
                             ))}
-                          </div>
+                          </ScrollRegion>
                           {projectStatus.is_federated && (
                             <div
                               style={{
@@ -646,7 +651,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                             pressed={webGpuTurbo}
                             className={`vibe-btn ${webGpuTurbo ? "vibe-btn-primary" : ""}`}
                             onClick={() => onToggleWebGpuTurbo?.(!webGpuTurbo)}
-                            title="Toggle WebGL2 / Hardware-Accelerated Batch Canvas (WebGPU experimental)"
+                            title={MAP_ROOM_COPY.fastRenderingTooltip}
                             style={{
                               fontSize: "0.75rem",
                               borderColor: webGpuTurbo
@@ -660,11 +665,7 @@ export const MapHeader: React.FC<MapHeaderProps> = ({
                               aria-hidden="true"
                               style={{ color: webGpuTurbo ? "#c7d2fe" : "inherit" }}
                             />
-                            <span>
-                              {webGpuTurbo
-                                ? `⚡ GPU (${rendererMode.toUpperCase()}) ${liveFps} FPS`
-                                : "⚡ GPU Turbo"}
-                            </span>
+                            <span>{MAP_ROOM_COPY.fastRenderingLabel}</span>
                           </ToggleButton>
                         </div>
                       </div>
