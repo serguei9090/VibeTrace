@@ -112,6 +112,195 @@ body {
   height: 100%;
 }
 
+.map-room-canvas-region {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.map-room-canvas-region:focus-visible {
+  outline: 2px solid #a5b4fc;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 4px #090a10;
+}
+
+/* Accessible Directional Pan Toolbar (WCAG 2.2 SC 2.5.7 / 2.5.8 / 2.1.1) */
+.canvas-nav-panel {
+  margin-bottom: 140px !important;
+  margin-left: calc(15px + var(--map-left-inset, 0px)) !important;
+  transition: margin-left 0.25s ease;
+  z-index: 6;
+}
+
+.canvas-nav-toolbar {
+  display: grid;
+  grid-template-columns: repeat(3, 36px);
+  grid-template-rows: repeat(3, 36px);
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+}
+
+.canvas-nav-slot-up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.canvas-nav-slot-left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.canvas-nav-slot-center {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.canvas-nav-slot-right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.canvas-nav-slot-down {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+.canvas-nav-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.canvas-nav-btn:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: #818cf8;
+  color: #ffffff;
+}
+
+.canvas-nav-btn-fit {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(129, 140, 248, 0.55);
+  color: #c7d2fe;
+}
+
+/* Non-drag Connect to Node Disclosure in CodeInspectorDrawer */
+.connect-node-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.connect-node-trigger {
+  align-self: flex-start;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px 10px;
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.connect-node-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(9, 10, 16, 0.85);
+  border: 1px solid rgba(129, 140, 248, 0.28);
+}
+
+.connect-node-list {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.connect-node-option {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-main);
+  font-size: 0.75rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.connect-node-option:hover {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+.connect-node-option.is-selected {
+  background: rgba(99, 102, 241, 0.28);
+  border-color: #818cf8;
+  color: #ffffff;
+}
+
+.connect-node-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.connect-node-option-kind {
+  flex-shrink: 0;
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+}
+
+.connect-node-empty {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  padding: 6px 4px;
+}
+
+.connect-node-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.connect-node-submit-btn,
+.connect-node-cancel-btn {
+  min-height: 36px;
+  min-width: 72px;
+  padding: 6px 12px;
+  font-size: 0.75rem;
+}
+
 /* Glassmorphism Panel Standard */
 .glass-panel {
   background: var(--panel-bg);

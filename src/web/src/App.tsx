@@ -1,4 +1,4 @@
-import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
+import { Background, Controls, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./App.css";
 
@@ -15,6 +15,10 @@ import {
 import { DashboardView } from "./features/dashboard/components/DashboardView";
 import { DocsWorkspaceView } from "./features/docs/components/DocsWorkspaceView";
 import { CanvasAutoFitter } from "./features/map-room/components/CanvasAutoFitter";
+import {
+  AccessibleMiniMap,
+  CanvasNavigationControls,
+} from "./features/map-room/components/CanvasNavigationControls";
 import { CodeInspectorDrawer } from "./features/map-room/components/CodeInspectorDrawer";
 import { FilterPanel } from "./features/map-room/components/FilterPanel";
 import { MapHeader } from "./features/map-room/components/MapHeader";
@@ -125,6 +129,7 @@ export default function App() {
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sidebarId = useId();
   const sidebarTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const canvasContainerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -160,6 +165,28 @@ export default function App() {
     }
     return map;
   }, [nodes]);
+
+  const visibleConnectableNodes = useMemo(
+    () =>
+      nodes
+        .filter((n) => n.type === "vibeNode")
+        .map((n) => {
+          const data = n.data as {
+            label?: string;
+            qualified_name?: string | null;
+            kind?: string;
+            file_path?: string;
+          };
+          return {
+            id: n.id,
+            name: String(data.label ?? n.id),
+            qualified_name: data.qualified_name ?? null,
+            kind: String(data.kind ?? "symbol"),
+            file_path: data.file_path,
+          };
+        }),
+    [nodes]
+  );
 
   const handleViewModeChange = useCallback(
     (mode: ViewMode) => {
@@ -270,104 +297,115 @@ export default function App() {
                     onToggleAnonymous={setShowAnonymous}
                   />
 
-                  <ReactFlow
-                    nodes={nodes}
-                    edges={edges}
-                    nodeTypes={nodeTypes}
-                    onNodesChange={onNodesChange}
-                    onEdgesChange={onEdgesChange}
-                    onConnect={onConnect}
-                    onNodeClick={onNodeClick}
-                    onNodeDoubleClick={onNodeDoubleClick}
-                    onEdgeClick={onEdgeClick}
-                    onPaneClick={onPaneClick}
-                    nodesFocusable={!webGpuTurbo}
-                    edgesFocusable={!webGpuTurbo}
-                    fitView
-                    fitViewOptions={{ padding: 0.35 }}
-                    onlyRenderVisibleElements
-                    minZoom={0.05}
-                    maxZoom={2.0}
+                  <section
+                    ref={canvasContainerRef}
+                    aria-label="Architecture graph canvas"
+                    // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-pannable canvas region (WCAG 2.1.1)
+                    tabIndex={0}
+                    className="map-room-canvas-region"
                   >
-                    {webGpuTurbo && (
-                      <WebGPUCanvas
+                    <ReactFlow
+                      nodes={nodes}
+                      edges={edges}
+                      nodeTypes={nodeTypes}
+                      onNodesChange={onNodesChange}
+                      onEdgesChange={onEdgesChange}
+                      onConnect={onConnect}
+                      onNodeClick={onNodeClick}
+                      onNodeDoubleClick={onNodeDoubleClick}
+                      onEdgeClick={onEdgeClick}
+                      onPaneClick={onPaneClick}
+                      nodesFocusable={!webGpuTurbo}
+                      edgesFocusable={!webGpuTurbo}
+                      fitView
+                      fitViewOptions={{ padding: 0.35 }}
+                      onlyRenderVisibleElements
+                      minZoom={0.05}
+                      maxZoom={2.0}
+                    >
+                      {webGpuTurbo && (
+                        <WebGPUCanvas
+                          rawNodes={rawGraphData.nodes}
+                          rawEdges={rawGraphData.edges}
+                          nodePositions={nodePositions}
+                          activeTrace={activeTrace}
+                          onSelectNode={(id) => onFocusNode(id)}
+                          onRendererStatusChange={(backend, fps) => {
+                            setGpuBackend(backend);
+                            setGpuFps(fps);
+                          }}
+                        />
+                      )}
+                      <Controls />
+                      <CanvasNavigationControls canvasContainerRef={canvasContainerRef} />
+                      <AccessibleMiniMap
+                        nodeStrokeWidth={3}
+                        zoomable
+                        pannable
+                        style={{
+                          backgroundColor: "#0d0d10",
+                          border: "1px solid rgba(99, 102, 241, 0.3)",
+                          width: 220,
+                          height: 160,
+                          bottom: 20,
+                          right: 20,
+                        }}
+                        nodeColor={(n: { data?: { kind?: string } }) => {
+                          if (n.data?.kind === "class") return "#a855f7";
+                          if (n.data?.kind === "interface") return "#10b981";
+                          if (n.data?.kind === "endpoint") return "#f59e0b";
+                          return "#6366f1";
+                        }}
+                        maskColor="rgba(0, 0, 0, 0.7)"
+                      />
+                      <Background color="#1a1b23" gap={20} size={1} />
+
+                      <CanvasAutoFitter layoutMode={layoutMode} nodeCount={nodes.length} />
+
+                      <TracePathBar
+                        apiUrl={API_URL}
+                        nodes={rawGraphData.nodes}
+                        activeTrace={activeTrace}
+                        onTraceResult={handleTraceResult}
+                        isSidebarOpen={isSidebarOpen}
+                      />
+
+                      <CodeInspectorDrawer
+                        apiUrl={API_URL}
+                        selectedElement={selectedElement}
                         rawNodes={rawGraphData.nodes}
                         rawEdges={rawGraphData.edges}
-                        nodePositions={nodePositions}
-                        activeTrace={activeTrace}
-                        onSelectNode={(id) => onFocusNode(id)}
-                        onRendererStatusChange={(backend, fps) => {
-                          setGpuBackend(backend);
-                          setGpuFps(fps);
-                        }}
+                        revealedNodeIds={revealedNodeIds}
+                        visibleNodes={visibleConnectableNodes}
+                        onConnect={onConnect}
+                        onClose={() => setSelectedElement(null)}
+                        onFocusNode={onFocusNode}
+                        onSelectEdge={onSelectEdge}
+                        onExpandCallees={onExpandCallees}
+                        onExpandCallers={onExpandCallers}
+                        onExpandNodeConnections={onExpandNodeConnections}
+                        onShowTracePath={showTracePath}
+                        fallbackFocusRef={sidebarTriggerRef}
                       />
-                    )}
-                    <Controls />
-                    <MiniMap
-                      nodeStrokeWidth={3}
-                      zoomable
-                      pannable
-                      style={{
-                        backgroundColor: "#0d0d10",
-                        border: "1px solid rgba(99, 102, 241, 0.3)",
-                        width: 220,
-                        height: 160,
-                        bottom: 20,
-                        right: 20,
-                      }}
-                      nodeColor={(n: { data?: { kind?: string } }) => {
-                        if (n.data?.kind === "class") return "#a855f7";
-                        if (n.data?.kind === "interface") return "#10b981";
-                        if (n.data?.kind === "endpoint") return "#f59e0b";
-                        return "#6366f1";
-                      }}
-                      maskColor="rgba(0, 0, 0, 0.7)"
-                    />
-                    <Background color="#1a1b23" gap={20} size={1} />
 
-                    <CanvasAutoFitter layoutMode={layoutMode} nodeCount={nodes.length} />
-
-                    <TracePathBar
-                      apiUrl={API_URL}
-                      nodes={rawGraphData.nodes}
-                      activeTrace={activeTrace}
-                      onTraceResult={handleTraceResult}
-                      isSidebarOpen={isSidebarOpen}
-                    />
-
-                    <CodeInspectorDrawer
-                      apiUrl={API_URL}
-                      selectedElement={selectedElement}
-                      rawNodes={rawGraphData.nodes}
-                      rawEdges={rawGraphData.edges}
-                      revealedNodeIds={revealedNodeIds}
-                      onClose={() => setSelectedElement(null)}
-                      onFocusNode={onFocusNode}
-                      onSelectEdge={onSelectEdge}
-                      onExpandCallees={onExpandCallees}
-                      onExpandCallers={onExpandCallers}
-                      onExpandNodeConnections={onExpandNodeConnections}
-                      onShowTracePath={showTracePath}
-                      fallbackFocusRef={sidebarTriggerRef}
-                    />
-
-                    <FilterPanel
-                      activeFilters={activeFilters}
-                      onToggleFilter={toggleFilter}
-                      onSelectAllSymbols={selectAllSymbols}
-                      onResetSymbols={resetSymbols}
-                      activeEdgeTypes={activeEdgeTypes}
-                      onToggleEdgeType={toggleEdgeType}
-                      onSelectAllConnections={selectAllConnections}
-                      onResetConnections={resetConnections}
-                      showPrivate={showPrivate}
-                      onTogglePrivate={setShowPrivate}
-                      onResetFilters={resetFilters}
-                      layoutMode={layoutMode}
-                      onLayoutModeChange={handleLayoutModeChange}
-                      isSidebarOpen={isSidebarOpen}
-                    />
-                  </ReactFlow>
+                      <FilterPanel
+                        activeFilters={activeFilters}
+                        onToggleFilter={toggleFilter}
+                        onSelectAllSymbols={selectAllSymbols}
+                        onResetSymbols={resetSymbols}
+                        activeEdgeTypes={activeEdgeTypes}
+                        onToggleEdgeType={toggleEdgeType}
+                        onSelectAllConnections={selectAllConnections}
+                        onResetConnections={resetConnections}
+                        showPrivate={showPrivate}
+                        onTogglePrivate={setShowPrivate}
+                        onResetFilters={resetFilters}
+                        layoutMode={layoutMode}
+                        onLayoutModeChange={handleLayoutModeChange}
+                        isSidebarOpen={isSidebarOpen}
+                      />
+                    </ReactFlow>
+                  </section>
 
                   <StatusOverlays
                     loading={loading}
