@@ -218,8 +218,9 @@ export const buildFileTree = (
   edges: RawGraphEdge[],
   visibleIds: Set<string>,
   searchTerm = "",
-  kindFilter?: string,
-  showAnonymous = false
+  kindFilter?: string | Set<string>,
+  showAnonymous = false,
+  showPrivate = true
 ): DirectoryGroup[] => {
   const term = searchTerm.trim().toLowerCase();
   const inDegreeMap = new Map<string, number>();
@@ -235,7 +236,12 @@ export const buildFileTree = (
 
   for (const n of nodes) {
     if (!showAnonymous && isAnonymousSymbol(n)) continue;
-    if (kindFilter && kindFilter !== "all" && n.kind !== kindFilter) continue;
+    if (!showPrivate && n.visibility === "private") continue;
+    if (kindFilter instanceof Set) {
+      if (!kindFilter.has(n.kind)) continue;
+    } else if (kindFilter && kindFilter !== "all" && n.kind !== kindFilter) {
+      continue;
+    }
 
     const matchesSearch =
       !term ||
