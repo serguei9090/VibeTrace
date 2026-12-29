@@ -9,6 +9,7 @@ analysis and proposes call-site guards or baseline suppressions.
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shlex
 import subprocess
@@ -16,6 +17,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vibetrace.constants import IGNORED_DIRS
+from vibetrace.fs_walk import iter_pruned_walk
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.security.baseline import SecurityBaselineManager
 from vibetrace.security.lockfile_parser import is_valid_package_name, is_valid_version
@@ -61,10 +64,34 @@ class AutoPatchReport:
         return asdict(self)
 
 
+def _collect_reachability_files(project_root: Path) -> tuple[list[Path], list[Path]]:
+    """Collects non-ignored .py and .ts source files in a single pruned walk."""
+    py_files: list[Path] = []
+    ts_files: list[Path] = []
+    skip_dirs = IGNORED_DIRS | {"tests"}
+    root_str = str(project_root)
+    for dirpath, _dirnames, filenames in iter_pruned_walk(
+        project_root,
+        skip_dirs=skip_dirs,
+        allow_dirs={"extensions"},
+    ):
+        rel_dir = os.path.relpath(dirpath, root_str).replace("\\", "/")
+        in_e2e = "e2e" in rel_dir.split("/") if rel_dir != "." else False
+        for filename in filenames:
+            if filename.endswith(".py"):
+                py_files.append(Path(dirpath, filename))
+            elif not in_e2e and filename.endswith(".ts"):
+                ts_files.append(Path(dirpath, filename))
+    return py_files, ts_files
+
+
 def check_package_reachability(
     project_root: Path,
     package_name: str,
     db: IndexerDB | None = None,
+    *,
+    py_files: list[Path] | None = None,
+    ts_files: list[Path] | None = None,
 ) -> tuple[int, list[str]]:
     """Evaluates whether a package is imported or referenced in application source code.
 
@@ -98,21 +125,12 @@ def check_package_reachability(
             pass
 
     # 2. Check AST imports across source files in workspace
-    py_files = [
-        p
-        for p in project_root.rglob("*.py")
-        if not any(
-            part in p.parts
-            for part in (
-                ".venv",
-                "node_modules",
-                "tests",
-                "scratch",
-                ".pytest_cache",
-                ".ruff_cache",
-            )
-        )
-    ]
+    if py_files is None or ts_files is None:
+        collected_py, collected_ts = _collect_reachability_files(project_root)
+        if py_files is None:
+            py_files = collected_py
+        if ts_files is None:
+            ts_files = collected_ts
 
     escaped_name = re.escape(normalized_name)
     import_pattern = re.compile(rf"^\s*(?:import\s+{escaped_name}\b|from\s+{escaped_name}\b)")
@@ -147,13 +165,6 @@ def check_package_reachability(
             continue
 
     # Also check TS/JS files if in npm ecosystem
-    ts_files = [
-        p
-        for p in project_root.rglob("*.ts")
-        if not any(
-            part in p.parts for part in (".venv", "node_modules", "dist", "build", "e2e", "tests")
-        )
-    ]
     for ts_file in ts_files:
         try:
             text = ts_file.read_text(encoding="utf-8", errors="ignore")
@@ -194,6 +205,7 @@ class DependencyAutoPatcher:
             grouped.setdefault((eco, pkg_name), []).append(f)
 
         report = AutoPatchReport(total_vulnerable_packages=len(grouped))
+        py_files, ts_files = _collect_reachability_files(project_root) if grouped else ([], [])
 
         for (eco, pkg_name), pkg_findings in grouped.items():
             if not pkg_findings:
@@ -221,7 +233,13 @@ class DependencyAutoPatcher:
                     fixed_version = fv
 
             # Check reachability in codebase
-            callers, ref_files = check_package_reachability(project_root, pkg_name, db=db)
+            callers, ref_files = check_package_reachability(
+                project_root,
+                pkg_name,
+                db=db,
+                py_files=py_files,
+                ts_files=ts_files,
+            )
 
             # Determine action type and native commands
             proposed_args: list[str] | None = None

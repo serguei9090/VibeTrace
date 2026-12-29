@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from vibetrace.fs_walk import iter_pruned_files
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     cached_tool_probe,
@@ -298,7 +299,12 @@ class PhpStanAdapter(LinterSubEngine):
             return False
         if self._find_composer_json(project_root) is not None:
             return True
-        return any(project_root.rglob("*.php"))
+        return any(
+            iter_pruned_files(
+                project_root,
+                name_predicate=lambda name: name.endswith(".php"),
+            )
+        )
 
     def _map_message_to_finding(
         self,

@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from vibetrace.fs_walk import iter_pruned_files
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     cached_tool_probe,
@@ -167,7 +168,12 @@ class GolangLintAdapter(LinterSubEngine):
             return False
         if self._find_go_mod(project_root) is not None:
             return True
-        return any(project_root.rglob("*.go"))
+        return any(
+            iter_pruned_files(
+                project_root,
+                name_predicate=lambda name: name.endswith(".go"),
+            )
+        )
 
     def _map_issue_to_finding(
         self,

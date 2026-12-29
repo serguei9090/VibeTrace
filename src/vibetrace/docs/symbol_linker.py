@@ -8,6 +8,7 @@ for broken symbol references (preventing architectural documentation drift).
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from vibetrace.constants import IGNORED_DIRS as _IGNORED_DIRS
 from vibetrace.docs.chunker import chunk_markdown
+from vibetrace.fs_walk import iter_pruned_walk
 from vibetrace.indexer.db import IndexerDB
 
 logger = logging.getLogger(__name__)
@@ -413,53 +415,56 @@ class SymbolDocLinker:
     def find_markdown_files(cls, project_root: Path) -> list[Path]:
         """Collects all relevant Markdown files in the project."""
         md_files: list[Path] = []
-        for p in project_root.rglob("*.md"):
-            try:
-                rel = p.relative_to(project_root)
-            except ValueError:
-                rel = p
-            # Exclude ignored directories relative to project root
-            if any(part in _IGNORED_DIRS for part in rel.parts[:-1]):
-                continue
-            # Root-level markdown files must be primary docs, not scratch or changelogs
-            if len(rel.parts) == 1 and rel.name.lower() in _IGNORED_ROOT_FILES:
-                continue
+        root_str = str(project_root)
+        ignored_docs_files = {
+            "aicode_review_coverage.md",
+            "aicode_review-coverage.md",
+            "aicode_review.md",
+            "aicodereview-coverage.md",
+            "audit.md",
+            "audit_features.md",
+        }
+        for dirpath, _dirnames, filenames in iter_pruned_walk(
+            project_root,
+            skip_dirs=_IGNORED_DIRS,
+            allow_dirs={".agents"},
+        ):
+            rel_dir = os.path.relpath(dirpath, root_str).replace("\\", "/")
+            rel_parts = () if rel_dir == "." else tuple(rel_dir.split("/"))
             # Exclude IDE subagent plugins and external skill vendor trees
-            if ".agents" in rel.parts and "vibetrace-navigator" not in rel.parts:
+            if ".agents" in rel_parts and "vibetrace-navigator" not in rel_parts:
                 continue
-            # Exclude historical scratch review dumps in docs/
-            if (
-                rel.parts[0] == "docs"
-                and len(rel.parts) == 2
-                and rel.name.lower()
-                in {
-                    "aicode_review_coverage.md",
-                    "aicode_review-coverage.md",
-                    "aicode_review.md",
-                    "aicodereview-coverage.md",
-                    "audit.md",
-                    "audit_features.md",
-                }
-            ):
-                continue
-            md_files.append(p)
+            is_root_dir = not rel_parts
+            is_docs_dir = rel_parts == ("docs",)
+            for filename in filenames:
+                if not filename.endswith(".md"):
+                    continue
+                fname_lower = filename.lower()
+                # Root-level markdown files must be primary docs, not scratch or changelogs
+                if is_root_dir and fname_lower in _IGNORED_ROOT_FILES:
+                    continue
+                # Exclude historical scratch review dumps in docs/
+                if is_docs_dir and fname_lower in ignored_docs_files:
+                    continue
+                md_files.append(Path(dirpath, filename))
 
-        seen_resolved = {str(p.resolve()) for p in md_files}
         try:
             from vibetrace.docs.service import DocCatalogManager, DocIndexService
 
             local_cats = [
                 c for c in DocCatalogManager.list_catalogs(project_root) if c.scope == "local"
             ]
-            for cat in local_cats:
-                files, _ = DocIndexService._collect_catalog_files(cat.paths, project_root)
-                for fp in files:
-                    if fp.suffix.lower() not in (".md", ".markdown"):
-                        continue
-                    res_key = str(fp.resolve())
-                    if res_key not in seen_resolved:
-                        seen_resolved.add(res_key)
-                        md_files.append(fp)
+            if local_cats:
+                seen_resolved = {str(p.resolve()) for p in md_files}
+                for cat in local_cats:
+                    files, _ = DocIndexService._collect_catalog_files(cat.paths, project_root)
+                    for fp in files:
+                        if fp.suffix.lower() not in (".md", ".markdown"):
+                            continue
+                        res_key = str(fp.resolve())
+                        if res_key not in seen_resolved:
+                            seen_resolved.add(res_key)
+                            md_files.append(fp)
         except Exception as exc:
             logger.debug("Catalog markdown scan skipped: %s", exc)
 

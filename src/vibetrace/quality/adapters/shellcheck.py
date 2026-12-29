@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from vibetrace.fs_walk import iter_pruned_files
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     cached_tool_probe,
@@ -113,8 +114,12 @@ class ShellCheckAdapter(LinterSubEngine):
             # Audit all shell files
             matches = [
                 str(p.relative_to(project_root))
-                for p in project_root.rglob("*")
-                if p.suffix.lower() in SUPPORTED_EXTENSIONS and p.is_file()
+                for p in iter_pruned_files(
+                    project_root,
+                    name_predicate=lambda name: os.path.splitext(name)[1].lower()
+                    in SUPPORTED_EXTENSIONS,
+                )
+                if p.is_file()
             ]
             if not matches:
                 return []

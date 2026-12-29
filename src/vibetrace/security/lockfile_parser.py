@@ -9,6 +9,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from vibetrace.fs_walk import iter_pruned_walk
+
 
 @dataclass(frozen=True)
 class DependencyPackage:
@@ -91,50 +93,66 @@ class LockfileParser:
     @classmethod
     def parse_all_lockfiles(cls, project_root: Path) -> list[DependencyPackage]:
         """Discovers and parses all supported lockfiles in the project repository."""
+        uv_locks: list[Path] = []
+        poetry_locks: list[Path] = []
+        req_files: list[Path] = []
+        bun_locks: list[Path] = []
+        npm_locks: list[Path] = []
+        cargo_locks: list[Path] = []
+        go_sums: list[Path] = []
+
+        for dirpath, _dirnames, filenames in iter_pruned_walk(
+            project_root,
+            allow_dirs={"extensions"},
+        ):
+            for name in filenames:
+                if name == "uv.lock":
+                    uv_locks.append(Path(dirpath, name))
+                elif name == "poetry.lock":
+                    poetry_locks.append(Path(dirpath, name))
+                elif name.startswith("requirements") and name.endswith(".txt"):
+                    req_files.append(Path(dirpath, name))
+                elif name == "bun.lock":
+                    bun_locks.append(Path(dirpath, name))
+                elif name == "package-lock.json":
+                    npm_locks.append(Path(dirpath, name))
+                elif name == "Cargo.lock":
+                    cargo_locks.append(Path(dirpath, name))
+                elif name == "go.sum":
+                    go_sums.append(Path(dirpath, name))
+
         packages: list[DependencyPackage] = []
 
         # 1. uv.lock / poetry.lock / requirements*.txt (PyPI)
-        for uv_path in (*project_root.rglob("uv.lock"), *project_root.rglob("poetry.lock")):
-            if ".venv" in uv_path.parts or "node_modules" in uv_path.parts:
-                continue
+        for uv_path in (*uv_locks, *poetry_locks):
             packages.extend(
                 cls._cached_parse(uv_path, lambda p: cls.parse_uv_lock(p, project_root))
             )
 
-        for req_path in project_root.rglob("requirements*.txt"):
-            if ".venv" in req_path.parts or "node_modules" in req_path.parts:
-                continue
+        for req_path in req_files:
             packages.extend(
                 cls._cached_parse(req_path, lambda p: cls.parse_requirements_txt(p, project_root))
             )
 
         # 2. bun.lock / package-lock.json (npm)
-        for bun_path in project_root.rglob("bun.lock"):
-            if ".venv" in bun_path.parts or "node_modules" in bun_path.parts:
-                continue
+        for bun_path in bun_locks:
             packages.extend(
                 cls._cached_parse(bun_path, lambda p: cls.parse_bun_lock(p, project_root))
             )
 
-        for npm_path in project_root.rglob("package-lock.json"):
-            if ".venv" in npm_path.parts or "node_modules" in npm_path.parts:
-                continue
+        for npm_path in npm_locks:
             packages.extend(
                 cls._cached_parse(npm_path, lambda p: cls.parse_package_lock_json(p, project_root))
             )
 
         # 3. Cargo.lock (Cargo)
-        for cargo_path in project_root.rglob("Cargo.lock"):
-            if ".venv" in cargo_path.parts or "target" in cargo_path.parts:
-                continue
+        for cargo_path in cargo_locks:
             packages.extend(
                 cls._cached_parse(cargo_path, lambda p: cls.parse_cargo_lock(p, project_root))
             )
 
         # 4. go.sum (Go)
-        for go_path in project_root.rglob("go.sum"):
-            if ".venv" in go_path.parts:
-                continue
+        for go_path in go_sums:
             packages.extend(cls._cached_parse(go_path, lambda p: cls.parse_go_sum(p, project_root)))
 
         return packages

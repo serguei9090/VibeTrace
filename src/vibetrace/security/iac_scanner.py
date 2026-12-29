@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from pathlib import Path
 
+from vibetrace.constants import IGNORED_DIRS
+from vibetrace.fs_walk import iter_pruned_walk
 from vibetrace.security.models import FindingCategory, SecurityFinding, Severity
 from vibetrace.security.path_utils import resolve_confined_path
 
@@ -112,24 +115,31 @@ class IacScanner:
         if file_filter:
             return [file_filter.replace("\\", "/")]
         found: list[str] = []
-        skip_dirs = {".git", "node_modules", ".venv", "venv", "target", "dist", "build", ".next"}
-        for path in project_root.rglob("*"):
-            if not path.is_file():
-                continue
-            rel_parts = path.relative_to(project_root).parts
-            if any(p in skip_dirs for p in rel_parts[:-1]):
-                continue
-            fname = path.name.lower()
-            rel_str = str(path.relative_to(project_root)).replace("\\", "/")
-            if (
-                fname == "dockerfile"
-                or fname.startswith(("dockerfile.", "docker-compose"))
-                or fname.endswith(".dockerfile")
-                or fname in ("compose.yml", "compose.yaml")
-                or ".github/workflows/" in rel_str
-                or any(k in rel_str.lower() for k in ("k8s/", "kubernetes/", "helm/", "manifests/"))
-            ):
-                found.append(rel_str)
+        skip_dirs = IGNORED_DIRS | {"venv", ".next"}
+        root_str = str(project_root)
+        for dirpath, _dirnames, filenames in iter_pruned_walk(
+            project_root,
+            skip_dirs=skip_dirs,
+            allow_dirs={".github"},
+        ):
+            rel_dir = os.path.relpath(dirpath, root_str).replace("\\", "/")
+            prefix = "" if rel_dir == "." else f"{rel_dir}/"
+            is_gha_dir = ".github/workflows/" in prefix
+            prefix_lower = prefix.lower()
+            is_k8s_dir = any(
+                k in prefix_lower for k in ("k8s/", "kubernetes/", "helm/", "manifests/")
+            )
+            for filename in filenames:
+                fname = filename.lower()
+                if (
+                    is_gha_dir
+                    or is_k8s_dir
+                    or fname == "dockerfile"
+                    or fname.startswith(("dockerfile.", "docker-compose"))
+                    or fname.endswith(".dockerfile")
+                    or fname in ("compose.yml", "compose.yaml")
+                ) and os.path.isfile(os.path.join(dirpath, filename)):
+                    found.append(f"{prefix}{filename}")
         return sorted(set(found))
 
     @classmethod
