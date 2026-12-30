@@ -12,7 +12,14 @@ from vibetrace.indexer import db as db_mod
 from vibetrace.indexer.db import Edge, IndexerDB, Node
 from vibetrace.indexer.main import reindex_all
 
-_EXPECTED_TRIGGERS = {"nodes_ai", "nodes_ad", "nodes_au"}
+_EXPECTED_TRIGGERS = {
+    "nodes_ai",
+    "nodes_ad",
+    "nodes_au",
+    "nodes_trigram_ai",
+    "nodes_trigram_ad",
+    "nodes_trigram_au",
+}
 
 
 def _get_node_triggers(db: IndexerDB) -> set[str]:
@@ -28,6 +35,7 @@ def _get_node_triggers(db: IndexerDB) -> set[str]:
 def _assert_fts_integrity(db: IndexerDB) -> None:
     with db._get_conn() as conn:
         conn.execute("INSERT INTO nodes_fts(nodes_fts) VALUES('integrity-check')")
+        conn.execute("INSERT INTO nodes_ast_trigram(nodes_ast_trigram) VALUES('integrity-check')")
 
 
 def _make_node(node_id: str, name: str, file_path: str) -> Node:
@@ -47,7 +55,7 @@ def _make_node(node_id: str, name: str, file_path: str) -> Node:
 def test_thresholded_fts5_trigger_suspension_and_restoration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Suspend FTS5 triggers on cold DB or >= threshold; keep active below threshold."""
+    """Suspend FTS5 and trigram triggers on cold DB or >= threshold; keep active below threshold."""
     db = IndexerDB(str(tmp_path / "threshold.db"))
     suspend_calls = 0
     restore_calls = 0
@@ -59,39 +67,75 @@ def test_thresholded_fts5_trigger_suspension_and_restoration(
         nonlocal suspend_calls
         suspend_calls += 1
         real_suspend(conn)
+        active = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'nodes'"
+            ).fetchall()
+        }
+        assert _EXPECTED_TRIGGERS.isdisjoint(active)
 
     def spy_restore(conn: sqlite3.Connection) -> None:
         nonlocal restore_calls
         restore_calls += 1
         real_restore(conn)
+        active = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'nodes'"
+            ).fetchall()
+        }
+        assert _EXPECTED_TRIGGERS.issubset(active)
 
     monkeypatch.setattr(db_mod, "_suspend_nodes_fts_triggers", spy_suspend)
     monkeypatch.setattr(db_mod, "_restore_nodes_fts_triggers", spy_restore)
 
     # 1. Cold DB (nodes table empty) suspends triggers even for a small batch
     db.batch_save_workspace_index(
-        [("src/a.py", "h1", [_make_node("src/a.py::fn1", "fn1", "src/a.py")], [], None, None)],
+        [
+            (
+                "src/a.py",
+                "h1",
+                [_make_node("src/a.py::alpha_fn1", "alpha_fn1", "src/a.py")],
+                [],
+                None,
+                None,
+            )
+        ],
         fts_rebuild_threshold=10,
     )
     assert suspend_calls == 1
     assert restore_calls == 1
     assert _EXPECTED_TRIGGERS.issubset(_get_node_triggers(db))
     _assert_fts_integrity(db)
-    assert [r["id"] for r in db.search_lexical("fn1")] == ["src/a.py::fn1"]
+    assert [r["id"] for r in db.search_lexical("alpha_fn1")] == ["src/a.py::alpha_fn1"]
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("pha_fn1")] == ["src/a.py::alpha_fn1"]
 
     # 2. Non-empty DB with batch below threshold keeps triggers active
     db.batch_save_workspace_index(
-        [("src/b.py", "h2", [_make_node("src/b.py::fn2", "fn2", "src/b.py")], [], None, None)],
+        [
+            (
+                "src/b.py",
+                "h2",
+                [_make_node("src/b.py::beta_fn2", "beta_fn2", "src/b.py")],
+                [],
+                None,
+                None,
+            )
+        ],
         fts_rebuild_threshold=10,
     )
     assert suspend_calls == 1
     assert restore_calls == 1
     assert _EXPECTED_TRIGGERS.issubset(_get_node_triggers(db))
     _assert_fts_integrity(db)
-    assert [r["id"] for r in db.search_lexical("fn2")] == ["src/b.py::fn2"]
+    assert [r["id"] for r in db.search_lexical("beta_fn2")] == ["src/b.py::beta_fn2"]
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("eta_fn2")] == ["src/b.py::beta_fn2"]
 
     # 3. Non-empty DB with batch >= threshold suspends and restores triggers
-    bulk_nodes = [_make_node(f"src/c.py::fn_{i}", f"fn_{i}", "src/c.py") for i in range(10)]
+    bulk_nodes = [
+        _make_node(f"src/c.py::gamma_fn_{i}", f"gamma_fn_{i}", "src/c.py") for i in range(10)
+    ]
     db.batch_save_workspace_index(
         [("src/c.py", "h3", bulk_nodes, [], None, None)],
         fts_rebuild_threshold=10,
@@ -100,7 +144,8 @@ def test_thresholded_fts5_trigger_suspension_and_restoration(
     assert restore_calls == 2
     assert _EXPECTED_TRIGGERS.issubset(_get_node_triggers(db))
     _assert_fts_integrity(db)
-    assert [r["id"] for r in db.search_lexical("fn_9")] == ["src/c.py::fn_9"]
+    assert [r["id"] for r in db.search_lexical("gamma_fn_9")] == ["src/c.py::gamma_fn_9"]
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("mma_fn_9")] == ["src/c.py::gamma_fn_9"]
     db.close()
 
 
@@ -118,20 +163,140 @@ def test_trigger_restoration_on_mid_transaction_rollback(
 
     monkeypatch.setattr(db_mod, "_restore_nodes_fts_triggers", boom)
 
-    nodes = [_make_node(f"src/new.py::n_{i}", f"n_{i}", "src/new.py") for i in range(5)]
+    nodes = [
+        _make_node(f"src/new.py::rollback_n_{i}", f"rollback_n_{i}", "src/new.py") for i in range(5)
+    ]
     with pytest.raises(sqlite3.OperationalError, match="simulated mid-transaction failure"):
         db.batch_save_workspace_index(
             [("src/new.py", "h_fail", nodes, [], None, None)],
             fts_rebuild_threshold=3,
         )
 
-    # Rollback must have restored all three triggers and preserved prior DB state
+    # Rollback must have restored all FTS5 and trigram triggers and preserved prior DB state
     assert _EXPECTED_TRIGGERS.issubset(_get_node_triggers(db))
     assert db.get_node("src/keep.py::existing") is not None
-    assert db.get_node("src/new.py::n_0") is None
+    assert db.get_node("src/new.py::rollback_n_0") is None
     _assert_fts_integrity(db)
     assert [r["id"] for r in db.search_lexical("existing")] == ["src/keep.py::existing"]
-    assert db.search_lexical("n_0") == []
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("isting")] == ["src/keep.py::existing"]
+    assert db.search_lexical("rollback_n_0") == []
+    assert db.search_ast_exact_or_prefix("back_n_0") == []
+    db.close()
+
+
+def test_trigram_integrity_across_full_reindex_and_incremental_deltas(tmp_path: Path) -> None:
+    """Cold load, full re-index, and incremental deltas keep nodes_ast_trigram accurate."""
+    db = IndexerDB(str(tmp_path / "trigram_lifecycle.db"))
+
+    # 1. Cold load (triggers suspended & rebuilt)
+    initial_files = [
+        (
+            f"src/mod_{f}.py",
+            f"h_v1_{f}",
+            [
+                _make_node(
+                    f"src/mod_{f}.py::svc_v1_{f}_{i}",
+                    f"svc_v1_{f}_{i}",
+                    f"src/mod_{f}.py",
+                )
+                for i in range(4)
+            ],
+            [],
+            None,
+            None,
+        )
+        for f in range(3)
+    ]
+    db.batch_save_workspace_index(initial_files, fts_rebuild_threshold=10)
+    assert _EXPECTED_TRIGGERS.issubset(_get_node_triggers(db))
+    _assert_fts_integrity(db)
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("v1_2_3")] == [
+        "src/mod_2.py::svc_v1_2_3"
+    ]
+
+    # 2. Full re-index above threshold (replaces all files; triggers suspended & rebuilt)
+    reindexed_files = [
+        (
+            f"src/mod_{f}.py",
+            f"h_v2_{f}",
+            [
+                _make_node(
+                    f"src/mod_{f}.py::svc_v2_{f}_{i}",
+                    f"svc_v2_{f}_{i}",
+                    f"src/mod_{f}.py",
+                )
+                for i in range(4)
+            ],
+            [],
+            None,
+            None,
+        )
+        for f in range(3)
+    ]
+    db.batch_save_workspace_index(reindexed_files, fts_rebuild_threshold=10)
+    assert _EXPECTED_TRIGGERS.issubset(_get_node_triggers(db))
+    _assert_fts_integrity(db)
+    assert db.search_ast_exact_or_prefix("v1_2_3") == []
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("v2_2_3")] == [
+        "src/mod_2.py::svc_v2_2_3"
+    ]
+
+    # 3. Incremental delta below threshold (update mod_0, delete mod_1; triggers stay active)
+    db.batch_save_workspace_index(
+        [
+            (
+                "src/mod_0.py",
+                "h_v3_0",
+                [_make_node("src/mod_0.py::svc_v3_0_0", "svc_v3_0_0", "src/mod_0.py")],
+                [],
+                None,
+                None,
+            )
+        ],
+        deleted_files=["src/mod_1.py"],
+        fts_rebuild_threshold=10,
+    )
+    assert _EXPECTED_TRIGGERS.issubset(_get_node_triggers(db))
+    _assert_fts_integrity(db)
+    assert db.search_ast_exact_or_prefix("v2_0_0") == []
+    assert db.search_ast_exact_or_prefix("v2_1_0") == []
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("v3_0_0")] == [
+        "src/mod_0.py::svc_v3_0_0"
+    ]
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("v2_2_3")] == [
+        "src/mod_2.py::svc_v2_2_3"
+    ]
+
+    # 4. Incremental delta above threshold (update mod_2 with 10 nodes; triggers suspended)
+    db.batch_save_workspace_index(
+        [
+            (
+                "src/mod_2.py",
+                "h_v4_2",
+                [
+                    _make_node(
+                        f"src/mod_2.py::svc_v4_2_{i}",
+                        f"svc_v4_2_{i}",
+                        "src/mod_2.py",
+                    )
+                    for i in range(10)
+                ],
+                [],
+                None,
+                None,
+            )
+        ],
+        fts_rebuild_threshold=10,
+    )
+    assert _EXPECTED_TRIGGERS.issubset(_get_node_triggers(db))
+    _assert_fts_integrity(db)
+    assert db.search_ast_exact_or_prefix("v2_2_3") == []
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("v4_2_9")] == [
+        "src/mod_2.py::svc_v4_2_9"
+    ]
+    assert [r["id"] for r in db.search_ast_exact_or_prefix("v3_0_0")] == [
+        "src/mod_0.py::svc_v3_0_0"
+    ]
     db.close()
 
 
