@@ -247,7 +247,7 @@ def scan_architectural_splits(
         symbol_clause = "\n          AND (n.name = ? OR n.qualified_name = ?)"
         symbol_params = [symbol, symbol]
 
-    base_select = """
+    base_select = f"""
         SELECT
             n.id as node_id,
             n.name as symbol,

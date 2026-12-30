@@ -861,6 +861,7 @@ def test_split_audit_symbol_filter_pushes_down_to_sql_and_hashes_only_matches(
     temp_project: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """Ensure single-symbol split audits filter in SQL and hash only matching symbol files."""
+    src_dir = temp_project / "src"
     alpha_file = src_dir / "alpha.py"
     beta_file = src_dir / "beta.py"
     gamma_file = src_dir / "gamma.py"
@@ -869,22 +870,49 @@ def test_split_audit_symbol_filter_pushes_down_to_sql_and_hashes_only_matches(
     gamma_file.write_text("def gamma_dispatch():\n    t1()\n    t2()\n", encoding="utf-8")
     (src_dir / "t1.py").write_text("def t1(): pass\n", encoding="utf-8")
     (src_dir / "t2.py").write_text("def t2(): pass\n", encoding="utf-8")
+
     db = IndexerDB(str(temp_project / ".vibetrace_symbol_filter.db"))
+    with db._get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO nodes (id, name, qualified_name, kind, file_path, start_line, end_line)
+            VALUES
             ('n_alpha', 'alpha_dispatch', 'alpha.alpha_dispatch', 'function', 'src/alpha.py', 1, 3),
             ('n_beta', 'beta_dispatch', 'beta.beta_dispatch', 'function', 'src/beta.py', 1, 3),
             ('n_gamma', 'gamma_dispatch', 'gamma.gamma_dispatch', 'function', 'src/gamma.py', 1, 3),
             ('n_t1', 't1', 't1', 'function', 'src/t1.py', 1, 1),
             ('n_t2', 't2', 't2', 'function', 'src/t2.py', 1, 1);
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line)
+            VALUES
             ('n_alpha', 'n_t1', 'calls', 2),
             ('n_alpha', 'n_t2', 'calls', 3),
             ('n_beta', 'n_t1', 'calls', 2),
             ('n_beta', 'n_t2', 'calls', 3),
             ('n_gamma', 'n_t1', 'calls', 2),
             ('n_gamma', 'n_t2', 'calls', 3);
+            """
+        )
+
     full_report = audit_splits(db, temp_project)
     assert full_report.total_splits == 3
     expected_alpha = next(s for s in full_report.splits if s.symbol == "alpha_dispatch")
     expected_beta = next(s for s in full_report.splits if s.symbol == "beta_dispatch")
+
+    read_counts: Counter[Path] = Counter()
+    orig_read_text = Path.read_text
+
+    def counting_read_text(self: Path, *args, **kwargs) -> str:
+        resolved = self.resolve()
+        if resolved.is_relative_to(src_dir.resolve()):
+            read_counts[resolved] += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
     # Filter by short symbol name -> reads/hashes only src/alpha.py
     alpha_report = audit_splits(db, temp_project, symbol="alpha_dispatch")
     assert alpha_report.total_splits == 1
@@ -892,6 +920,7 @@ def test_split_audit_symbol_filter_pushes_down_to_sql_and_hashes_only_matches(
     assert read_counts[alpha_file.resolve()] == 1
     assert read_counts[beta_file.resolve()] == 0
     assert read_counts[gamma_file.resolve()] == 0
+
     # Filter by qualified name -> reads/hashes only src/beta.py
     read_counts.clear()
     beta_report = audit_splits(db, temp_project, symbol="beta.beta_dispatch")
@@ -900,6 +929,7 @@ def test_split_audit_symbol_filter_pushes_down_to_sql_and_hashes_only_matches(
     assert read_counts[beta_file.resolve()] == 1
     assert read_counts[alpha_file.resolve()] == 0
     assert read_counts[gamma_file.resolve()] == 0
+
     # HTTP GET /api/splits/audit?symbol=alpha_dispatch matches and reads only src/alpha.py
     read_counts.clear()
     monkeypatch.setattr("vibetrace.server_api.db", db)
