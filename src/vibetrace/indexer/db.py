@@ -197,16 +197,22 @@ def _delete_taint_contracts(
 
 
 def _suspend_nodes_fts_triggers(conn: sqlite3.Connection) -> None:
-    """Drop row-level FTS5 triggers on nodes inside an active write transaction."""
+    """Drop row-level FTS5 and trigram triggers on nodes inside an active write transaction."""
     conn.execute("DROP TRIGGER IF EXISTS nodes_ai")
     conn.execute("DROP TRIGGER IF EXISTS nodes_ad")
     conn.execute("DROP TRIGGER IF EXISTS nodes_au")
+    conn.execute("DROP TRIGGER IF EXISTS nodes_trigram_ai")
+    conn.execute("DROP TRIGGER IF EXISTS nodes_trigram_ad")
+    conn.execute("DROP TRIGGER IF EXISTS nodes_trigram_au")
 
 
 def _restore_nodes_fts_triggers(conn: sqlite3.Connection) -> None:
-    """Rebuild nodes_fts from nodes and recreate row-level FTS5 triggers before commit."""
+    """Rebuild nodes_fts and nodes_ast_trigram from nodes and recreate triggers before commit."""
     conn.execute("INSERT INTO nodes_fts(nodes_fts) VALUES('rebuild')")
     for trigger_sql in _NODES_FTS_TRIGGERS_SQL:
+        conn.execute(trigger_sql)
+    conn.execute("INSERT INTO nodes_ast_trigram(nodes_ast_trigram) VALUES('rebuild')")
+    for trigger_sql in _NODES_AST_TRIGRAM_TRIGGERS_SQL:
         conn.execute(trigger_sql)
 
 
