@@ -8,7 +8,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ApprovalComposer,
   Disclosure,
@@ -17,6 +17,12 @@ import {
 } from "../../../components/ui";
 import { MAP_ROOM_COPY } from "../../../lib/uiCopy";
 import type { SecurityAuditReportUI, SecurityFindingUI } from "../types";
+import {
+  filterSecurityFindingsInRange,
+  getCachedSecurityAudit,
+  invalidateSecurityAuditCache,
+  setCachedSecurityAudit,
+} from "../utils/inspectorAuditCache";
 
 interface SecurityAuditCardProps {
   apiUrl: string;
@@ -26,6 +32,7 @@ interface SecurityAuditCardProps {
   onShowPath?: (from: string, to: string) => void;
   onActiveCountChange?: (count: number) => void;
   onHasContentChange?: (hasContent: boolean) => void;
+  onLoadedChange?: (loaded: boolean) => void;
 }
 
 const SEVERITY_COLOR: Record<string, string> = {
@@ -54,40 +61,62 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
   onShowPath,
   onActiveCountChange,
   onHasContentChange,
+  onLoadedChange,
 }) => {
-  const [findings, setFindings] = useState<SecurityFindingUI[]>([]);
+  const [fileFindings, setFileFindings] = useState<SecurityFindingUI[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [composingId, setComposingId] = useState<string | null>(null);
+  const [composingTarget, setComposingTarget] = useState<{
+    rangeKey: string;
+    findingId: string;
+  } | null>(null);
   const { runAction, copyText, isCopied } = useActionFeedback();
 
+  const rangeKey = `${filePath ?? ""}:${startLine ?? ""}:${endLine ?? ""}`;
+  const composingId = composingTarget?.rangeKey === rangeKey ? composingTarget.findingId : null;
+
   useEffect(() => {
-    setComposingId(null);
     if (!filePath || filePath === "external") {
-      setFindings([]);
+      setFileFindings([]);
+      setLoaded(true);
       return;
     }
-    let cancelled = false;
+
+    const cached = getCachedSecurityAudit(apiUrl, filePath);
+    if (cached) {
+      setFileFindings(cached.findings);
+      setLoaded(true);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoaded(false);
     axios
       .get<SecurityAuditReportUI>(`${apiUrl}/api/security/audit`, {
         params: { file_path: filePath, skip_deps: true },
+        signal: controller.signal,
       })
       .then((res) => {
-        if (cancelled) return;
-        const inRange = res.data.findings.filter(
-          (f) =>
-            startLine == null ||
-            endLine == null ||
-            (f.start_line <= endLine && f.end_line >= startLine)
-        );
-        setFindings(inRange);
+        if (controller.signal.aborted) return;
+        setCachedSecurityAudit(apiUrl, filePath, res.data);
+        setFileFindings(res.data.findings);
+        setLoaded(true);
       })
       .catch(() => {
-        if (!cancelled) setFindings([]);
+        if (!controller.signal.aborted) {
+          setFileFindings([]);
+          setLoaded(true);
+        }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [apiUrl, filePath, startLine, endLine]);
+  }, [apiUrl, filePath]);
+
+  const findings = useMemo(
+    () => filterSecurityFindingsInRange(fileFindings, startLine, endLine),
+    [fileFindings, startLine, endLine]
+  );
 
   const approve = async (f: SecurityFindingUI, nextRationale: string, nextTag: string) => {
     let actionErr: unknown;
@@ -104,12 +133,16 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
           tag: nextTag,
           reviewed_by: "developer",
         });
-        setFindings((prev) =>
+        invalidateSecurityAuditCache(apiUrl, filePath);
+        if (f.file_path && f.file_path !== filePath) {
+          invalidateSecurityAuditCache(apiUrl, f.file_path);
+        }
+        setFileFindings((prev) =>
           prev.map((x) =>
             x.id === f.id ? { ...x, status: "APPROVED", tag: nextTag, rationale: nextRationale } : x
           )
         );
-        setComposingId(null);
+        setComposingTarget(null);
       },
       {
         pending: `Approving security exception for ${f.cwe_id}...`,
@@ -144,6 +177,10 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
     onHasContentChange?.(findings.length > 0);
   }, [findings.length, onHasContentChange]);
 
+  useEffect(() => {
+    onLoadedChange?.(loaded);
+  }, [loaded, onLoadedChange]);
+
   if (findings.length === 0) return null;
 
   return (
@@ -170,7 +207,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
             onOpenChange={(next) => {
               setOpenId(next ? f.id : null);
               if (!next && composingId === f.id) {
-                setComposingId(null);
+                setComposingTarget(null);
               }
             }}
             closeOnEscape
@@ -284,7 +321,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                         <button
                           type="button"
                           className="vibe-btn vibe-btn-sm vibe-btn-primary"
-                          onClick={() => setComposingId(f.id)}
+                          onClick={() => setComposingTarget({ rangeKey, findingId: f.id })}
                         >
                           Approve Exception
                         </button>
@@ -299,7 +336,7 @@ export const SecurityAuditCard: React.FC<SecurityAuditCardProps> = ({
                         rationaleLabel="Approval rationale"
                         rationalePlaceholder="Explain why this security exception is approved..."
                         confirmLabel="Confirm Approval"
-                        onCancel={() => setComposingId(null)}
+                        onCancel={() => setComposingTarget(null)}
                         onConfirm={({ rationale, tag }) =>
                           approve(f, rationale, tag || "risk-accepted")
                         }

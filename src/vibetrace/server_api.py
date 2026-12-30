@@ -769,6 +769,7 @@ def get_security_audit_endpoint(
     skip_semgrep: bool = Query(default=False),
     enable_sonar: bool = Query(default=False),
     image_tag: str | None = Query(default=None),
+    persist_report: bool = Query(default=False),
 ):
     """Audits codebase and dependencies for security flaws against .vibetrace/security.toml."""
     if image_tag is not None:
@@ -798,14 +799,15 @@ def get_security_audit_endpoint(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    from vibetrace.services.report_store import ReportStore
+    if persist_report:
+        from vibetrace.services.report_store import ReportStore
 
-    ReportStore.save_split_report(
-        project_root=Path(project_root),
-        domain="security",
-        findings=report.findings,
-        approve_hint="vibetrace audit security approve",
-    )
+        ReportStore.save_split_report(
+            project_root=Path(project_root),
+            domain="security",
+            findings=report.findings,
+            approve_hint="vibetrace audit security approve",
+        )
     return report.model_dump()
 
 
@@ -855,6 +857,7 @@ def get_quality_audit_endpoint(
     typecheck: bool = Query(default=False),
     enable_sonar: bool = Query(default=False),
     scan_all: bool = Query(default=False),
+    persist_report: bool = Query(default=False),
 ):
     """Audits codebase for complexity and smells against .vibetrace/quality.toml."""
     from vibetrace.quality.service import QualityService
@@ -870,14 +873,15 @@ def get_quality_audit_endpoint(
         scan_all=scan_all,
         allow_local_tools=False,
     )
-    from vibetrace.services.report_store import ReportStore
+    if persist_report:
+        from vibetrace.services.report_store import ReportStore
 
-    ReportStore.save_split_report(
-        project_root=Path(project_root),
-        domain="quality",
-        findings=report.findings,
-        approve_hint="vibetrace audit quality approve",
-    )
+        ReportStore.save_split_report(
+            project_root=Path(project_root),
+            domain="quality",
+            findings=report.findings,
+            approve_hint="vibetrace audit quality approve",
+        )
     return report.model_dump()
 
 

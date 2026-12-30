@@ -229,14 +229,21 @@ def scan_architectural_splits(
     db: IndexerDB,
     project_root: Path,
     file_lines_cache: FileLinesCache | None = None,
+    symbol: str | None = None,
 ) -> list[ArchitecturalSplit]:
     """Scans for functions that branch across multiple modules/packages."""
     cache: FileLinesCache = file_lines_cache if file_lines_cache is not None else {}
     resolved_root = project_root.resolve()
 
+    params: list[str] = []
+    symbol_clause = ""
+    if symbol:
+        symbol_clause = "\n          AND (n.name = ? OR n.qualified_name = ?)"
+        params.extend([symbol, symbol])
+
     with db._get_conn() as conn:
-        # Fetch all outgoing call/route branches for candidate symbols in one query
-        query = """
+        # Fetch outgoing call/route branches for candidate symbols in one query
+        query = f"""
         SELECT
             n.id as node_id,
             n.name as symbol,
@@ -253,10 +260,10 @@ def scan_architectural_splits(
         JOIN edges e ON n.id = e.from_node_id
         JOIN nodes target ON e.to_node_id = target.id
         WHERE n.kind IN ('function', 'method', 'endpoint')
-          AND e.relation_type IN ('calls', 'routes')
+          AND e.relation_type IN ('calls', 'routes'){symbol_clause}
         GROUP BY n.id, e.to_node_id, e.relation_type
         """
-        rows = conn.execute(query).fetchall()
+        rows = conn.execute(query, params).fetchall()
 
     grouped: dict[str, _CallerSplitAccumulator] = {}
     for r in rows:
@@ -418,9 +425,12 @@ def audit_splits(
     eff_margin = margin if margin is not None else cfg.splits.margin
     file_lines_cache: FileLinesCache = {}
 
-    splits = scan_architectural_splits(db, project_root, file_lines_cache=file_lines_cache)
-    if symbol:
-        splits = [s for s in splits if s.symbol == symbol or s.qualified_name == symbol]
+    splits = scan_architectural_splits(
+        db,
+        project_root,
+        file_lines_cache=file_lines_cache,
+        symbol=symbol,
+    )
 
     baseline = load_split_baseline(project_root)
 

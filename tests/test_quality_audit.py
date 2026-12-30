@@ -882,3 +882,54 @@ def test_quality_audit_batches_node_queries_and_caches_file_reads(
     assert by_id["F-G1"].symbol_name == "gamma_one"
     assert by_id["F-G2"].symbol_name == "gamma_two"
     assert by_id["F-M1"].symbol_name is None
+
+
+def test_quality_audit_endpoint_readonly_by_default_and_persists_when_requested(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import patch
+
+    from tests.api_test_helpers import AuthenticatedTestClient as TestClient
+    from vibetrace.indexer.db import IndexerDB
+    from vibetrace.server_api import app
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True)
+    sample_py = src_dir / "sample.py"
+    sample_py.write_text(
+        "def check_file(file):\n"
+        "    if file.is_valid():\n"
+        "        if file.is_file():\n"
+        "            return True\n"
+        "    return False\n",
+        encoding="utf-8",
+    )
+    db = IndexerDB(str(tmp_path / "test.db"))
+    reports_dir = tmp_path / ".vibetrace" / "reports"
+
+    with (
+        patch("vibetrace.server_api.db", db),
+        patch("vibetrace.server_api.project_root", tmp_path),
+    ):
+        client = TestClient(app)
+
+        # Default GET is read-only and writes zero files under .vibetrace/reports/
+        resp_readonly = client.get(
+            "/api/quality/audit", params={"file_path": "src/sample.py", "threshold": "15"}
+        )
+        assert resp_readonly.status_code == 200
+        assert resp_readonly.json()["total_findings"] >= 1
+        assert not reports_dir.exists()
+
+        # Explicit persist_report=true writes markdown report files
+        resp_persist = client.get(
+            "/api/quality/audit",
+            params={
+                "file_path": "src/sample.py",
+                "threshold": "15",
+                "persist_report": "true",
+            },
+        )
+        assert resp_persist.status_code == 200
+        qual_reports = list((reports_dir / "quality").glob("*.md"))
+        assert len(qual_reports) >= 1

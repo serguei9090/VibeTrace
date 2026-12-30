@@ -14,6 +14,7 @@ import {
 import { useOptionalMapRoomLayout } from "../hooks/useMapRoomLayout";
 import type { NodeNeighborsResponse, RawGraphEdge, RawGraphNode, SelectedElement } from "../types";
 import { getEdgeId } from "../utils/graphTraversal";
+import { getCachedAuditSummaryForSymbol } from "../utils/inspectorAuditCache";
 import { CallerGuardBadge } from "./CallerGuardBadge";
 import { QualityAuditCard } from "./QualityAuditCard";
 import { SecurityAuditCard } from "./SecurityAuditCard";
@@ -72,13 +73,19 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   const [nodeDetails, setNodeDetails] = useState<NodeNeighborsResponse | null>(null);
   const [expandedCallersNodeId, setExpandedCallersNodeId] = useState<string | null>(null);
   const [expandedCalleesNodeId, setExpandedCalleesNodeId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<InspectorTabId>("code");
+  const [tabState, setTabState] = useState<{
+    elementKey: string;
+    tab: InspectorTabId;
+  }>({ elementKey: "", tab: "code" });
   const [splitActiveCount, setSplitActiveCount] = useState(0);
   const [securityActiveCount, setSecurityActiveCount] = useState(0);
   const [qualityActiveCount, setQualityActiveCount] = useState(0);
   const [hasSplitContent, setHasSplitContent] = useState(false);
   const [hasSecurityContent, setHasSecurityContent] = useState(false);
   const [hasQualityContent, setHasQualityContent] = useState(false);
+  const [splitLoaded, setSplitLoaded] = useState(false);
+  const [securityLoaded, setSecurityLoaded] = useState(false);
+  const [qualityLoaded, setQualityLoaded] = useState(false);
   const drawerBodyRef = useRef<HTMLDivElement | null>(null);
   const sourceSectionRef = useRef<HTMLElement | null>(null);
 
@@ -193,11 +200,12 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
   const showAllCallers = targetNodeId !== null && expandedCallersNodeId === targetNodeId;
   const showAllCallees = targetNodeId !== null && expandedCalleesNodeId === targetNodeId;
   const selectedElementKey = selectedElement ? `${selectedElement.type}:${selectedElement.id}` : "";
+  const activeTab: InspectorTabId =
+    tabState.elementKey === selectedElementKey ? tabState.tab : "code";
 
-  // Reset to Code tab and top scroll position when selecting a new symbol or edge
+  // Reset top scroll position when selecting a new symbol or edge
   useEffect(() => {
     if (!selectedElementKey) return;
-    setActiveTab("code");
     if (drawerBodyRef.current) {
       drawerBodyRef.current.scrollTop = 0;
     }
@@ -206,20 +214,36 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
     }
   }, [selectedElementKey]);
 
-  // Clear stale audit counts/content flags when target symbol changes
+  // Seed audit counts/content flags from client cache or reset when target symbol changes
   useEffect(() => {
-    if (targetNodeId === undefined) return;
-    setSplitActiveCount(0);
-    setSecurityActiveCount(0);
-    setQualityActiveCount(0);
-    setHasSplitContent(false);
-    setHasSecurityContent(false);
-    setHasQualityContent(false);
-  }, [targetNodeId]);
+    if (!targetNode) {
+      setSplitActiveCount(0);
+      setSecurityActiveCount(0);
+      setQualityActiveCount(0);
+      setHasSplitContent(false);
+      setHasSecurityContent(false);
+      setHasQualityContent(false);
+      setSplitLoaded(false);
+      setSecurityLoaded(false);
+      setQualityLoaded(false);
+      return;
+    }
+    const cached = getCachedAuditSummaryForSymbol(apiUrl, targetNode);
+    setSplitActiveCount(cached.splitActiveCount);
+    setSecurityActiveCount(cached.securityActiveCount);
+    setQualityActiveCount(cached.qualityActiveCount);
+    setHasSplitContent(cached.hasSplitContent);
+    setHasSecurityContent(cached.hasSecurityContent);
+    setHasQualityContent(cached.hasQualityContent);
+    setSplitLoaded(cached.splitLoaded);
+    setSecurityLoaded(cached.securityLoaded);
+    setQualityLoaded(cached.qualityLoaded);
+  }, [apiUrl, targetNode]);
 
   const totalConnections = incomingCallers.length + outgoingCallees.length;
   const totalActiveAudits = splitActiveCount + securityActiveCount + qualityActiveCount;
   const hasAnyAuditContent = hasSplitContent || hasSecurityContent || hasQualityContent;
+  const hasLoadedAudits = splitLoaded && securityLoaded && qualityLoaded;
 
   useEffect(() => {
     if (!targetNode?.file_path || targetNode.file_path === "external") {
@@ -326,10 +350,9 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
             <AccessibleTabs<InspectorTabId>
               label="Code inspector sections"
               idPrefix={INSPECTOR_TAB_PREFIX}
-              mountAllPanels
               activeId={activeTab}
               onChange={(nextTab) => {
-                setActiveTab(nextTab);
+                setTabState({ elementKey: selectedElementKey, tab: nextTab });
                 if (drawerBodyRef.current) {
                   drawerBodyRef.current.scrollTop = 0;
                 }
@@ -356,11 +379,13 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                   label: (
                     <>
                       <span>Audits</span>
-                      <span
-                        className={`code-inspector-tab-badge${totalActiveAudits > 0 ? " has-findings" : ""}`}
-                      >
-                        {totalActiveAudits}
-                      </span>
+                      {hasLoadedAudits && (
+                        <span
+                          className={`code-inspector-tab-badge${totalActiveAudits > 0 ? " has-findings" : ""}`}
+                        >
+                          {totalActiveAudits}
+                        </span>
+                      )}
                     </>
                   ),
                 },
@@ -381,198 +406,148 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
     >
       {targetNode && (
         <>
-          <AccessibleTabPanel
-            id={getTabPanelElementId(INSPECTOR_TAB_PREFIX, "code")}
-            labelledBy={getTabElementId(INSPECTOR_TAB_PREFIX, "code")}
-            hidden={activeTab !== "code"}
-            className="code-inspector-tabpanel code-inspector-tabpanel--code"
-          >
-            {selectedEdge && calleeNode && (
-              <div
-                style={{
-                  fontSize: "11px",
-                  padding: "6px 8px",
-                  borderRadius: 6,
-                  background: "rgba(16, 185, 129, 0.12)",
-                  border: "1px solid rgba(16, 185, 129, 0.35)",
-                  color: "#6ee7b7",
-                  flexShrink: 0,
-                }}
-              >
-                Edge: <strong>{targetNode.qualified_name || targetNode.name}</strong> → [
-                {selectedEdge.relation_type}]{" "}
-                <strong>{calleeNode.qualified_name || calleeNode.name}</strong>
-                {highlightCallLine ? ` at Line ${highlightCallLine}` : ""}
-              </div>
-            )}
-
-            {effectiveDocstring && (
-              <div
-                style={{
-                  fontSize: "11px",
-                  color: "#cbd5e1",
-                  fontStyle: "italic",
-                  borderLeft: "2px solid #6366f1",
-                  paddingLeft: 8,
-                  flexShrink: 0,
-                }}
-              >
-                {effectiveDocstring}
-              </div>
-            )}
-
-            <section
-              ref={sourceSectionRef}
-              aria-label="Source code preview"
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region requires keyboard focus access (WCAG 2.1.1)
-              tabIndex={0}
-              className="code-inspector-source-viewer"
+          {activeTab === "code" && (
+            <AccessibleTabPanel
+              id={getTabPanelElementId(INSPECTOR_TAB_PREFIX, "code")}
+              labelledBy={getTabElementId(INSPECTOR_TAB_PREFIX, "code")}
+              className="code-inspector-tabpanel code-inspector-tabpanel--code"
             >
-              <StatusRegion
-                politeness="polite"
-                visuallyHidden={!loading}
-                style={loading ? { color: "var(--text-dim)" } : undefined}
-              >
-                {loading ? "Loading source slice..." : null}
-              </StatusRegion>
-              <StatusRegion
-                politeness="assertive"
-                visuallyHidden={!errText}
-                style={errText ? { color: "#f87171" } : undefined}
-              >
-                {errText || null}
-              </StatusRegion>
-              {!loading &&
-                !errText &&
-                sourceData?.source_code.split("\n").map((line, idx) => {
-                  const match = /^(\d+):/.exec(line);
-                  const lineNum = match ? Number(match[1]) : null;
-                  const isCallLine = highlightCallLine !== null && lineNum === highlightCallLine;
-                  return (
-                    <div
-                      key={`source-line-${lineNum ?? idx}`}
-                      data-line-number={lineNum ?? undefined}
-                      data-highlighted={isCallLine ? "true" : undefined}
-                      style={{
-                        whiteSpace: "pre",
-                        padding: "1px 6px",
-                        borderRadius: 4,
-                        background: isCallLine ? "rgba(16, 185, 129, 0.22)" : "transparent",
-                        borderLeft: isCallLine ? "3px solid #10b981" : "3px solid transparent",
-                      }}
-                    >
-                      {line}
-                    </div>
-                  );
-                })}
-            </section>
-          </AccessibleTabPanel>
-
-          <AccessibleTabPanel
-            id={getTabPanelElementId(INSPECTOR_TAB_PREFIX, "connections")}
-            labelledBy={getTabElementId(INSPECTOR_TAB_PREFIX, "connections")}
-            hidden={activeTab !== "connections"}
-            className="code-inspector-tabpanel"
-          >
-            {/* Symbol Connections & Drill-Down Section */}
-            <div
-              style={{
-                background: "rgba(15, 23, 42, 0.75)",
-                border: "1px solid rgba(255, 255, 255, 0.08)",
-                borderRadius: "8px",
-                padding: "10px",
-                display: "flex",
-                flexDirection: "column",
-                gap: "8px",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "6px",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
-                  <Network size={13} color="#818cf8" style={{ flexShrink: 0 }} />
-                  <span
-                    style={{
-                      fontSize: "0.6875rem",
-                      fontWeight: 700,
-                      color: "#cbd5e1",
-                      textTransform: "uppercase",
-                      letterSpacing: "0.5px",
-                    }}
-                  >
-                    Connections ({incomingCallers.length} In · {outgoingCallees.length} Out)
-                  </span>
-                </div>
+              {selectedEdge && calleeNode && (
                 <div
-                  style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "5px" }}
+                  style={{
+                    fontSize: "11px",
+                    padding: "6px 8px",
+                    borderRadius: 6,
+                    background: "rgba(16, 185, 129, 0.12)",
+                    border: "1px solid rgba(16, 185, 129, 0.35)",
+                    color: "#6ee7b7",
+                    flexShrink: 0,
+                  }}
                 >
-                  {incomingCallers.length > 0 && onExpandCallers && (
-                    <button
-                      type="button"
-                      onClick={() => onExpandCallers(targetNode.id)}
+                  Edge: <strong>{targetNode.qualified_name || targetNode.name}</strong> → [
+                  {selectedEdge.relation_type}]{" "}
+                  <strong>{calleeNode.qualified_name || calleeNode.name}</strong>
+                  {highlightCallLine ? ` at Line ${highlightCallLine}` : ""}
+                </div>
+              )}
+
+              {effectiveDocstring && (
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "#cbd5e1",
+                    fontStyle: "italic",
+                    borderLeft: "2px solid #6366f1",
+                    paddingLeft: 8,
+                    flexShrink: 0,
+                  }}
+                >
+                  {effectiveDocstring}
+                </div>
+              )}
+
+              <section
+                ref={sourceSectionRef}
+                aria-label="Source code preview"
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region requires keyboard focus access (WCAG 2.1.1)
+                tabIndex={0}
+                className="code-inspector-source-viewer"
+              >
+                <StatusRegion
+                  politeness="polite"
+                  visuallyHidden={!loading}
+                  style={loading ? { color: "var(--text-dim)" } : undefined}
+                >
+                  {loading ? "Loading source slice..." : null}
+                </StatusRegion>
+                <StatusRegion
+                  politeness="assertive"
+                  visuallyHidden={!errText}
+                  style={errText ? { color: "#f87171" } : undefined}
+                >
+                  {errText || null}
+                </StatusRegion>
+                {!loading &&
+                  !errText &&
+                  sourceData?.source_code.split("\n").map((line, idx) => {
+                    const match = /^(\d+):/.exec(line);
+                    const lineNum = match ? Number(match[1]) : null;
+                    const isCallLine = highlightCallLine !== null && lineNum === highlightCallLine;
+                    return (
+                      <div
+                        key={`source-line-${lineNum ?? idx}`}
+                        data-line-number={lineNum ?? undefined}
+                        data-highlighted={isCallLine ? "true" : undefined}
+                        style={{
+                          whiteSpace: "pre",
+                          padding: "1px 6px",
+                          borderRadius: 4,
+                          background: isCallLine ? "rgba(16, 185, 129, 0.22)" : "transparent",
+                          borderLeft: isCallLine ? "3px solid #10b981" : "3px solid transparent",
+                        }}
+                      >
+                        {line}
+                      </div>
+                    );
+                  })}
+              </section>
+            </AccessibleTabPanel>
+          )}
+
+          {activeTab === "connections" && (
+            <AccessibleTabPanel
+              id={getTabPanelElementId(INSPECTOR_TAB_PREFIX, "connections")}
+              labelledBy={getTabElementId(INSPECTOR_TAB_PREFIX, "connections")}
+              className="code-inspector-tabpanel"
+            >
+              {/* Symbol Connections & Drill-Down Section */}
+              <div
+                style={{
+                  background: "rgba(15, 23, 42, 0.75)",
+                  border: "1px solid rgba(255, 255, 255, 0.08)",
+                  borderRadius: "8px",
+                  padding: "10px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "6px",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                    <Network size={13} color="#818cf8" style={{ flexShrink: 0 }} />
+                    <span
                       style={{
-                        minWidth: "var(--target-min-size)",
-                        minHeight: "var(--target-min-size)",
-                        background: "rgba(245, 158, 11, 0.15)",
-                        border: "1px solid rgba(245, 158, 11, 0.4)",
-                        color: "#fcd34d",
-                        borderRadius: "4px",
-                        padding: "2px 6px",
-                        fontSize: "10px",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        gap: "3px",
+                        fontSize: "0.6875rem",
+                        fontWeight: 700,
+                        color: "#cbd5e1",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.5px",
                       }}
-                      title="Expand upstream callers onto canvas"
                     >
-                      <ArrowUpRight size={11} /> Callers (+{incomingCallers.length})
-                    </button>
-                  )}
-                  {outgoingCallees.length > 0 && onExpandCallees && (
-                    <button
-                      type="button"
-                      onClick={() => onExpandCallees(targetNode.id)}
-                      style={{
-                        minWidth: "var(--target-min-size)",
-                        minHeight: "var(--target-min-size)",
-                        background: "rgba(99, 102, 241, 0.2)",
-                        border: "1px solid rgba(99, 102, 241, 0.5)",
-                        color: "#c7d2fe",
-                        borderRadius: "4px",
-                        padding: "2px 7px",
-                        fontSize: "10px",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        gap: "3px",
-                      }}
-                      title="Expand all downstream calls onto canvas"
-                    >
-                      <ArrowDownRight size={11} /> Drill Down (+{outgoingCallees.length})
-                    </button>
-                  )}
-                  {onExpandNodeConnections &&
-                    (incomingCallers.length > 0 || outgoingCallees.length > 0) && (
+                      Connections ({incomingCallers.length} In · {outgoingCallees.length} Out)
+                    </span>
+                  </div>
+                  <div
+                    style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "5px" }}
+                  >
+                    {incomingCallers.length > 0 && onExpandCallers && (
                       <button
                         type="button"
-                        onClick={() => onExpandNodeConnections(targetNode.id)}
+                        onClick={() => onExpandCallers(targetNode.id)}
                         style={{
                           minWidth: "var(--target-min-size)",
                           minHeight: "var(--target-min-size)",
-                          background: "rgba(16, 185, 129, 0.15)",
-                          border: "1px solid rgba(16, 185, 129, 0.4)",
-                          color: "#6ee7b7",
+                          background: "rgba(245, 158, 11, 0.15)",
+                          border: "1px solid rgba(245, 158, 11, 0.4)",
+                          color: "#fcd34d",
                           borderRadius: "4px",
                           padding: "2px 6px",
                           fontSize: "10px",
@@ -581,375 +556,431 @@ export const CodeInspectorDrawer: React.FC<CodeInspectorDrawerProps> = ({
                           display: "inline-flex",
                           alignItems: "center",
                           justifyContent: "center",
+                          gap: "3px",
                         }}
-                        title="Expand both callers and callees"
+                        title="Expand upstream callers onto canvas"
                       >
-                        All
+                        <ArrowUpRight size={11} /> Callers (+{incomingCallers.length})
                       </button>
                     )}
+                    {outgoingCallees.length > 0 && onExpandCallees && (
+                      <button
+                        type="button"
+                        onClick={() => onExpandCallees(targetNode.id)}
+                        style={{
+                          minWidth: "var(--target-min-size)",
+                          minHeight: "var(--target-min-size)",
+                          background: "rgba(99, 102, 241, 0.2)",
+                          border: "1px solid rgba(99, 102, 241, 0.5)",
+                          color: "#c7d2fe",
+                          borderRadius: "4px",
+                          padding: "2px 7px",
+                          fontSize: "10px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: "3px",
+                        }}
+                        title="Expand all downstream calls onto canvas"
+                      >
+                        <ArrowDownRight size={11} /> Drill Down (+{outgoingCallees.length})
+                      </button>
+                    )}
+                    {onExpandNodeConnections &&
+                      (incomingCallers.length > 0 || outgoingCallees.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => onExpandNodeConnections(targetNode.id)}
+                          style={{
+                            minWidth: "var(--target-min-size)",
+                            minHeight: "var(--target-min-size)",
+                            background: "rgba(16, 185, 129, 0.15)",
+                            border: "1px solid rgba(16, 185, 129, 0.4)",
+                            color: "#6ee7b7",
+                            borderRadius: "4px",
+                            padding: "2px 6px",
+                            fontSize: "10px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                          title="Expand both callers and callees"
+                        >
+                          All
+                        </button>
+                      )}
+                  </div>
+                </div>
+
+                <CallerGuardBadge
+                  apiUrl={apiUrl}
+                  symbolName={targetNode.name}
+                  filePath={targetNode.file_path}
+                />
+
+                {/* Incoming Callers */}
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <div style={{ fontSize: "10px", color: "var(--text-muted)", fontWeight: 600 }}>
+                    Incoming Callers ({incomingCallers.length})
+                  </div>
+                  {incomingCallers.length === 0 ? (
+                    <div
+                      style={{ fontSize: "10px", color: "var(--text-muted)", fontStyle: "italic" }}
+                    >
+                      No incoming callers (root / entrypoint)
+                    </div>
+                  ) : (
+                    <>
+                      {(showAllCallers
+                        ? incomingCallers
+                        : incomingCallers.slice(0, INITIAL_CALLERS_LIMIT)
+                      ).map(({ edge, node }) => {
+                        const isRevealed = revealedNodeIds?.has(node.id);
+                        const edgeId = getEdgeId(
+                          edge.from_node_id,
+                          edge.to_node_id,
+                          edge.relation_type
+                        );
+                        const isSelectedEdge =
+                          selectedElement?.type === "edge" && selectedElement.id === edgeId;
+                        const lineLabel = edge.call_line ? ` at line ${edge.call_line}` : "";
+                        const visibleEdgeLabel = edge.call_line ? `L${edge.call_line}` : "Edge";
+                        return (
+                          <div
+                            key={edgeId}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: "6px",
+                              padding: "3px 6px",
+                              background: isSelectedEdge
+                                ? "rgba(16, 185, 129, 0.14)"
+                                : "rgba(0,0,0,0.25)",
+                              border: isSelectedEdge
+                                ? "1px solid rgba(16, 185, 129, 0.4)"
+                                : "1px solid transparent",
+                              borderRadius: "4px",
+                              fontSize: "11px",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "6px",
+                                overflow: "hidden",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: "9px",
+                                  color: "#f59e0b",
+                                  background: "rgba(245, 158, 11, 0.15)",
+                                  padding: "1px 4px",
+                                  borderRadius: "3px",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {edge.relation_type}
+                              </span>
+                              <span
+                                style={{
+                                  color: "#e2e8f0",
+                                  textOverflow: "ellipsis",
+                                  overflow: "hidden",
+                                  whiteSpace: "nowrap",
+                                }}
+                                title={node.name}
+                              >
+                                {node.name}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {onSelectEdge && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectEdge(edgeId)}
+                                  aria-label={`${visibleEdgeLabel}: Inspect ${edge.relation_type} edge from ${node.name} to ${targetNode.name}`}
+                                  aria-pressed={isSelectedEdge}
+                                  className={`drawer-edge-btn${isSelectedEdge ? " is-active" : ""}`}
+                                  title={`Inspect ${edge.relation_type} call site${lineLabel}`}
+                                >
+                                  {visibleEdgeLabel}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onFocusNode) onFocusNode(node.id);
+                                }}
+                                aria-label={
+                                  isRevealed ? `Focus ${node.name}` : `+ Reveal ${node.name}`
+                                }
+                                style={{
+                                  minWidth: "var(--target-min-size)",
+                                  minHeight: "var(--target-min-size)",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  background: isRevealed
+                                    ? "rgba(255,255,255,0.06)"
+                                    : "rgba(99, 102, 241, 0.25)",
+                                  border: "none",
+                                  color: isRevealed
+                                    ? "#94a3b8"
+                                    : "var(--text-accent-indigo, #c7d2fe)",
+                                  borderRadius: "3px",
+                                  padding: "2px 6px",
+                                  fontSize: "10px",
+                                  cursor: "pointer",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {isRevealed ? "Focus" : "+ Reveal"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {incomingCallers.length > INITIAL_CALLERS_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedCallersNodeId((prev) =>
+                              prev === targetNodeId ? null : targetNodeId
+                            )
+                          }
+                          aria-expanded={showAllCallers}
+                          className="drawer-connection-toggle-btn"
+                        >
+                          {showAllCallers
+                            ? "Show fewer callers"
+                            : `Show all ${incomingCallers.length} callers (+${incomingCallers.length - INITIAL_CALLERS_LIMIT} more)`}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Outgoing Callees */}
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <div style={{ fontSize: "10px", color: "var(--text-muted)", fontWeight: 600 }}>
+                    Outgoing Callees ({outgoingCallees.length})
+                  </div>
+                  {outgoingCallees.length === 0 ? (
+                    <div
+                      style={{ fontSize: "10px", color: "var(--text-muted)", fontStyle: "italic" }}
+                    >
+                      Leaf node (no outgoing calls)
+                    </div>
+                  ) : (
+                    <>
+                      {(showAllCallees
+                        ? outgoingCallees
+                        : outgoingCallees.slice(0, INITIAL_CALLEES_LIMIT)
+                      ).map(({ edge, node }) => {
+                        const isRevealed = revealedNodeIds?.has(node.id);
+                        const edgeId = getEdgeId(
+                          edge.from_node_id,
+                          edge.to_node_id,
+                          edge.relation_type
+                        );
+                        const isSelectedEdge =
+                          selectedElement?.type === "edge" && selectedElement.id === edgeId;
+                        const lineLabel = edge.call_line ? ` at line ${edge.call_line}` : "";
+                        const visibleEdgeLabel = edge.call_line ? `L${edge.call_line}` : "Edge";
+                        return (
+                          <div
+                            key={edgeId}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: "6px",
+                              padding: "3px 6px",
+                              background: isSelectedEdge
+                                ? "rgba(16, 185, 129, 0.14)"
+                                : "rgba(0,0,0,0.25)",
+                              border: isSelectedEdge
+                                ? "1px solid rgba(16, 185, 129, 0.4)"
+                                : "1px solid transparent",
+                              borderRadius: "4px",
+                              fontSize: "11px",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "6px",
+                                overflow: "hidden",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: "9px",
+                                  color: "#818cf8",
+                                  background: "rgba(99, 102, 241, 0.15)",
+                                  padding: "1px 4px",
+                                  borderRadius: "3px",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {edge.relation_type}
+                              </span>
+                              <span
+                                style={{
+                                  color: "#e2e8f0",
+                                  textOverflow: "ellipsis",
+                                  overflow: "hidden",
+                                  whiteSpace: "nowrap",
+                                }}
+                                title={node.qualified_name || node.name}
+                              >
+                                {node.name}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {onSelectEdge && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectEdge(edgeId)}
+                                  aria-label={`${visibleEdgeLabel}: Inspect ${edge.relation_type} edge from ${targetNode.name} to ${node.name}`}
+                                  aria-pressed={isSelectedEdge}
+                                  className={`drawer-edge-btn${isSelectedEdge ? " is-active" : ""}`}
+                                  title={`Inspect ${edge.relation_type} call site${lineLabel}`}
+                                >
+                                  {visibleEdgeLabel}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onFocusNode) onFocusNode(node.id);
+                                }}
+                                aria-label={
+                                  isRevealed ? `Focus ${node.name}` : `+ Reveal ${node.name}`
+                                }
+                                style={{
+                                  minWidth: "var(--target-min-size)",
+                                  minHeight: "var(--target-min-size)",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  background: isRevealed
+                                    ? "rgba(255,255,255,0.06)"
+                                    : "rgba(16, 185, 129, 0.25)",
+                                  border: "none",
+                                  color: isRevealed ? "#94a3b8" : "#34d399",
+                                  borderRadius: "3px",
+                                  padding: "2px 6px",
+                                  fontSize: "10px",
+                                  cursor: "pointer",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {isRevealed ? "Focus" : "+ Reveal"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {outgoingCallees.length > INITIAL_CALLEES_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedCalleesNodeId((prev) =>
+                              prev === targetNodeId ? null : targetNodeId
+                            )
+                          }
+                          aria-expanded={showAllCallees}
+                          className="drawer-connection-toggle-btn"
+                        >
+                          {showAllCallees
+                            ? "Show fewer callees"
+                            : `Show all ${outgoingCallees.length} callees (+${outgoingCallees.length - INITIAL_CALLEES_LIMIT} more)`}
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
+            </AccessibleTabPanel>
+          )}
 
-              <CallerGuardBadge
+          {activeTab === "audits" && (
+            <AccessibleTabPanel
+              id={getTabPanelElementId(INSPECTOR_TAB_PREFIX, "audits")}
+              labelledBy={getTabElementId(INSPECTOR_TAB_PREFIX, "audits")}
+              className="code-inspector-tabpanel"
+            >
+              <SplitAuditCard
                 apiUrl={apiUrl}
                 symbolName={targetNode.name}
+                qualifiedName={targetNode.qualified_name}
                 filePath={targetNode.file_path}
+                onActiveCountChange={setSplitActiveCount}
+                onHasContentChange={setHasSplitContent}
+                onLoadedChange={setSplitLoaded}
               />
 
-              {/* Incoming Callers */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                <div style={{ fontSize: "10px", color: "var(--text-muted)", fontWeight: 600 }}>
-                  Incoming Callers ({incomingCallers.length})
+              <SecurityAuditCard
+                apiUrl={apiUrl}
+                filePath={targetNode.file_path}
+                startLine={targetNode.start_line}
+                endLine={targetNode.end_line}
+                onShowPath={onShowTracePath}
+                onActiveCountChange={setSecurityActiveCount}
+                onHasContentChange={setHasSecurityContent}
+                onLoadedChange={setSecurityLoaded}
+              />
+
+              <QualityAuditCard
+                apiUrl={apiUrl}
+                filePath={targetNode.file_path}
+                symbolName={targetNode.name}
+                startLine={targetNode.start_line}
+                endLine={targetNode.end_line}
+                onActiveCountChange={setQualityActiveCount}
+                onHasContentChange={setHasQualityContent}
+                onLoadedChange={setQualityLoaded}
+              />
+
+              {hasLoadedAudits && !hasAnyAuditContent && (
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "var(--text-dim)",
+                    padding: "12px",
+                    borderRadius: 8,
+                    background: "rgba(15, 23, 42, 0.55)",
+                    border: "1px solid rgba(255, 255, 255, 0.08)",
+                  }}
+                >
+                  No active audit findings for this symbol.
                 </div>
-                {incomingCallers.length === 0 ? (
-                  <div
-                    style={{ fontSize: "10px", color: "var(--text-muted)", fontStyle: "italic" }}
-                  >
-                    No incoming callers (root / entrypoint)
-                  </div>
-                ) : (
-                  <>
-                    {(showAllCallers
-                      ? incomingCallers
-                      : incomingCallers.slice(0, INITIAL_CALLERS_LIMIT)
-                    ).map(({ edge, node }) => {
-                      const isRevealed = revealedNodeIds?.has(node.id);
-                      const edgeId = getEdgeId(
-                        edge.from_node_id,
-                        edge.to_node_id,
-                        edge.relation_type
-                      );
-                      const isSelectedEdge =
-                        selectedElement?.type === "edge" && selectedElement.id === edgeId;
-                      const lineLabel = edge.call_line ? ` at line ${edge.call_line}` : "";
-                      const visibleEdgeLabel = edge.call_line ? `L${edge.call_line}` : "Edge";
-                      return (
-                        <div
-                          key={edgeId}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: "6px",
-                            padding: "3px 6px",
-                            background: isSelectedEdge
-                              ? "rgba(16, 185, 129, 0.14)"
-                              : "rgba(0,0,0,0.25)",
-                            border: isSelectedEdge
-                              ? "1px solid rgba(16, 185, 129, 0.4)"
-                              : "1px solid transparent",
-                            borderRadius: "4px",
-                            fontSize: "11px",
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "6px",
-                              overflow: "hidden",
-                            }}
-                          >
-                            <span
-                              style={{
-                                fontSize: "9px",
-                                color: "#f59e0b",
-                                background: "rgba(245, 158, 11, 0.15)",
-                                padding: "1px 4px",
-                                borderRadius: "3px",
-                                flexShrink: 0,
-                              }}
-                            >
-                              {edge.relation_type}
-                            </span>
-                            <span
-                              style={{
-                                color: "#e2e8f0",
-                                textOverflow: "ellipsis",
-                                overflow: "hidden",
-                                whiteSpace: "nowrap",
-                              }}
-                              title={node.name}
-                            >
-                              {node.name}
-                            </span>
-                          </div>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "4px",
-                              flexShrink: 0,
-                            }}
-                          >
-                            {onSelectEdge && (
-                              <button
-                                type="button"
-                                onClick={() => onSelectEdge(edgeId)}
-                                aria-label={`${visibleEdgeLabel}: Inspect ${edge.relation_type} edge from ${node.name} to ${targetNode.name}`}
-                                aria-pressed={isSelectedEdge}
-                                className={`drawer-edge-btn${isSelectedEdge ? " is-active" : ""}`}
-                                title={`Inspect ${edge.relation_type} call site${lineLabel}`}
-                              >
-                                {visibleEdgeLabel}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onFocusNode) onFocusNode(node.id);
-                              }}
-                              aria-label={
-                                isRevealed ? `Focus ${node.name}` : `+ Reveal ${node.name}`
-                              }
-                              style={{
-                                minWidth: "var(--target-min-size)",
-                                minHeight: "var(--target-min-size)",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                background: isRevealed
-                                  ? "rgba(255,255,255,0.06)"
-                                  : "rgba(99, 102, 241, 0.25)",
-                                border: "none",
-                                color: isRevealed
-                                  ? "#94a3b8"
-                                  : "var(--text-accent-indigo, #c7d2fe)",
-                                borderRadius: "3px",
-                                padding: "2px 6px",
-                                fontSize: "10px",
-                                cursor: "pointer",
-                                flexShrink: 0,
-                              }}
-                            >
-                              {isRevealed ? "Focus" : "+ Reveal"}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {incomingCallers.length > INITIAL_CALLERS_LIMIT && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedCallersNodeId((prev) =>
-                            prev === targetNodeId ? null : targetNodeId
-                          )
-                        }
-                        aria-expanded={showAllCallers}
-                        className="drawer-connection-toggle-btn"
-                      >
-                        {showAllCallers
-                          ? "Show fewer callers"
-                          : `Show all ${incomingCallers.length} callers (+${incomingCallers.length - INITIAL_CALLERS_LIMIT} more)`}
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-
-              {/* Outgoing Callees */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                <div style={{ fontSize: "10px", color: "var(--text-muted)", fontWeight: 600 }}>
-                  Outgoing Callees ({outgoingCallees.length})
-                </div>
-                {outgoingCallees.length === 0 ? (
-                  <div
-                    style={{ fontSize: "10px", color: "var(--text-muted)", fontStyle: "italic" }}
-                  >
-                    Leaf node (no outgoing calls)
-                  </div>
-                ) : (
-                  <>
-                    {(showAllCallees
-                      ? outgoingCallees
-                      : outgoingCallees.slice(0, INITIAL_CALLEES_LIMIT)
-                    ).map(({ edge, node }) => {
-                      const isRevealed = revealedNodeIds?.has(node.id);
-                      const edgeId = getEdgeId(
-                        edge.from_node_id,
-                        edge.to_node_id,
-                        edge.relation_type
-                      );
-                      const isSelectedEdge =
-                        selectedElement?.type === "edge" && selectedElement.id === edgeId;
-                      const lineLabel = edge.call_line ? ` at line ${edge.call_line}` : "";
-                      const visibleEdgeLabel = edge.call_line ? `L${edge.call_line}` : "Edge";
-                      return (
-                        <div
-                          key={edgeId}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: "6px",
-                            padding: "3px 6px",
-                            background: isSelectedEdge
-                              ? "rgba(16, 185, 129, 0.14)"
-                              : "rgba(0,0,0,0.25)",
-                            border: isSelectedEdge
-                              ? "1px solid rgba(16, 185, 129, 0.4)"
-                              : "1px solid transparent",
-                            borderRadius: "4px",
-                            fontSize: "11px",
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "6px",
-                              overflow: "hidden",
-                            }}
-                          >
-                            <span
-                              style={{
-                                fontSize: "9px",
-                                color: "#818cf8",
-                                background: "rgba(99, 102, 241, 0.15)",
-                                padding: "1px 4px",
-                                borderRadius: "3px",
-                                flexShrink: 0,
-                              }}
-                            >
-                              {edge.relation_type}
-                            </span>
-                            <span
-                              style={{
-                                color: "#e2e8f0",
-                                textOverflow: "ellipsis",
-                                overflow: "hidden",
-                                whiteSpace: "nowrap",
-                              }}
-                              title={node.qualified_name || node.name}
-                            >
-                              {node.name}
-                            </span>
-                          </div>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "4px",
-                              flexShrink: 0,
-                            }}
-                          >
-                            {onSelectEdge && (
-                              <button
-                                type="button"
-                                onClick={() => onSelectEdge(edgeId)}
-                                aria-label={`${visibleEdgeLabel}: Inspect ${edge.relation_type} edge from ${targetNode.name} to ${node.name}`}
-                                aria-pressed={isSelectedEdge}
-                                className={`drawer-edge-btn${isSelectedEdge ? " is-active" : ""}`}
-                                title={`Inspect ${edge.relation_type} call site${lineLabel}`}
-                              >
-                                {visibleEdgeLabel}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onFocusNode) onFocusNode(node.id);
-                              }}
-                              aria-label={
-                                isRevealed ? `Focus ${node.name}` : `+ Reveal ${node.name}`
-                              }
-                              style={{
-                                minWidth: "var(--target-min-size)",
-                                minHeight: "var(--target-min-size)",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                background: isRevealed
-                                  ? "rgba(255,255,255,0.06)"
-                                  : "rgba(16, 185, 129, 0.25)",
-                                border: "none",
-                                color: isRevealed ? "#94a3b8" : "#34d399",
-                                borderRadius: "3px",
-                                padding: "2px 6px",
-                                fontSize: "10px",
-                                cursor: "pointer",
-                                flexShrink: 0,
-                              }}
-                            >
-                              {isRevealed ? "Focus" : "+ Reveal"}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {outgoingCallees.length > INITIAL_CALLEES_LIMIT && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedCalleesNodeId((prev) =>
-                            prev === targetNodeId ? null : targetNodeId
-                          )
-                        }
-                        aria-expanded={showAllCallees}
-                        className="drawer-connection-toggle-btn"
-                      >
-                        {showAllCallees
-                          ? "Show fewer callees"
-                          : `Show all ${outgoingCallees.length} callees (+${outgoingCallees.length - INITIAL_CALLEES_LIMIT} more)`}
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          </AccessibleTabPanel>
-
-          <AccessibleTabPanel
-            id={getTabPanelElementId(INSPECTOR_TAB_PREFIX, "audits")}
-            labelledBy={getTabElementId(INSPECTOR_TAB_PREFIX, "audits")}
-            hidden={activeTab !== "audits"}
-            className="code-inspector-tabpanel"
-          >
-            <SplitAuditCard
-              apiUrl={apiUrl}
-              symbolName={targetNode.name}
-              qualifiedName={targetNode.qualified_name}
-              filePath={targetNode.file_path}
-              onActiveCountChange={setSplitActiveCount}
-              onHasContentChange={setHasSplitContent}
-            />
-
-            <SecurityAuditCard
-              apiUrl={apiUrl}
-              filePath={targetNode.file_path}
-              startLine={targetNode.start_line}
-              endLine={targetNode.end_line}
-              onShowPath={onShowTracePath}
-              onActiveCountChange={setSecurityActiveCount}
-              onHasContentChange={setHasSecurityContent}
-            />
-
-            <QualityAuditCard
-              apiUrl={apiUrl}
-              filePath={targetNode.file_path}
-              symbolName={targetNode.name}
-              startLine={targetNode.start_line}
-              endLine={targetNode.end_line}
-              onActiveCountChange={setQualityActiveCount}
-              onHasContentChange={setHasQualityContent}
-            />
-
-            {!hasAnyAuditContent && (
-              <div
-                style={{
-                  fontSize: "11px",
-                  color: "var(--text-dim)",
-                  padding: "12px",
-                  borderRadius: 8,
-                  background: "rgba(15, 23, 42, 0.55)",
-                  border: "1px solid rgba(255, 255, 255, 0.08)",
-                }}
-              >
-                No active audit findings for this symbol.
-              </div>
-            )}
-          </AccessibleTabPanel>
+              )}
+            </AccessibleTabPanel>
+          )}
         </>
       )}
     </DrawerPanel>

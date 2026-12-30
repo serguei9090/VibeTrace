@@ -706,3 +706,48 @@ def test_security_audit_git_changed_default_vs_all_and_non_git(tmp_path: Path) -
     assert rep_non_code.total_findings == 0
     assert rep_non_code.scope_note is not None
     assert "--all" in rep_non_code.scope_note
+
+
+def test_security_audit_endpoint_readonly_by_default_and_persists_when_requested(tmp_path: Path):
+    from unittest.mock import patch
+
+    from tests.api_test_helpers import AuthenticatedTestClient as TestClient
+    from vibetrace.indexer.db import IndexerDB
+    from vibetrace.indexer.models import Node
+    from vibetrace.server_api import app
+
+    db = IndexerDB(str(tmp_path / "test.db"))
+    vuln_py = tmp_path / "cmd_runner.py"
+    vuln_py.write_text("import os\ndef run(x):\n    os.system(x)\n", encoding="utf-8")
+    db.upsert_node(
+        Node(
+            id="cmd_run",
+            name="run",
+            qualified_name="run",
+            kind="function",
+            file_path="cmd_runner.py",
+            start_line=2,
+            end_line=3,
+        )
+    )
+
+    reports_dir = tmp_path / ".vibetrace" / "reports"
+    with (
+        patch("vibetrace.server_api.db", db),
+        patch("vibetrace.server_api.project_root", tmp_path),
+    ):
+        client = TestClient(app)
+
+        # Default GET is read-only and writes zero files under .vibetrace/reports/
+        resp_readonly = client.get("/api/security/audit", params={"skip_deps": "true"})
+        assert resp_readonly.status_code == 200
+        assert resp_readonly.json()["total_findings"] >= 1
+        assert not reports_dir.exists()
+
+        # Explicit persist_report=true writes markdown report files
+        resp_persist = client.get(
+            "/api/security/audit", params={"skip_deps": "true", "persist_report": "true"}
+        )
+        assert resp_persist.status_code == 200
+        sec_reports = list((reports_dir / "security").glob("*.md"))
+        assert len(sec_reports) >= 1
