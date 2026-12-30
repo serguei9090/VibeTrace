@@ -569,3 +569,290 @@ def test_split_audit_ordering_hashes_and_cache_edge_cases(temp_project: Path):
     assert cache["src/missing.py"] is None
     assert compute_symbol_code_hash("src/caller.py", 10, 2, temp_project, cache) == empty_hash
     assert compute_symbol_code_hash("src/caller.py", 999, 1000, temp_project, cache) == empty_hash
+
+
+def _seed_scoped_split_project(temp_project: Path) -> IndexerDB:
+    """Seeds changed, modified-baseline, risk-baseline, and untouched monolith files."""
+    src_dir = temp_project / "src"
+    (src_dir / "target_a.py").write_text("def target_a():\n    return 1\n", encoding="utf-8")
+    (src_dir / "target_b.py").write_text("def target_b():\n    return 2\n", encoding="utf-8")
+    (src_dir / "changed.py").write_text(
+        "def new_split():\n    target_a()\n    target_b()\n",
+        encoding="utf-8",
+    )
+    (src_dir / "modified_baseline.py").write_text(
+        "def mod_split():\n    # original\n    target_a()\n    target_b()\n",
+        encoding="utf-8",
+    )
+    (src_dir / "risk_baseline.py").write_text(
+        "def risk_split():\n    target_a()\n    target_b()\n",
+        encoding="utf-8",
+    )
+    monolith_body = "def untouched_split():\n    target_a()\n    target_b()\n" + "x = 1\n" * 60
+    (src_dir / "untouched_monolith.py").write_text(monolith_body, encoding="utf-8")
+
+    db = IndexerDB(str(temp_project / ".vibetrace_scoped.db"))
+    with db._get_conn() as conn:
+        for rel in (
+            "src/target_a.py",
+            "src/target_b.py",
+            "src/changed.py",
+            "src/modified_baseline.py",
+            "src/risk_baseline.py",
+            "src/untouched_monolith.py",
+        ):
+            conn.execute(
+                "INSERT INTO indexed_files (file_path, content_hash, updated_at) VALUES (?, ?, ?)",
+                (rel, "h", 1),
+            )
+        conn.execute(
+            """
+            INSERT INTO nodes (id, name, qualified_name, kind, file_path, start_line, end_line)
+            VALUES
+            ('ta', 'target_a', 'target_a', 'function', 'src/target_a.py', 1, 2),
+            ('tb', 'target_b', 'target_b', 'function', 'src/target_b.py', 1, 2),
+            ('n_changed', 'new_split', 'new_split', 'function', 'src/changed.py', 1, 3),
+            ('n_mod', 'mod_split', 'mod_split', 'function', 'src/modified_baseline.py', 1, 4),
+            ('n_risk', 'risk_split', 'risk_split', 'function', 'src/risk_baseline.py', 1, 3),
+            (
+                'n_mono', 'untouched_split', 'untouched_split', 'function',
+                'src/untouched_monolith.py', 1, 3
+            );
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO edges (from_node_id, to_node_id, relation_type, call_line)
+            VALUES
+            ('n_changed', 'ta', 'calls', 2),
+            ('n_changed', 'tb', 'calls', 3),
+            ('n_mod', 'ta', 'calls', 3),
+            ('n_mod', 'tb', 'calls', 4),
+            ('n_risk', 'ta', 'calls', 2),
+            ('n_risk', 'tb', 'calls', 3),
+            ('n_mono', 'ta', 'calls', 2),
+            ('n_mono', 'tb', 'calls', 3);
+            """
+        )
+
+    mod_orig_hash = compute_symbol_code_hash("src/modified_baseline.py", 1, 4, temp_project)
+    risk_hash = compute_symbol_code_hash("src/risk_baseline.py", 1, 3, temp_project)
+    save_split_baseline(
+        temp_project,
+        [
+            {
+                "symbol": "mod_split",
+                "qualified_name": "mod_split",
+                "file_path": "src/modified_baseline.py",
+                "status": "approved",
+                "code_hash": mod_orig_hash,
+                "branches_count": 2,
+                "branches": ["target_a", "target_b"],
+                "rationale": "Previously approved",
+            },
+            {
+                "symbol": "risk_split",
+                "qualified_name": "risk_split",
+                "file_path": "src/risk_baseline.py",
+                "status": "risk",
+                "code_hash": risk_hash,
+                "branches_count": 2,
+                "branches": ["target_a", "target_b"],
+                "rationale": "Flagged as risk",
+            },
+            {
+                "symbol": "<file>",
+                "qualified_name": "<file>",
+                "file_path": "src/untouched_monolith.py",
+                "status": "approved",
+                "code_hash": "",
+                "branches_count": 0,
+                "branches": [],
+                "rationale": "File-level approval should not affect architectural split scope",
+            },
+        ],
+    )
+    # Modify modified_baseline.py on disk so it triggers MODIFIED_CODE
+    (src_dir / "modified_baseline.py").write_text(
+        "def mod_split():\n    # edited after baseline\n    target_a()\n    target_b()\n",
+        encoding="utf-8",
+    )
+    return db
+
+
+def test_scoped_audit_splits_reads_only_targets_skips_oversized_and_detects_baseline_statuses(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Scoped audit_splits reads only target files, skips oversized scans, detects drift/risk."""
+    db = _seed_scoped_split_project(temp_project)
+    src_dir = temp_project / "src"
+
+    read_counts: Counter[Path] = Counter()
+    orig_read_text = Path.read_text
+
+    def counting_read_text(self: Path, *args, **kwargs) -> str:
+        resolved = self.resolve()
+        if resolved.is_relative_to(src_dir.resolve()):
+            read_counts[resolved] += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    def fail_if_oversized_called(*args, **kwargs):
+        raise AssertionError(
+            "scan_oversized_files should not be called when include_oversized=False"
+        )
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+    monkeypatch.setattr(
+        "vibetrace.services.split_audit_service.scan_oversized_files",
+        fail_if_oversized_called,
+    )
+
+    rep = audit_splits(
+        db,
+        temp_project,
+        max_lines=20,
+        margin=5,
+        file_list=[
+            r"src\changed.py",
+            "/src/modified_baseline.py",
+            "src/risk_baseline.py",
+        ],
+        include_oversized=False,
+    )
+
+    assert rep.oversized_files == []
+    statuses = {s.symbol: s.status for s in rep.splits}
+    assert statuses == {
+        "new_split": "NEW_UNAPPROVED",
+        "mod_split": "MODIFIED_CODE",
+        "risk_split": "RISK",
+    }
+    assert set(read_counts.keys()) == {
+        (src_dir / "changed.py").resolve(),
+        (src_dir / "modified_baseline.py").resolve(),
+        (src_dir / "risk_baseline.py").resolve(),
+    }
+    assert (src_dir / "untouched_monolith.py").resolve() not in read_counts
+    assert all(count == 1 for count in read_counts.values())
+
+
+def test_scan_architectural_splits_chunks_large_file_list(temp_project: Path):
+    """Ensure file_list exceeding SQLite chunk size executes chunked IN queries cleanly."""
+    db = _seed_scoped_split_project(temp_project)
+
+    select_queries: list[str] = []
+    orig_get_conn = db._get_conn
+
+    @contextmanager
+    def traced_get_conn():
+        with orig_get_conn() as conn:
+            conn.set_trace_callback(
+                lambda sql: select_queries.append(sql)
+                if sql.lstrip().upper().startswith("SELECT")
+                else None
+            )
+            try:
+                yield conn
+            finally:
+                conn.set_trace_callback(None)
+
+    db._get_conn = traced_get_conn  # type: ignore[method-assign]
+
+    large_file_list = [f"src/nonexistent_{idx:04d}.py" for idx in range(550)]
+    large_file_list.extend(["src/changed.py", "src/risk_baseline.py", "src/changed.py"])
+
+    splits = scan_architectural_splits(db, temp_project, file_list=large_file_list)
+    assert {s.symbol for s in splits} == {"new_split", "risk_split"}
+    assert len(select_queries) == 2
+
+
+def test_unified_review_scopes_split_audit_and_handles_missing_baseline_paths(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """run_unified_review scopes changed-file split audits, skips oversized, and falls back."""
+    from vibetrace.services import review_service
+    from vibetrace.services.split_audit_service import audit_splits as real_audit_splits
+
+    db = _seed_scoped_split_project(temp_project)
+    src_dir = temp_project / "src"
+
+    calls: list[dict[str, object]] = []
+
+    def spy_audit_splits(*args, **kwargs):
+        calls.append(dict(kwargs))
+        return real_audit_splits(*args, **kwargs)
+
+    read_counts: Counter[Path] = Counter()
+    orig_read_text = Path.read_text
+
+    def counting_read_text(self: Path, *args, **kwargs) -> str:
+        resolved = self.resolve()
+        if resolved.is_relative_to(src_dir.resolve()):
+            read_counts[resolved] += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(review_service, "audit_splits", spy_audit_splits)
+    monkeypatch.setattr(
+        review_service,
+        "_detect_git_changed_files",
+        lambda _root: ({"src/changed.py"}, ""),
+    )
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
+    # 1. Changed-file review scopes to changed + non-file baseline paths and disables oversized scan
+    rep_changed = review_service.run_unified_review(db, temp_project, scope="changed")
+    assert len(calls) == 1
+    assert calls[0]["include_oversized"] is False
+    assert calls[0]["file_list"] == [
+        "src/changed.py",
+        "src/modified_baseline.py",
+        "src/risk_baseline.py",
+    ]
+    assert {s.symbol: s.status for s in rep_changed.actionable_splits} == {
+        "new_split": "NEW_UNAPPROVED",
+        "mod_split": "MODIFIED_CODE",
+        "risk_split": "RISK",
+    }
+    assert rep_changed.new_splits_count == 1
+    assert rep_changed.modified_splits_count == 2
+    assert rep_changed.passed is False
+    assert (src_dir / "untouched_monolith.py").resolve() not in read_counts
+
+    # 2. Full-scope review keeps file_list=None and still disables oversized scan
+    calls.clear()
+    rep_full = review_service.run_unified_review(db, temp_project, scope="full")
+    assert len(calls) == 1
+    assert calls[0]["file_list"] is None
+    assert calls[0]["include_oversized"] is False
+    assert {s.symbol for s in rep_full.actionable_splits} == {
+        "new_split",
+        "mod_split",
+        "risk_split",
+        "untouched_split",
+    }
+
+    # 3. Non-file baseline record omitting file_path triggers unscoped fallback
+    save_split_baseline(
+        temp_project,
+        [
+            {
+                "symbol": "risk_split",
+                "qualified_name": "risk_split",
+                "file_path": "",
+                "status": "risk",
+                "code_hash": compute_symbol_code_hash("src/risk_baseline.py", 1, 3, temp_project),
+                "branches_count": 2,
+                "branches": ["target_a", "target_b"],
+                "rationale": "Legacy baseline entry without file_path",
+            }
+        ],
+    )
+    calls.clear()
+    rep_fallback = review_service.run_unified_review(db, temp_project, scope="changed")
+    assert len(calls) == 1
+    assert calls[0]["file_list"] is None
+    assert calls[0]["include_oversized"] is False
+    assert {s.symbol: s.status for s in rep_fallback.actionable_splits} == {
+        "new_split": "NEW_UNAPPROVED",
+        "risk_split": "RISK",
+    }
