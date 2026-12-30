@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vibetrace.fs_utils import iter_project_files
 from vibetrace.indexer.db import IndexerDB
 from vibetrace.security.baseline import SecurityBaselineManager
 from vibetrace.security.lockfile_parser import is_valid_package_name, is_valid_version
@@ -97,22 +98,23 @@ def check_package_reachability(
         except Exception:
             pass
 
-    # 2. Check AST imports across source files in workspace
-    py_files = [
-        p
-        for p in project_root.rglob("*.py")
-        if not any(
-            part in p.parts
-            for part in (
-                ".venv",
-                "node_modules",
-                "tests",
-                "scratch",
-                ".pytest_cache",
-                ".ruff_cache",
-            )
-        )
-    ]
+    # 2. Check AST imports across source files in workspace (single pruned walk)
+    common_skip_dirs = frozenset({".git", ".venv", "node_modules", "target", "tests"})
+    py_extra_excludes = frozenset({"scratch", ".pytest_cache", ".ruff_cache"})
+    ts_extra_excludes = frozenset({"dist", "build", "e2e"})
+
+    py_files: list[Path] = []
+    ts_files: list[Path] = []
+    for path, rel_str in iter_project_files(project_root, skip_dirs=common_skip_dirs):
+        name = path.name
+        if name.endswith(".py"):
+            dir_parts = rel_str.split("/")[:-1]
+            if not any(part in py_extra_excludes for part in dir_parts):
+                py_files.append(path)
+        elif name.endswith(".ts"):
+            dir_parts = rel_str.split("/")[:-1]
+            if not any(part in ts_extra_excludes for part in dir_parts):
+                ts_files.append(path)
 
     escaped_name = re.escape(normalized_name)
     import_pattern = re.compile(rf"^\s*(?:import\s+{escaped_name}\b|from\s+{escaped_name}\b)")
@@ -147,13 +149,6 @@ def check_package_reachability(
             continue
 
     # Also check TS/JS files if in npm ecosystem
-    ts_files = [
-        p
-        for p in project_root.rglob("*.ts")
-        if not any(
-            part in p.parts for part in (".venv", "node_modules", "dist", "build", "e2e", "tests")
-        )
-    ]
     for ts_file in ts_files:
         try:
             text = ts_file.read_text(encoding="utf-8", errors="ignore")

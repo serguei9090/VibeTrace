@@ -6,6 +6,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from vibetrace.fs_utils import iter_project_files
 from vibetrace.security.models import FindingCategory, SecurityFinding, Severity
 from vibetrace.security.path_utils import resolve_confined_path
 
@@ -112,15 +113,15 @@ class IacScanner:
         if file_filter:
             return [file_filter.replace("\\", "/")]
         found: list[str] = []
-        skip_dirs = {".git", "node_modules", ".venv", "venv", "target", "dist", "build", ".next"}
-        for path in project_root.rglob("*"):
-            if not path.is_file():
-                continue
-            rel_parts = path.relative_to(project_root).parts
-            if any(p in skip_dirs for p in rel_parts[:-1]):
-                continue
+        skip_dirs = frozenset(
+            {".git", "node_modules", ".venv", "venv", "target", "dist", "build", ".next"}
+        )
+        for path, rel_str in iter_project_files(
+            project_root,
+            skip_dirs=skip_dirs,
+            allowed_hidden_dirs=frozenset({".github"}),
+        ):
             fname = path.name.lower()
-            rel_str = str(path.relative_to(project_root)).replace("\\", "/")
             if (
                 fname == "dockerfile"
                 or fname.startswith(("dockerfile.", "docker-compose"))

@@ -15,6 +15,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from vibetrace.fs_utils import iter_project_files
+
 
 def normalize_package_name(name: str, ecosystem: str = "PyPI") -> str:
     """Normalize package names according to ecosystem conventions."""
@@ -271,6 +273,9 @@ class DependencyGraph:
         return "\n".join(lines)
 
 
+_DEP_GRAPH_SKIP_DIRS: frozenset[str] = frozenset({".venv", "node_modules", "target", ".git"})
+
+
 class DependencyGraphBuilder:
     """Builds a unified DependencyGraph across project lockfiles and manifests."""
 
@@ -280,27 +285,38 @@ class DependencyGraphBuilder:
         graph = DependencyGraph()
         direct_map = cls._extract_direct_dependencies(project_root)
 
+        uv_paths: list[Path] = []
+        poetry_paths: list[Path] = []
+        npm_paths: list[Path] = []
+        bun_paths: list[Path] = []
+        cargo_paths: list[Path] = []
+
+        for file_path, _ in iter_project_files(project_root, skip_dirs=_DEP_GRAPH_SKIP_DIRS):
+            name = file_path.name
+            if name == "uv.lock":
+                uv_paths.append(file_path)
+            elif name == "poetry.lock":
+                poetry_paths.append(file_path)
+            elif name == "package-lock.json":
+                npm_paths.append(file_path)
+            elif name == "bun.lock":
+                bun_paths.append(file_path)
+            elif name == "Cargo.lock":
+                cargo_paths.append(file_path)
+
         # Parse PyPI lockfiles
-        for uv_path in (*project_root.rglob("uv.lock"), *project_root.rglob("poetry.lock")):
-            if cls._should_skip(uv_path):
-                continue
+        for uv_path in (*uv_paths, *poetry_paths):
             cls._parse_uv_or_poetry_lock(uv_path, project_root, graph)
 
         # Parse npm lockfiles
-        for npm_path in project_root.rglob("package-lock.json"):
-            if cls._should_skip(npm_path):
-                continue
+        for npm_path in npm_paths:
             cls._parse_package_lock(npm_path, project_root, graph)
 
-        for bun_path in project_root.rglob("bun.lock"):
-            if cls._should_skip(bun_path):
-                continue
+        for bun_path in bun_paths:
             cls._parse_bun_lock(bun_path, project_root, graph)
 
         # Parse Cargo lockfiles
-        for cargo_path in project_root.rglob("Cargo.lock"):
-            if cls._should_skip(cargo_path):
-                continue
+        for cargo_path in cargo_paths:
             cls._parse_cargo_lock(cargo_path, project_root, graph)
 
         # Apply direct roots
