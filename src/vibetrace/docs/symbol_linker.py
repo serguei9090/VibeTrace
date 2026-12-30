@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from vibetrace.constants import IGNORED_DIRS as _IGNORED_DIRS
 from vibetrace.docs.chunker import chunk_markdown
+from vibetrace.fs_utils import iter_project_files
 from vibetrace.indexer.db import IndexerDB
 
 logger = logging.getLogger(__name__)
@@ -413,25 +414,25 @@ class SymbolDocLinker:
     def find_markdown_files(cls, project_root: Path) -> list[Path]:
         """Collects all relevant Markdown files in the project."""
         md_files: list[Path] = []
-        for p in project_root.rglob("*.md"):
-            try:
-                rel = p.relative_to(project_root)
-            except ValueError:
-                rel = p
-            # Exclude ignored directories relative to project root
-            if any(part in _IGNORED_DIRS for part in rel.parts[:-1]):
+        for p, rel_str in iter_project_files(
+            project_root,
+            skip_dirs=_IGNORED_DIRS,
+            allowed_hidden_dirs=frozenset({".agents"}),
+        ):
+            if not p.name.endswith(".md"):
                 continue
+            rel_parts = rel_str.split("/")
             # Root-level markdown files must be primary docs, not scratch or changelogs
-            if len(rel.parts) == 1 and rel.name.lower() in _IGNORED_ROOT_FILES:
+            if len(rel_parts) == 1 and p.name.lower() in _IGNORED_ROOT_FILES:
                 continue
             # Exclude IDE subagent plugins and external skill vendor trees
-            if ".agents" in rel.parts and "vibetrace-navigator" not in rel.parts:
+            if ".agents" in rel_parts and "vibetrace-navigator" not in rel_parts:
                 continue
             # Exclude historical scratch review dumps in docs/
             if (
-                rel.parts[0] == "docs"
-                and len(rel.parts) == 2
-                and rel.name.lower()
+                rel_parts[0] == "docs"
+                and len(rel_parts) == 2
+                and p.name.lower()
                 in {
                     "aicode_review_coverage.md",
                     "aicode_review-coverage.md",

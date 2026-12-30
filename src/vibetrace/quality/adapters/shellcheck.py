@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from vibetrace.fs_utils import DEFAULT_WALK_SKIP_DIRS, iter_project_files
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     cached_tool_probe,
@@ -112,9 +113,9 @@ class ShellCheckAdapter(LinterSubEngine):
         else:
             # Audit all shell files
             matches = [
-                str(p.relative_to(project_root))
-                for p in project_root.rglob("*")
-                if p.suffix.lower() in SUPPORTED_EXTENSIONS and p.is_file()
+                rel_str
+                for p, rel_str in iter_project_files(project_root, skip_dirs=DEFAULT_WALK_SKIP_DIRS)
+                if p.suffix.lower() in SUPPORTED_EXTENSIONS
             ]
             if not matches:
                 return []

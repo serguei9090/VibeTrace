@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from vibetrace.fs_utils import DEFAULT_WALK_SKIP_DIRS, iter_project_files
 from vibetrace.quality.adapters.base import (
     LinterSubEngine,
     cached_tool_probe,
@@ -167,7 +168,10 @@ class GolangLintAdapter(LinterSubEngine):
             return False
         if self._find_go_mod(project_root) is not None:
             return True
-        return any(project_root.rglob("*.go"))
+        return any(
+            p.suffix.lower() == ".go"
+            for p, _ in iter_project_files(project_root, skip_dirs=DEFAULT_WALK_SKIP_DIRS)
+        )
 
     def _map_issue_to_finding(
         self,
