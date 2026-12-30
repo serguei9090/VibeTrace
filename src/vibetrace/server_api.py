@@ -612,76 +612,79 @@ def get_node_neighbors(
     Return immediate 1-hop caller and/or callee neighbors for a node.
     Used for instant, lightweight progressive drill-down in the Map Room.
     """
-    node = db.get_node(node_id)
-    if not node:
-        raise HTTPException(status_code=404, detail=f"Node '{node_id}' not found")
+    with db.connection_scope():
+        node = db.get_node(node_id)
+        if not node:
+            raise HTTPException(status_code=404, detail=f"Node '{node_id}' not found")
 
-    rel_types = None if all_relations else ("calls", "routes", "inherits", "implements", "imports")
-    callers = []
-    callees = []
+        rel_types = (
+            None if all_relations else ("calls", "routes", "inherits", "implements", "imports")
+        )
+        callers = []
+        callees = []
 
-    if direction in ("up", "both"):
-        callers = db.get_neighbors(node_id, "up", relation_types=rel_types)
-    if direction in ("down", "both"):
-        callees = db.get_neighbors(node_id, "down", relation_types=rel_types)
+        if direction in ("up", "both"):
+            callers = db.get_neighbors(node_id, "up", relation_types=rel_types)
+        if direction in ("down", "both"):
+            callees = db.get_neighbors(node_id, "down", relation_types=rel_types)
 
-    # Collect unique neighbor nodes and edges
-    neighbor_nodes = []
-    edges = []
-    seen_nodes = set()
+        # Collect unique neighbor nodes and edges
+        neighbor_nodes = []
+        edges = []
+        seen_nodes = set()
 
-    for c in callers:
-        nid = c["neighbor_id"]
-        if nid not in seen_nodes:
-            seen_nodes.add(nid)
-            neighbor_nodes.append(
+        for c in callers:
+            nid = c["neighbor_id"]
+            if nid not in seen_nodes:
+                seen_nodes.add(nid)
+                neighbor_nodes.append(
+                    {
+                        "id": nid,
+                        "name": c["name"],
+                        "qualified_name": c["qualified_name"],
+                        "kind": c["kind"],
+                        "file_path": c["file_path"],
+                        "start_line": c["start_line"],
+                        "end_line": c["end_line"],
+                        "signature": c["signature"],
+                    }
+                )
+            edges.append(
                 {
-                    "id": nid,
-                    "name": c["name"],
-                    "qualified_name": c["qualified_name"],
-                    "kind": c["kind"],
-                    "file_path": c["file_path"],
-                    "start_line": c["start_line"],
-                    "end_line": c["end_line"],
-                    "signature": c["signature"],
+                    "from_node_id": nid,
+                    "to_node_id": node_id,
+                    "relation_type": c["relation_type"],
+                    "call_line": c["call_line"],
                 }
             )
-        edges.append(
-            {
-                "from_node_id": nid,
-                "to_node_id": node_id,
-                "relation_type": c["relation_type"],
-                "call_line": c["call_line"],
-            }
-        )
 
-    for c in callees:
-        nid = c["neighbor_id"]
-        if nid not in seen_nodes:
-            seen_nodes.add(nid)
-            neighbor_nodes.append(
+        for c in callees:
+            nid = c["neighbor_id"]
+            if nid not in seen_nodes:
+                seen_nodes.add(nid)
+                neighbor_nodes.append(
+                    {
+                        "id": nid,
+                        "name": c["name"],
+                        "qualified_name": c["qualified_name"],
+                        "kind": c["kind"],
+                        "file_path": c["file_path"],
+                        "start_line": c["start_line"],
+                        "end_line": c["end_line"],
+                        "signature": c["signature"],
+                    }
+                )
+            edges.append(
                 {
-                    "id": nid,
-                    "name": c["name"],
-                    "qualified_name": c["qualified_name"],
-                    "kind": c["kind"],
-                    "file_path": c["file_path"],
-                    "start_line": c["start_line"],
-                    "end_line": c["end_line"],
-                    "signature": c["signature"],
+                    "from_node_id": node_id,
+                    "to_node_id": nid,
+                    "relation_type": c["relation_type"],
+                    "call_line": c["call_line"],
                 }
             )
-        edges.append(
-            {
-                "from_node_id": node_id,
-                "to_node_id": nid,
-                "relation_type": c["relation_type"],
-                "call_line": c["call_line"],
-            }
-        )
 
-    all_ids = [node_id, *(n["id"] for n in neighbor_nodes)]
-    counts = db.get_node_neighbor_counts(all_ids)
+        all_ids = [node_id, *(n["id"] for n in neighbor_nodes)]
+        counts = db.get_node_neighbor_counts(all_ids)
     center_counts = counts.get(node_id, {})
     center_node = {
         **node,
@@ -1003,33 +1006,34 @@ def search_nodes_endpoint(
         except Exception:
             doc_payload = []
 
-    if hybrid:
-        from vibetrace.indexer.embeddings import EmbeddingEngine
-        from vibetrace.services.hybrid_search import hybrid_search
+    with db.connection_scope():
+        if hybrid:
+            from vibetrace.indexer.embeddings import EmbeddingEngine
+            from vibetrace.services.hybrid_search import hybrid_search
 
-        engine = EmbeddingEngine(project_root=Path(project_root))
-        results = hybrid_search(
-            db,
-            q,
-            limit=limit,
-            offset=offset,
-            embedding_engine=engine,
-        )
+            engine = EmbeddingEngine(project_root=Path(project_root))
+            results = hybrid_search(
+                db,
+                q,
+                limit=limit,
+                offset=offset,
+                embedding_engine=engine,
+            )
+            if kind:
+                results = [r for r in results if r.kind == kind]
+            code_data = [r.model_dump() for r in results]
+            if with_docs:
+                return {"code": code_data, "docs": doc_payload}
+            return code_data
+
+        fetch_limit = (limit + offset) if not kind else max((limit + offset) * 5, 50)
+        ast_results = db.search_ast_exact_or_prefix(q, limit=fetch_limit)
         if kind:
-            results = [r for r in results if r.kind == kind]
-        code_data = [r.model_dump() for r in results]
-        if with_docs:
-            return {"code": code_data, "docs": doc_payload}
-        return code_data
+            ast_results = [r for r in ast_results if r.get("kind") == kind]
 
-    fetch_limit = (limit + offset) if not kind else max((limit + offset) * 5, 50)
-    ast_results = db.search_ast_exact_or_prefix(q, limit=fetch_limit)
-    if kind:
-        ast_results = [r for r in ast_results if r.get("kind") == kind]
-
-    fts_results = db.search_lexical(q, limit=fetch_limit)
-    if kind:
-        fts_results = [r for r in fts_results if r.get("kind") == kind]
+        fts_results = db.search_lexical(q, limit=fetch_limit)
+        if kind:
+            fts_results = [r for r in fts_results if r.get("kind") == kind]
 
     seen_ids: set[str] = set()
     combined: list[dict[str, Any]] = []
@@ -1065,9 +1069,10 @@ async def post_agent_focus(payload: AgentFocusPayload):
 def get_impact_endpoint(file_path: str = Query(..., min_length=1)):
     """Compute 3-level blast radius impact analysis for a file."""
     norm_path = normalize_path(file_path, Path(project_root))
-    if db.get_file_hash(norm_path) is None and not db.get_nodes_in_file(norm_path):
-        raise HTTPException(status_code=404, detail=f"File not indexed: '{file_path}'")
-    total_impact, impacts_by_level = compute_impact_analysis(db, norm_path)
+    with db.connection_scope():
+        if db.get_file_hash(norm_path) is None and not db.get_nodes_in_file(norm_path):
+            raise HTTPException(status_code=404, detail=f"File not indexed: '{file_path}'")
+        total_impact, impacts_by_level = compute_impact_analysis(db, norm_path)
     return {
         "file_path": norm_path,
         "total_impact": total_impact,
@@ -1175,9 +1180,10 @@ def get_dependencies_endpoint(
 ):
     """Categorize file dependencies into internal, third-party, and standard library."""
     norm_path = normalize_path(file_path, Path(project_root))
-    if db.get_file_hash(norm_path) is None and not db.get_nodes_in_file(norm_path):
-        raise HTTPException(status_code=404, detail=f"File not indexed: '{file_path}'")
-    analysis = analyze_file_dependencies(db, norm_path)
+    with db.connection_scope():
+        if db.get_file_hash(norm_path) is None and not db.get_nodes_in_file(norm_path):
+            raise HTTPException(status_code=404, detail=f"File not indexed: '{file_path}'")
+        analysis = analyze_file_dependencies(db, norm_path)
     counts = {
         "internal": len(analysis["internal"]),
         "third_party": len(analysis["third_party"]),
@@ -1211,21 +1217,22 @@ def get_summary_endpoint(
     budget: int | None = Query(default=None, ge=50, le=32000),
 ):
     """Get structural outline of a file or a token-budgeted repo map."""
-    if budget is not None:
-        from vibetrace.services.repo_map_service import RepoMapService
+    with db.connection_scope():
+        if budget is not None:
+            from vibetrace.services.repo_map_service import RepoMapService
 
-        res = RepoMapService.generate_budgeted_repo_map(
-            db, scope_path=file_path, budget_tokens=budget, project_root=Path(project_root)
-        )
-        return {
-            "scope": file_path,
-            **res,
-        }
+            res = RepoMapService.generate_budgeted_repo_map(
+                db, scope_path=file_path, budget_tokens=budget, project_root=Path(project_root)
+            )
+            return {
+                "scope": file_path,
+                **res,
+            }
 
-    norm_path = normalize_path(file_path, Path(project_root))
-    if db.get_file_hash(norm_path) is None and not db.get_nodes_in_file(norm_path):
-        raise HTTPException(status_code=404, detail=f"File not indexed: '{file_path}'")
-    total, rows = db.get_file_structure(norm_path, limit, offset)
+        norm_path = normalize_path(file_path, Path(project_root))
+        if db.get_file_hash(norm_path) is None and not db.get_nodes_in_file(norm_path):
+            raise HTTPException(status_code=404, detail=f"File not indexed: '{file_path}'")
+        total, rows = db.get_file_structure(norm_path, limit, offset)
     return {
         "file_path": norm_path,
         "total": total,

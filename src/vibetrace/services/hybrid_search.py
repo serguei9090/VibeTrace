@@ -72,44 +72,45 @@ def hybrid_search(
         if source_tag not in src_list:
             src_list.append(source_tag)
 
-    # Stream 1: Exact / Prefix / Substring AST symbol & signature match
-    ast_hits = db.search_ast_exact_or_prefix(clean_query, limit=pool_limit)
-    for idx, row in enumerate(ast_hits, start=1):
-        nid = row["id"]
-        node_cache[nid] = row
-        _accumulate(nid, idx, weight_ast, "ast")
+    with db.connection_scope():
+        # Stream 1: Exact / Prefix / Substring AST symbol & signature match
+        ast_hits = db.search_ast_exact_or_prefix(clean_query, limit=pool_limit)
+        for idx, row in enumerate(ast_hits, start=1):
+            nid = row["id"]
+            node_cache[nid] = row
+            _accumulate(nid, idx, weight_ast, "ast")
 
-    # Stream 2: SQLite FTS5 BM25 lexical search
-    fts_hits = db.search_lexical(clean_query, limit=pool_limit)
-    for idx, row in enumerate(fts_hits, start=1):
-        nid = row["id"]
-        node_cache.setdefault(nid, row)
-        _accumulate(nid, idx, weight_fts5, "fts5")
+        # Stream 2: SQLite FTS5 BM25 lexical search
+        fts_hits = db.search_lexical(clean_query, limit=pool_limit)
+        for idx, row in enumerate(fts_hits, start=1):
+            nid = row["id"]
+            node_cache.setdefault(nid, row)
+            _accumulate(nid, idx, weight_fts5, "fts5")
 
-    # Stream 3: Local EmbeddingGemma 2 semantic cosine search (optional / graceful fallback)
-    if embedding_engine is not None:
-        engine = embedding_engine
-    else:
-        candidate_root = None
-        if hasattr(db, "db_path") and db.db_path and db.db_path != ":memory:":
-            p = Path(db.db_path).resolve()
-            if p.parent.name in (".vibetrace", "vibetrace_context"):
-                candidate_root = p.parent.parent
-            else:
-                candidate_root = p.parent
-        engine = EmbeddingEngine(project_root=candidate_root)
-    try:
-        semantic_hits = engine.search_semantic(db, clean_query, limit=pool_limit)
-    except Exception:
-        semantic_hits = []
-    if semantic_hits:
-        missing_ids = [nid for nid, _ in semantic_hits if nid not in node_cache]
-        if missing_ids:
-            node_cache.update(db.get_nodes_by_ids(missing_ids))
+        # Stream 3: Local EmbeddingGemma 2 semantic cosine search (optional / graceful fallback)
+        if embedding_engine is not None:
+            engine = embedding_engine
+        else:
+            candidate_root = None
+            if hasattr(db, "db_path") and db.db_path and db.db_path != ":memory:":
+                p = Path(db.db_path).resolve()
+                if p.parent.name in (".vibetrace", "vibetrace_context"):
+                    candidate_root = p.parent.parent
+                else:
+                    candidate_root = p.parent
+            engine = EmbeddingEngine(project_root=candidate_root)
+        try:
+            semantic_hits = engine.search_semantic(db, clean_query, limit=pool_limit)
+        except Exception:
+            semantic_hits = []
+        if semantic_hits:
+            missing_ids = [nid for nid, _ in semantic_hits if nid not in node_cache]
+            if missing_ids:
+                node_cache.update(db.get_nodes_by_ids(missing_ids))
 
-        for idx, (nid, _sim) in enumerate(semantic_hits, start=1):
-            if nid in node_cache:
-                _accumulate(nid, idx, weight_semantic, "semantic")
+            for idx, (nid, _sim) in enumerate(semantic_hits, start=1):
+                if nid in node_cache:
+                    _accumulate(nid, idx, weight_semantic, "semantic")
 
     # Stream 4: Graph Centrality boost for candidate pool
     centrality_candidates = [

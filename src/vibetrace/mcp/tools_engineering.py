@@ -139,18 +139,19 @@ def vibetrace_patch_dependency(params: PatchDependencyInput) -> str:
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
         try:
-            report_sec = SecurityService.audit_project(
-                db=db,
-                project_root=root,
-                check_dependencies=True,
-                scan_all=True,
-            )
-            plan = DependencyAutoPatcher.build_patch_plan(
-                project_root=root,
-                findings=report_sec.findings,
-                db=db,
-                package_filter=params.package_name,
-            )
+            with db.connection_scope():
+                report_sec = SecurityService.audit_project(
+                    db=db,
+                    project_root=root,
+                    check_dependencies=True,
+                    scan_all=True,
+                )
+                plan = DependencyAutoPatcher.build_patch_plan(
+                    project_root=root,
+                    findings=report_sec.findings,
+                    db=db,
+                    package_filter=params.package_name,
+                )
         finally:
             db.close()
 
@@ -198,11 +199,12 @@ def vibetrace_check_docs_drift(params: CheckDocsDriftInput) -> str:
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
         try:
-            synced_count = 0
-            if params.sync:
-                synced_count = SymbolDocLinker.sync_links(root, db)
+            with db.connection_scope():
+                synced_count = 0
+                if params.sync:
+                    synced_count = SymbolDocLinker.sync_links(root, db)
 
-            report = SymbolDocLinker.audit_doc_links(root, db)
+                report = SymbolDocLinker.audit_doc_links(root, db)
         finally:
             db.close()
         if params.response_format == ResponseFormat.JSON:
@@ -239,13 +241,14 @@ def vibetrace_diagnose_symbol(params: DiagnoseSymbolInput) -> str:
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
         try:
-            report = DiagnoseService.diagnose_symbol(
-                db=db,
-                project_root=root,
-                symbol_name=params.symbol_name,
-                max_depth=params.max_depth,
-                include_code=params.include_code,
-            )
+            with db.connection_scope():
+                report = DiagnoseService.diagnose_symbol(
+                    db=db,
+                    project_root=root,
+                    symbol_name=params.symbol_name,
+                    max_depth=params.max_depth,
+                    include_code=params.include_code,
+                )
         finally:
             db.close()
 
@@ -268,19 +271,20 @@ def vibetrace_dead_code(params: DeadCodeInput) -> str:
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
         try:
-            cfg = load_config(root)
-            exclude_exp = (
-                cfg.deadcode.exclude_exported
-                if params.exclude_exported is None
-                else params.exclude_exported
-            )
-            results = find_dead_symbols(
-                db=db,
-                limit=params.limit,
-                include_tests=params.include_tests,
-                ignore_symbols=cfg.deadcode.ignore_symbols,
-                exclude_exported=bool(exclude_exp),
-            )
+            with db.connection_scope():
+                cfg = load_config(root)
+                exclude_exp = (
+                    cfg.deadcode.exclude_exported
+                    if params.exclude_exported is None
+                    else params.exclude_exported
+                )
+                results = find_dead_symbols(
+                    db=db,
+                    limit=params.limit,
+                    include_tests=params.include_tests,
+                    ignore_symbols=cfg.deadcode.ignore_symbols,
+                    exclude_exported=bool(exclude_exp),
+                )
         finally:
             db.close()
         if params.response_format == ResponseFormat.JSON:
@@ -307,13 +311,14 @@ def vibetrace_audit_pr_taint(params: AuditPRTaintInput) -> str:
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
         try:
-            report = PRTaintBot.analyze_pr_diff(
-                project_root=root,
-                db=db,
-                base_ref=params.base_ref,
-                staged=params.staged,
-                pr_number=params.pr_number,
-            )
+            with db.connection_scope():
+                report = PRTaintBot.analyze_pr_diff(
+                    project_root=root,
+                    db=db,
+                    base_ref=params.base_ref,
+                    staged=params.staged,
+                    pr_number=params.pr_number,
+                )
         finally:
             db.close()
         if params.apply and report.comments:
@@ -348,7 +353,8 @@ def vibetrace_architecture_report(params: ArchitectureReportInput) -> str:
             return INDEX_NOT_FOUND_MSG
         db = IndexerDB(db_path)
         try:
-            report = generate_architecture_report(db, root=root, top_n=params.top_n)
+            with db.connection_scope():
+                report = generate_architecture_report(db, root=root, top_n=params.top_n)
         finally:
             db.close()
 

@@ -1,13 +1,14 @@
 import json
 import logging
 import math
+import os
 import sqlite3
 import threading
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from vibetrace.indexer.db_graph_queries import (
     _GRAPH_NODE_COLUMNS_NO_DOCSTRING,
@@ -228,6 +229,32 @@ def _is_external_content_trigram_fts(sql: str | None) -> bool:
 
 class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
     FTS_BULK_REBUILD_THRESHOLD: int = _FTS_BULK_REBUILD_THRESHOLD
+    _INITIALIZED_DBS: ClassVar[set[tuple[str, int, int]]] = set()
+    _INITIALIZED_DBS_LOCK: ClassVar[threading.Lock] = threading.Lock()
+
+    @staticmethod
+    def _get_db_file_identity(db_path: str | Path) -> tuple[str, int, int] | None:
+        """Return (resolved_path, st_dev, st_ino) for an existing non-empty DB file, or None."""
+        try:
+            resolved = str(Path(db_path).resolve())
+            st = os.stat(resolved)
+        except OSError:
+            return None
+        if st.st_size == 0:
+            return None
+        return (resolved, st.st_dev, st.st_ino)
+
+    @classmethod
+    def invalidate_init_cache(cls, db_path: str | Path | None = None) -> None:
+        """Invalidate cached schema-initialization entries for one DB path or all paths."""
+        with cls._INITIALIZED_DBS_LOCK:
+            if db_path is None:
+                cls._INITIALIZED_DBS.clear()
+                return
+            resolved = str(Path(db_path).resolve())
+            cls._INITIALIZED_DBS.difference_update(
+                {entry for entry in cls._INITIALIZED_DBS if entry[0] == resolved}
+            )
 
     def __init__(self, db_path: str | Path | None = None, vector_store: Any | None = None):
         if db_path is None:
@@ -259,7 +286,21 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
             self._mem_conn.row_factory = sqlite3.Row
 
         self.vector_store = vector_store
-        self._init_db()
+        if self._is_memory:
+            self._init_db()
+        else:
+            db_identity = self._get_db_file_identity(self.db_path)
+            needs_init = True
+            if db_identity is not None:
+                with self._INITIALIZED_DBS_LOCK:
+                    if db_identity in self._INITIALIZED_DBS:
+                        needs_init = False
+            if needs_init:
+                self._init_db()
+                post_identity = self._get_db_file_identity(self.db_path)
+                if post_identity is not None:
+                    with self._INITIALIZED_DBS_LOCK:
+                        self._INITIALIZED_DBS.add(post_identity)
 
     def _resolve_vector_store(self) -> None:
         if getattr(self, "vector_store", None) is not None:
@@ -351,81 +392,84 @@ class IndexerDB(DBGraphQueriesMixin, DBQueriesMixin):
         if not schema_path.exists():
             raise FileNotFoundError(f"Schema file not found at {schema_path}")
 
-        with self._get_conn() as conn:
-            if not self._is_memory:
-                conn.execute("PRAGMA journal_mode = WAL")
-            # Check if existing tables need column migrations before creating indexes
-            try:
-                cursor = conn.execute("PRAGMA table_info(nodes)")
-                cols = {row["name"] for row in cursor.fetchall()}
-                if cols and "qualified_name" not in cols:
-                    conn.execute("ALTER TABLE nodes ADD COLUMN qualified_name TEXT")
+        with self.connection_scope():
+            with self._get_conn() as conn:
+                if not self._is_memory:
+                    conn.execute("PRAGMA journal_mode = WAL")
+                # Check if existing tables need column migrations before creating indexes
+                try:
+                    cursor = conn.execute("PRAGMA table_info(nodes)")
+                    cols = {row["name"] for row in cursor.fetchall()}
+                    if cols and "qualified_name" not in cols:
+                        conn.execute("ALTER TABLE nodes ADD COLUMN qualified_name TEXT")
+                        conn.execute(
+                            "UPDATE nodes SET qualified_name = name WHERE qualified_name IS NULL"
+                        )
+                    if cols and "parent_id" not in cols:
+                        conn.execute("ALTER TABLE nodes ADD COLUMN parent_id TEXT")
+                    if cols and "centrality" not in cols:
+                        conn.execute("ALTER TABLE nodes ADD COLUMN centrality REAL DEFAULT 0.0")
+                except Exception as e:
+                    logger.warning("Error running migration on nodes table: %s", e)
+
+                try:
+                    cursor = conn.execute("PRAGMA table_info(edges)")
+                    edge_cols = {row["name"] for row in cursor.fetchall()}
+                    if edge_cols and "call_line" not in edge_cols:
+                        conn.execute("ALTER TABLE edges ADD COLUMN call_line INTEGER")
+                    if edge_cols and "confidence" not in edge_cols:
+                        conn.execute("ALTER TABLE edges ADD COLUMN confidence TEXT DEFAULT 'exact'")
+                        conn.execute(
+                            "UPDATE edges SET confidence = 'inferred' "
+                            "WHERE to_node_id IN "
+                            "(SELECT id FROM nodes WHERE file_path = 'external')"
+                        )
+                except Exception as e:
+                    logger.warning("Error running migration on edges table: %s", e)
+
+                has_nodes_table = (
                     conn.execute(
-                        "UPDATE nodes SET qualified_name = name WHERE qualified_name IS NULL"
-                    )
-                if cols and "parent_id" not in cols:
-                    conn.execute("ALTER TABLE nodes ADD COLUMN parent_id TEXT")
-                if cols and "centrality" not in cols:
-                    conn.execute("ALTER TABLE nodes ADD COLUMN centrality REAL DEFAULT 0.0")
-            except Exception as e:
-                logger.warning("Error running migration on nodes table: %s", e)
-
-            try:
-                cursor = conn.execute("PRAGMA table_info(edges)")
-                edge_cols = {row["name"] for row in cursor.fetchall()}
-                if edge_cols and "call_line" not in edge_cols:
-                    conn.execute("ALTER TABLE edges ADD COLUMN call_line INTEGER")
-                if edge_cols and "confidence" not in edge_cols:
-                    conn.execute("ALTER TABLE edges ADD COLUMN confidence TEXT DEFAULT 'exact'")
-                    conn.execute(
-                        "UPDATE edges SET confidence = 'inferred' "
-                        "WHERE to_node_id IN (SELECT id FROM nodes WHERE file_path = 'external')"
-                    )
-            except Exception as e:
-                logger.warning("Error running migration on edges table: %s", e)
-
-            has_nodes_table = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nodes'"
-                ).fetchone()
-                is not None
-            )
-            fts_row = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes_fts'"
-            ).fetchone()
-            needs_fts_migration = fts_row is not None and not _is_external_content_fts(
-                fts_row["sql"]
-            )
-            trigram_row = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes_ast_trigram'"
-            ).fetchone()
-            needs_trigram_migration = has_nodes_table and (
-                trigram_row is None or not _is_external_content_trigram_fts(trigram_row["sql"])
-            )
-            if conn.in_transaction:
-                conn.commit()
-
-        if needs_fts_migration:
-            self._migrate_nodes_fts()
-        if needs_trigram_migration:
-            self._migrate_nodes_ast_trigram()
-
-        with self._get_conn() as conn:
-            with open(schema_path, encoding="utf-8") as f:
-                conn.executescript(f.read())
-
-            try:
-                conn.execute("DROP INDEX IF EXISTS idx_edges_from")
-            except Exception as e:
-                logger.warning("Error dropping redundant idx_edges_from index: %s", e)
-
-            try:
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_nodes_centrality_kind "
-                    "ON nodes(centrality DESC, kind)"
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nodes'"
+                    ).fetchone()
+                    is not None
                 )
-            except Exception as e:
-                logger.warning("Error creating centrality index on nodes table: %s", e)
+                fts_row = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes_fts'"
+                ).fetchone()
+                needs_fts_migration = fts_row is not None and not _is_external_content_fts(
+                    fts_row["sql"]
+                )
+                trigram_row = conn.execute(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'nodes_ast_trigram'"
+                ).fetchone()
+                needs_trigram_migration = has_nodes_table and (
+                    trigram_row is None or not _is_external_content_trigram_fts(trigram_row["sql"])
+                )
+                if conn.in_transaction:
+                    conn.commit()
+
+            if needs_fts_migration:
+                self._migrate_nodes_fts()
+            if needs_trigram_migration:
+                self._migrate_nodes_ast_trigram()
+
+            with self._get_conn() as conn:
+                with open(schema_path, encoding="utf-8") as f:
+                    conn.executescript(f.read())
+
+                try:
+                    conn.execute("DROP INDEX IF EXISTS idx_edges_from")
+                except Exception as e:
+                    logger.warning("Error dropping redundant idx_edges_from index: %s", e)
+
+                try:
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_nodes_centrality_kind "
+                        "ON nodes(centrality DESC, kind)"
+                    )
+                except Exception as e:
+                    logger.warning("Error creating centrality index on nodes table: %s", e)
 
     def _migrate_nodes_fts(self) -> None:
         """Atomically migrate legacy nodes_fts table to external-content FTS5 with triggers."""
