@@ -25,10 +25,48 @@ class DocDB:
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
         self._init_schema()
 
     @contextlib.contextmanager
+    def connection_scope(self) -> Generator[sqlite3.Connection, None, None]:
+        """Bind one SQLite connection to the current thread for the scope duration (reentrant)."""
+        local = getattr(self, "_local", None)
+        if local is None:
+            local = threading.local()
+            self._local = local
+
+        existing: sqlite3.Connection | None = getattr(local, "scoped_conn", None)
+        if existing is not None:
+            yield existing
+            return
+
+        conn = sqlite3.connect(
+            str(self.db_path),
+            timeout=30.0,
+            check_same_thread=False,
+            isolation_level=None,
+        )
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            local.scoped_conn = conn
+            yield conn
+        finally:
+            local.scoped_conn = None
+            conn.close()
+
+    @contextlib.contextmanager
     def _get_conn(self) -> Generator[sqlite3.Connection, None, None]:
+        local = getattr(self, "_local", None)
+        scoped_conn: sqlite3.Connection | None = (
+            getattr(local, "scoped_conn", None) if local is not None else None
+        )
+        if scoped_conn is not None:
+            yield scoped_conn
+            return
+
         conn = sqlite3.connect(
             str(self.db_path),
             timeout=30.0,
@@ -301,40 +339,41 @@ class DocDB:
         expected_bytes = dim * 4
         candidates: list[tuple[str, bytes]] = []
         mismatched_dim_count = 0
-        with self._get_conn() as conn:
-            for row in conn.execute(sql, params):
-                emb_bytes = row["embedding"]
-                if not emb_bytes:
-                    continue
-                if len(emb_bytes) != expected_bytes:
-                    mismatched_dim_count += 1
-                    continue
-                candidates.append((str(row["id"]), bytes(emb_bytes)))
+        with self.connection_scope():
+            with self._get_conn() as conn:
+                for row in conn.execute(sql, params):
+                    emb_bytes = row["embedding"]
+                    if not emb_bytes:
+                        continue
+                    if len(emb_bytes) != expected_bytes:
+                        mismatched_dim_count += 1
+                        continue
+                    candidates.append((str(row["id"]), bytes(emb_bytes)))
 
-        if mismatched_dim_count > 0:
-            logger.debug(
-                "Skipped %d doc embeddings due to dimension mismatch (query dim: %d)",
-                mismatched_dim_count,
-                dim,
+            if mismatched_dim_count > 0:
+                logger.debug(
+                    "Skipped %d doc embeddings due to dimension mismatch (query dim: %d)",
+                    mismatched_dim_count,
+                    dim,
+                )
+
+            if not candidates:
+                return []
+
+            norm_q = [float(x) / q_norm for x in query_vec]
+            raw_hits = search_fn(norm_q, candidates, dim, limit)
+            hits = [(str(cid), float(sc)) for cid, sc in raw_hits if float(sc) >= 0.66]
+            if not hits:
+                return []
+
+            hit_ids = [cid for cid, _ in hits]
+            ph = ",".join("?" for _ in hit_ids)
+            meta_sql = (
+                "SELECT id, catalog, file_path, heading_path, start_line, end_line, content "
+                f"FROM doc_chunks WHERE id IN ({ph})"
             )
-
-        if not candidates:
-            return []
-
-        norm_q = [float(x) / q_norm for x in query_vec]
-        raw_hits = search_fn(norm_q, candidates, dim, limit)
-        hits = [(str(cid), float(sc)) for cid, sc in raw_hits if float(sc) >= 0.66]
-        if not hits:
-            return []
-
-        hit_ids = [cid for cid, _ in hits]
-        ph = ",".join("?" for _ in hit_ids)
-        meta_sql = (
-            "SELECT id, catalog, file_path, heading_path, start_line, end_line, content "
-            f"FROM doc_chunks WHERE id IN ({ph})"
-        )
-        with self._get_conn() as conn:
-            meta_rows = {str(r["id"]): dict(r) for r in conn.execute(meta_sql, hit_ids)}
+            with self._get_conn() as conn:
+                meta_rows = {str(r["id"]): dict(r) for r in conn.execute(meta_sql, hit_ids)}
 
         results: list[dict[str, Any]] = []
         for cid, sc in hits:

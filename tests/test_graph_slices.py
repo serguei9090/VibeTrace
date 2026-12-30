@@ -522,6 +522,7 @@ def test_explain_query_plan_graph_slices_and_scoped_lookups(tmp_path):
     # Simulate legacy DB with redundant idx_edges_from and verify _init_db drops it cleanly
     with db._get_conn() as conn:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_edges_from ON edges(from_node_id)")
+    IndexerDB.invalidate_init_cache(db_path)
     db = IndexerDB(str(db_path))
 
     with db._get_conn() as conn:

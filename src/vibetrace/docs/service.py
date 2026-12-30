@@ -683,12 +683,13 @@ class DocSearchService:
         vec_hits: list[tuple[Literal["local", "global"], dict[str, Any]]] = []
 
         for db, sc in targets:
-            for r in db.search_bm25(query, catalog=catalog, limit=cand_limit):
-                bm25_hits.append((sc, r))
+            with db.connection_scope():
+                for r in db.search_bm25(query, catalog=catalog, limit=cand_limit):
+                    bm25_hits.append((sc, r))
 
-            if q_vec:
-                for r in db.search_vector(q_vec, catalog=catalog, limit=cand_limit):
-                    vec_hits.append((sc, r))
+                if q_vec:
+                    for r in db.search_vector(q_vec, catalog=catalog, limit=cand_limit):
+                        vec_hits.append((sc, r))
 
         return cls._fuse_rrf_results(
             bm25_hits,

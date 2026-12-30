@@ -153,7 +153,8 @@ def check_docs_drift() -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="VibeTrace index not found. Run index first.")
     db = IndexerDB(db_path)
     try:
-        report = SymbolDocLinker.audit_doc_links(root, db)
+        with db.connection_scope():
+            report = SymbolDocLinker.audit_doc_links(root, db)
         return report.model_dump()
     finally:
         db.close()
@@ -171,7 +172,8 @@ def sync_doc_links() -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="VibeTrace index not found. Run index first.")
     db = IndexerDB(db_path)
     try:
-        count = SymbolDocLinker.sync_links(root, db)
+        with db.connection_scope():
+            count = SymbolDocLinker.sync_links(root, db)
         return {"status": "ok", "synced_links": count}
     finally:
         db.close()
