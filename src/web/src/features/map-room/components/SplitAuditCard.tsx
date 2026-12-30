@@ -16,38 +16,14 @@ import {
   ScrollRegion,
   useActionFeedback,
 } from "../../../components/ui";
-
-interface BranchDetail {
-  target_name: string;
-  target_file: string;
-  relation_type: string;
-  call_line?: number | null;
-}
-
-interface ArchitecturalSplit {
-  node_id: string;
-  symbol: string;
-  qualified_name: string;
-  file_path: string;
-  start_line: number;
-  end_line: number;
-  code_hash: string;
-  branches_count: number;
-  branches: BranchDetail[];
-  status: string; // APPROVED | MODIFIED_CODE | NEW_UNAPPROVED | RISK
-  baseline_hash?: string | null;
-  rationale?: string | null;
-  reviewed_by?: string | null;
-  reviewed_at?: string | null;
-}
-
-interface SplitAuditResponse {
-  total_splits: number;
-  approved_count: number;
-  modified_count: number;
-  new_unapproved_count: number;
-  splits: ArchitecturalSplit[];
-}
+import {
+  type ArchitecturalSplit,
+  findMatchingSplit,
+  getCachedSplitAudit,
+  invalidateSplitAuditCache,
+  type SplitAuditResponse,
+  setCachedSplitAudit,
+} from "../utils/inspectorAuditCache";
 
 interface SplitAuditCardProps {
   apiUrl: string;
@@ -56,6 +32,7 @@ interface SplitAuditCardProps {
   filePath?: string;
   onActiveCountChange?: (count: number) => void;
   onHasContentChange?: (hasContent: boolean) => void;
+  onLoadedChange?: (loaded: boolean) => void;
 }
 
 export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
@@ -65,45 +42,60 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
   filePath,
   onActiveCountChange,
   onHasContentChange,
+  onLoadedChange,
 }) => {
   const [split, setSplit] = useState<ArchitecturalSplit | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
   const { runAction } = useActionFeedback();
 
   useEffect(() => {
     setShowPrompt(false);
-    if (!symbolName) return;
+    if (!symbolName) {
+      setSplit(null);
+      setLoading(false);
+      setLoaded(true);
+      return;
+    }
 
-    let cancelled = false;
+    const cached = getCachedSplitAudit(apiUrl, symbolName, filePath);
+    if (cached) {
+      setSplit(findMatchingSplit(cached, symbolName, qualifiedName));
+      setLoading(false);
+      setLoaded(true);
+      return;
+    }
+
+    const controller = new AbortController();
     setLoading(true);
+    setLoaded(false);
 
     axios
       .get<SplitAuditResponse>(`${apiUrl}/api/splits/audit`, {
         params: { symbol: symbolName },
+        signal: controller.signal,
       })
       .then((res) => {
-        if (!cancelled) {
-          const match =
-            res.data.splits.find(
-              (s) =>
-                s.symbol === symbolName || (qualifiedName && s.qualified_name === qualifiedName)
-            ) || null;
-          setSplit(match);
-        }
+        if (controller.signal.aborted) return;
+        setCachedSplitAudit(apiUrl, symbolName, filePath, res.data);
+        setSplit(findMatchingSplit(res.data, symbolName, qualifiedName));
       })
       .catch(() => {
-        if (!cancelled) setSplit(null);
+        if (!controller.signal.aborted) setSplit(null);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setLoaded(true);
+        }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [apiUrl, symbolName, qualifiedName]);
+  }, [apiUrl, symbolName, qualifiedName, filePath]);
 
   const handleApprove = async (nextRationale: string) => {
     if (!split) return;
@@ -120,6 +112,14 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
           rationale: nextRationale,
           reviewed_by: "developer",
         });
+
+        invalidateSplitAuditCache(apiUrl, symbolName, filePath);
+        if (split.file_path && split.file_path !== filePath) {
+          invalidateSplitAuditCache(apiUrl, symbolName, split.file_path);
+        }
+        if (split.symbol !== symbolName) {
+          invalidateSplitAuditCache(apiUrl, split.symbol, split.file_path || filePath);
+        }
 
         setSplit({
           ...split,
@@ -154,6 +154,10 @@ export const SplitAuditCard: React.FC<SplitAuditCardProps> = ({
   useEffect(() => {
     onHasContentChange?.(!loading && Boolean(split));
   }, [loading, split, onHasContentChange]);
+
+  useEffect(() => {
+    onLoadedChange?.(loaded);
+  }, [loaded, onLoadedChange]);
 
   if (loading || !split) return null;
 

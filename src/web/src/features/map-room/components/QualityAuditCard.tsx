@@ -1,7 +1,7 @@
 import axios from "axios";
 import { Check, ChevronDown, ChevronUp, ClipboardCopy, Gauge, Sparkles } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ApprovalComposer,
   Disclosure,
@@ -9,6 +9,12 @@ import {
   useActionFeedback,
 } from "../../../components/ui";
 import type { FunctionComplexityUI, QualityAuditReportUI, QualityFindingUI } from "../types";
+import {
+  filterQualityFindingsInRange,
+  getCachedQualityAudit,
+  invalidateQualityAuditCache,
+  setCachedQualityAudit,
+} from "../utils/inspectorAuditCache";
 
 interface QualityAuditCardProps {
   apiUrl: string;
@@ -18,6 +24,7 @@ interface QualityAuditCardProps {
   endLine?: number;
   onActiveCountChange?: (count: number) => void;
   onHasContentChange?: (hasContent: boolean) => void;
+  onLoadedChange?: (loaded: boolean) => void;
 }
 
 const SEVERITY_COLOR: Record<string, string> = {
@@ -70,8 +77,10 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
   endLine,
   onActiveCountChange,
   onHasContentChange,
+  onLoadedChange,
 }) => {
   const [report, setReport] = useState<QualityAuditReportUI | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [composingId, setComposingId] = useState<string | null>(null);
   const { runAction, copyText, isCopied } = useActionFeedback();
@@ -80,22 +89,38 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
     setComposingId(null);
     if (!filePath || filePath === "external") {
       setReport(null);
+      setLoaded(true);
       return;
     }
-    let cancelled = false;
+
+    const cached = getCachedQualityAudit(apiUrl, filePath);
+    if (cached) {
+      setReport(cached);
+      setLoaded(true);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoaded(false);
     axios
       .get<QualityAuditReportUI>(`${apiUrl}/api/quality/audit`, {
         params: { file_path: filePath, threshold: 15 },
+        signal: controller.signal,
       })
       .then((res) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
+        setCachedQualityAudit(apiUrl, filePath, res.data);
         setReport(res.data);
+        setLoaded(true);
       })
       .catch(() => {
-        if (!cancelled) setReport(null);
+        if (!controller.signal.aborted) {
+          setReport(null);
+          setLoaded(true);
+        }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [apiUrl, filePath]);
 
@@ -112,14 +137,10 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
         )
     : undefined;
 
-  const relevantFindings = report
-    ? report.findings.filter(
-        (f) =>
-          startLine == null ||
-          endLine == null ||
-          (f.start_line <= endLine && f.end_line >= startLine)
-      )
-    : [];
+  const relevantFindings = useMemo(
+    () => (report ? filterQualityFindingsInRange(report.findings, startLine, endLine) : []),
+    [report, startLine, endLine]
+  );
 
   const activeQualityCount = relevantFindings.filter((f) => f.status !== "APPROVED").length;
 
@@ -130,6 +151,10 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
   useEffect(() => {
     onHasContentChange?.(Boolean(report));
   }, [report, onHasContentChange]);
+
+  useEffect(() => {
+    onLoadedChange?.(loaded);
+  }, [loaded, onLoadedChange]);
 
   if (!report) return null;
 
@@ -148,6 +173,10 @@ export const QualityAuditCard: React.FC<QualityAuditCardProps> = ({
           tag: nextTag,
           reviewed_by: "developer",
         });
+        invalidateQualityAuditCache(apiUrl, filePath);
+        if (f.file_path && f.file_path !== filePath) {
+          invalidateQualityAuditCache(apiUrl, f.file_path);
+        }
         setReport((prev) =>
           prev
             ? {

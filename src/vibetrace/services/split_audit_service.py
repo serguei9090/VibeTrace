@@ -231,6 +231,7 @@ def scan_architectural_splits(
     project_root: Path,
     file_lines_cache: FileLinesCache | None = None,
     file_list: list[str] | None = None,
+    symbol: str | None = None,
 ) -> list[ArchitecturalSplit]:
     """Scans for functions that branch across multiple modules/packages."""
     cache: FileLinesCache = file_lines_cache if file_lines_cache is not None else {}
@@ -239,6 +240,12 @@ def scan_architectural_splits(
     normalized_files: list[str] = []
     if file_list:
         normalized_files = sorted({norm for fp in file_list if (norm := _normalize_rel_path(fp))})
+
+    symbol_clause = ""
+    symbol_params: list[str] = []
+    if symbol:
+        symbol_clause = "\n          AND (n.name = ? OR n.qualified_name = ?)"
+        symbol_params = [symbol, symbol]
 
     base_select = """
         SELECT
@@ -257,7 +264,7 @@ def scan_architectural_splits(
         JOIN edges e ON n.id = e.from_node_id
         JOIN nodes target ON e.to_node_id = target.id
         WHERE n.kind IN ('function', 'method', 'endpoint')
-          AND e.relation_type IN ('calls', 'routes')
+          AND e.relation_type IN ('calls', 'routes'){symbol_clause}
     """
     group_by = "GROUP BY n.id, e.to_node_id, e.relation_type"
 
@@ -273,10 +280,10 @@ def scan_architectural_splits(
                     f"          AND n.file_path IN ({placeholders})\n"
                     f"        {group_by}"
                 )
-                rows.extend(conn.execute(query, chunk).fetchall())
+                rows.extend(conn.execute(query, [*symbol_params, *chunk]).fetchall())
         else:
             query = f"{base_select}\n        {group_by}"
-            rows = conn.execute(query).fetchall()
+            rows = conn.execute(query, symbol_params).fetchall()
 
     grouped: dict[str, _CallerSplitAccumulator] = {}
     for r in rows:
@@ -445,9 +452,8 @@ def audit_splits(
         project_root,
         file_lines_cache=file_lines_cache,
         file_list=file_list,
+        symbol=symbol,
     )
-    if symbol:
-        splits = [s for s in splits if s.symbol == symbol or s.qualified_name == symbol]
 
     baseline = load_split_baseline(project_root)
 

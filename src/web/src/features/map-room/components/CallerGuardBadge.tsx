@@ -3,22 +3,11 @@ import { ChevronDown, ChevronUp, ShieldAlert, ShieldCheck } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { Disclosure, ScrollRegion, StatusRegion } from "../../../components/ui";
-
-interface CallerSite {
-  caller_name: string;
-  caller_file: string;
-  call_line?: number;
-  call_snippet?: string;
-}
-
-interface CallerGuardResponse {
-  found: boolean;
-  symbol: string;
-  file_path?: string;
-  total_callers: number;
-  callers: CallerSite[];
-  safety_advisory: string;
-}
+import {
+  type CallerGuardResponse,
+  getCachedCallerGuard,
+  setCachedCallerGuard,
+} from "../utils/inspectorAuditCache";
 
 interface CallerGuardBadgeProps {
   apiUrl: string;
@@ -36,9 +25,20 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
-    if (!symbolName) return;
+    if (!symbolName) {
+      setReport(null);
+      setLoading(false);
+      return;
+    }
 
-    let cancelled = false;
+    const cached = getCachedCallerGuard(apiUrl, symbolName, filePath);
+    if (cached) {
+      setReport(cached);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
     setLoading(true);
 
     axios
@@ -47,19 +47,22 @@ export const CallerGuardBadge: React.FC<CallerGuardBadgeProps> = ({
           symbol: symbolName,
           file_path: filePath,
         },
+        signal: controller.signal,
       })
       .then((res) => {
-        if (!cancelled) setReport(res.data);
+        if (controller.signal.aborted) return;
+        setCachedCallerGuard(apiUrl, symbolName, filePath, res.data);
+        setReport(res.data);
       })
       .catch(() => {
-        if (!cancelled) setReport(null);
+        if (!controller.signal.aborted) setReport(null);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [apiUrl, symbolName, filePath]);
 

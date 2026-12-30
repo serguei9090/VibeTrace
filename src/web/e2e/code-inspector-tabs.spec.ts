@@ -14,6 +14,16 @@ const nodes = [
       "Validates incoming Stripe webhook payloads, verifies HMAC signatures, and dispatches ledger settlement updates.",
   },
   {
+    id: "node-webhook-helper",
+    name: "parse_webhook_headers",
+    qualified_name: "payments.parse_webhook_headers",
+    kind: "function",
+    file_path: "src/payments/webhook.py",
+    start_line: 10,
+    end_line: 35,
+    docstring: "Parses Stripe signature headers from incoming webhook requests.",
+  },
+  {
     id: "node-clean",
     name: "verify_signature",
     qualified_name: "payments.verify_signature",
@@ -92,7 +102,40 @@ const cleanSource = [
   "14:     return hmac.compare_digest(expected, signature)",
 ].join("\n");
 
-async function mockInspectorApis(page: Page) {
+interface RequestCounts {
+  source: number;
+  neighbors: number;
+  guard: number;
+  splits: number;
+  security: number;
+  quality: number;
+  securityByFile: Record<string, number>;
+  qualityByFile: Record<string, number>;
+  reset: () => void;
+}
+
+async function mockInspectorApis(page: Page): Promise<RequestCounts> {
+  const counts: RequestCounts = {
+    source: 0,
+    neighbors: 0,
+    guard: 0,
+    splits: 0,
+    security: 0,
+    quality: 0,
+    securityByFile: {},
+    qualityByFile: {},
+    reset() {
+      this.source = 0;
+      this.neighbors = 0;
+      this.guard = 0;
+      this.splits = 0;
+      this.security = 0;
+      this.quality = 0;
+      this.securityByFile = {};
+      this.qualityByFile = {};
+    },
+  };
+
   await page.route("**/api/graph**", async (route) => {
     await route.fulfill({ json: { nodes, edges } });
   });
@@ -111,9 +154,10 @@ async function mockInspectorApis(page: Page) {
   });
 
   await page.route("**/api/node/*/neighbors**", async (route) => {
+    counts.neighbors += 1;
     const url = route.request().url();
-    const isClean = url.includes("node-clean");
-    const center = isClean ? nodes[1] : nodes[0];
+    const center =
+      nodes.find((n) => url.includes(n.id)) ?? (url.includes("node-clean") ? nodes[2] : nodes[0]);
     const relatedEdges = edges.filter(
       (e) => e.from_node_id === center.id || e.to_node_id === center.id
     );
@@ -129,6 +173,7 @@ async function mockInspectorApis(page: Page) {
   });
 
   await page.route("**/api/source**", async (route) => {
+    counts.source += 1;
     const filePath = new URL(route.request().url()).searchParams.get("file_path") ?? "";
     if (filePath.includes("crypto.py")) {
       await route.fulfill({
@@ -152,6 +197,7 @@ async function mockInspectorApis(page: Page) {
   });
 
   await page.route("**/api/vibe/guard**", async (route) => {
+    counts.guard += 1;
     const symbol = new URL(route.request().url()).searchParams.get("symbol") ?? "";
     if (symbol === "verify_signature") {
       await route.fulfill({
@@ -184,6 +230,7 @@ async function mockInspectorApis(page: Page) {
   });
 
   await page.route("**/api/splits/audit**", async (route) => {
+    counts.splits += 1;
     const symbol = new URL(route.request().url()).searchParams.get("symbol") ?? "";
     if (symbol === "process_payment_webhook") {
       await route.fulfill({
@@ -235,7 +282,9 @@ async function mockInspectorApis(page: Page) {
   });
 
   await page.route("**/api/security/audit**", async (route) => {
+    counts.security += 1;
     const filePath = new URL(route.request().url()).searchParams.get("file_path") ?? "";
+    counts.securityByFile[filePath] = (counts.securityByFile[filePath] ?? 0) + 1;
     if (filePath.includes("webhook.py")) {
       await route.fulfill({
         json: {
@@ -283,7 +332,9 @@ async function mockInspectorApis(page: Page) {
   });
 
   await page.route("**/api/quality/audit**", async (route) => {
+    counts.quality += 1;
     const filePath = new URL(route.request().url()).searchParams.get("file_path") ?? "";
+    counts.qualityByFile[filePath] = (counts.qualityByFile[filePath] ?? 0) + 1;
     if (filePath.includes("webhook.py")) {
       await route.fulfill({
         json: {
@@ -344,19 +395,22 @@ async function mockInspectorApis(page: Page) {
       });
     }
   });
+
+  return counts;
 }
 
 test.describe("CodeInspectorDrawer tabs (Code, Connections, Audits)", () => {
-  test("opens on Code tab with >=60% source height, supports keyboard tab navigation, merges CallerGuard into Connections, and hides metrics grid on clean symbols", async ({
+  test("opens on Code tab with >=60% source height, supports keyboard tab navigation, lazy-loads Connections and Audits, and hides metrics grid on clean symbols", async ({
     page,
   }, testInfo) => {
-    await mockInspectorApis(page);
+    const counts = await mockInspectorApis(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
 
     // Open process_payment_webhook via TreeSidebar
     await page.getByRole("button", { name: /Code Hierarchy Sidebar/i }).click();
     const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+    counts.reset();
     await sidebar.getByRole("button", { name: /process_payment_webhook\s+L42/i }).click();
 
     const dialog = page.getByRole("dialog", { name: "payments.process_payment_webhook" });
@@ -370,10 +424,10 @@ test.describe("CodeInspectorDrawer tabs (Code, Connections, Audits)", () => {
     expect(drawerBox).not.toBeNull();
     expect(Math.round(drawerBox?.width ?? 0)).toBe(430);
 
-    // Verify 3-tab bar with counts
+    // Verify 3-tab bar: Audits badge is omitted before Audits tab is opened
     const codeTab = dialog.getByRole("tab", { name: "Code", exact: true });
     const connectionsTab = dialog.getByRole("tab", { name: /Connections\s*4/i });
-    const auditsTab = dialog.getByRole("tab", { name: /Audits\s*3/i });
+    const auditsTab = dialog.getByRole("tab", { name: "Audits", exact: true });
 
     await expect(codeTab).toHaveAttribute("aria-selected", "true");
     await expect(connectionsTab).toHaveAttribute("aria-selected", "false");
@@ -387,18 +441,27 @@ test.describe("CodeInspectorDrawer tabs (Code, Connections, Audits)", () => {
     expect(sourceBox).not.toBeNull();
     expect((sourceBox?.height ?? 0) / (drawerBox?.height ?? 1)).toBeGreaterThanOrEqual(0.6);
 
-    // Keyboard ArrowRight switches to Connections tab
+    // Zero hidden-tab HTTP requests while on Code tab
+    expect(counts.source).toBeGreaterThanOrEqual(1);
+    expect(counts.neighbors).toBeGreaterThanOrEqual(1);
+    expect(counts.guard).toBe(0);
+    expect(counts.splits).toBe(0);
+    expect(counts.security).toBe(0);
+    expect(counts.quality).toBe(0);
+
+    // Keyboard ArrowRight switches to Connections tab and triggers only CallerGuard
     await codeTab.focus();
     await page.keyboard.press("ArrowRight");
     await expect(connectionsTab).toBeFocused();
     await expect(connectionsTab).toHaveAttribute("aria-selected", "true");
 
-    // CallerGuard safety advisory appears once with no duplicate expandable caller button
-    await expect(dialog.getByText("Caller Guard: 1 Caller")).toBeVisible();
-    await expect(dialog.getByText("1 upstream caller depends on this signature.")).toBeVisible();
-    await expect(dialog.getByRole("button", { name: /Caller Guard:/i })).toHaveCount(0);
+    await expect(dialog.getByText(/Caller Guard: 1 Caller/i)).toBeVisible();
     await expect(dialog.getByText("Incoming Callers (1)")).toBeVisible();
     await expect(dialog.getByText("Outgoing Callees (3)")).toBeVisible();
+    expect(counts.guard).toBe(1);
+    expect(counts.splits).toBe(0);
+    expect(counts.security).toBe(0);
+    expect(counts.quality).toBe(0);
 
     await page.screenshot({ path: testInfo.outputPath("inspector-connections-tab.png") });
 
@@ -419,8 +482,9 @@ test.describe("CodeInspectorDrawer tabs (Code, Connections, Audits)", () => {
     // Keyboard End switches directly to Audits tab
     await codeTab.focus();
     await page.keyboard.press("End");
-    await expect(auditsTab).toBeFocused();
-    await expect(auditsTab).toHaveAttribute("aria-selected", "true");
+    const auditsTabLoaded = dialog.getByRole("tab", { name: /Audits\s*3/i });
+    await expect(auditsTabLoaded).toBeFocused();
+    await expect(auditsTabLoaded).toHaveAttribute("aria-selected", "true");
 
     // All three audit cards render inside scrollable Audits panel without clipping
     const splitDisclosureBtn = dialog.getByRole("button", { name: /Split: 3 Routes/i });
@@ -428,6 +492,9 @@ test.describe("CodeInspectorDrawer tabs (Code, Connections, Audits)", () => {
     await expect(dialog.getByRole("button", { name: /CWE-345/i })).toBeVisible();
     await expect(dialog.getByText("Quality & Complexity Matrix")).toBeVisible();
     await expect(dialog.getByText("Functions:")).toBeVisible();
+    expect(counts.splits).toBe(1);
+    expect(counts.security).toBe(1);
+    expect(counts.quality).toBe(1);
 
     await page.screenshot({ path: testInfo.outputPath("inspector-audits-tab.png") });
 
@@ -446,7 +513,7 @@ test.describe("CodeInspectorDrawer tabs (Code, Connections, Audits)", () => {
       .analyze();
     expect(auditsAxe.violations).toEqual([]);
 
-    // Switch to clean symbol verify_signature -> resets to Code tab, Audits shows 0 and hides 3-column metrics grid
+    // Switch to clean symbol verify_signature -> resets to Code tab, omits Audits badge until opened, no hidden-tab requests
     await page.getByRole("button", { name: /Code Hierarchy Sidebar/i }).click();
     await sidebar.getByRole("button", { name: /verify_signature\s+L12/i }).click();
     await page.getByRole("button", { name: "Close Hierarchy Sidebar" }).click();
@@ -457,14 +524,147 @@ test.describe("CodeInspectorDrawer tabs (Code, Connections, Audits)", () => {
       "aria-selected",
       "true"
     );
-    await expect(cleanDialog.getByRole("tab", { name: /Audits\s*0/i })).toBeVisible();
+    await expect(cleanDialog.getByRole("tab", { name: "Audits", exact: true })).toBeVisible();
+    expect(counts.guard).toBe(1);
+    expect(counts.splits).toBe(1);
+    expect(counts.security).toBe(1);
+    expect(counts.quality).toBe(1);
 
-    await cleanDialog.getByRole("tab", { name: /Audits/i }).click();
+    await cleanDialog.getByRole("tab", { name: "Audits", exact: true }).click();
+    await expect(cleanDialog.getByRole("tab", { name: /Audits\s*0/i })).toBeVisible();
     await expect(cleanDialog.getByTestId("quality-audit-compliant-summary")).toBeVisible();
     await expect(cleanDialog.getByText("Cognitive: 2 · Low (Compliant)")).toBeVisible();
     await expect(cleanDialog.getByText("Functions:")).toHaveCount(0);
     await expect(cleanDialog.getByText("High Score:")).toHaveCount(0);
 
     await page.screenshot({ path: testInfo.outputPath("inspector-audits-clean-tab.png") });
+  });
+
+  test("reuses cached security and quality audit responses across symbols in the same file", async ({
+    page,
+  }) => {
+    const counts = await mockInspectorApis(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    // Select first symbol in src/payments/webhook.py
+    await page.getByRole("button", { name: /Code Hierarchy Sidebar/i }).click();
+    const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+    counts.reset();
+    await sidebar.getByRole("button", { name: /process_payment_webhook\s+L42/i }).click();
+
+    const firstDialog = page.getByRole("dialog", { name: "payments.process_payment_webhook" });
+    await expect(firstDialog).toBeVisible();
+    expect(counts.security).toBe(0);
+    expect(counts.quality).toBe(0);
+    expect(counts.splits).toBe(0);
+
+    // Open Audits tab for process_payment_webhook
+    await firstDialog.getByRole("tab", { name: "Audits", exact: true }).click();
+    await expect(firstDialog.getByRole("tab", { name: /Audits\s*3/i })).toBeVisible();
+    expect(counts.securityByFile["src/payments/webhook.py"]).toBe(1);
+    expect(counts.qualityByFile["src/payments/webhook.py"]).toBe(1);
+    expect(counts.splits).toBe(1);
+
+    // Select second symbol in the same file (src/payments/webhook.py)
+    await sidebar.getByRole("button", { name: /parse_webhook_headers\s+L10/i }).click();
+    const secondDialog = page.getByRole("dialog", { name: "payments.parse_webhook_headers" });
+    await expect(secondDialog).toBeVisible();
+    // Still on Code tab -> no new requests yet
+    expect(counts.securityByFile["src/payments/webhook.py"]).toBe(1);
+    expect(counts.qualityByFile["src/payments/webhook.py"]).toBe(1);
+    expect(counts.splits).toBe(1);
+
+    // Open Audits tab for parse_webhook_headers -> reuses cached security & quality for webhook.py
+    await secondDialog.getByRole("tab", { name: "Audits", exact: true }).click();
+    await expect(secondDialog.getByRole("tab", { name: /Audits\s*0/i })).toBeVisible();
+    expect(counts.securityByFile["src/payments/webhook.py"]).toBe(1);
+    expect(counts.qualityByFile["src/payments/webhook.py"]).toBe(1);
+    expect(counts.splits).toBe(2);
+
+    // Returning to process_payment_webhook on Code tab immediately displays cached Audits 3 badge without refetching
+    await sidebar.getByRole("button", { name: /process_payment_webhook\s+L42/i }).click();
+    await expect(firstDialog.getByRole("tab", { name: /Audits\s*3/i })).toBeVisible();
+    expect(counts.securityByFile["src/payments/webhook.py"]).toBe(1);
+    expect(counts.qualityByFile["src/payments/webhook.py"]).toBe(1);
+    expect(counts.splits).toBe(2);
+  });
+
+  test("shows CallerGuardBadge polite loading StatusRegion on Connections tab and invalidates audit cache after approval", async ({
+    page,
+  }) => {
+    const counts = await mockInspectorApis(page);
+
+    let releaseGuard!: () => void;
+    const guardGate = new Promise<void>((resolve) => {
+      releaseGuard = resolve;
+    });
+    await page.route("**/api/vibe/guard**", async (route) => {
+      counts.guard += 1;
+      await guardGate;
+      await route.fulfill({
+        json: {
+          found: true,
+          symbol: "process_payment_webhook",
+          total_callers: 1,
+          callers: [
+            {
+              caller_name: "handle_stripe_event",
+              caller_file: "src/payments/events.py",
+              call_line: 28,
+              call_snippet: "await process_payment_webhook(request)",
+            },
+          ],
+          safety_advisory: "1 upstream caller depends on this signature.",
+        },
+      });
+    });
+
+    await page.route("**/api/security/approve", async (route) => {
+      await route.fulfill({ json: { status: "ok" } });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    await page.getByRole("button", { name: /Code Hierarchy Sidebar/i }).click();
+    const sidebar = page.getByRole("complementary", { name: "Code Hierarchy" });
+    counts.reset();
+    await sidebar.getByRole("button", { name: /process_payment_webhook\s+L42/i }).click();
+
+    const dialog = page.getByRole("dialog", { name: "payments.process_payment_webhook" });
+    await expect(dialog).toBeVisible();
+    expect(counts.guard).toBe(0);
+
+    // Activate Connections tab -> polite loading StatusRegion appears while /api/vibe/guard is in flight
+    await dialog.getByRole("tab", { name: /Connections/i }).click();
+    const guardLoading = dialog
+      .locator('[role="status"]')
+      .filter({ hasText: "Checking caller guard..." });
+    await expect(guardLoading).toBeVisible();
+    await expect(guardLoading).toHaveAttribute("aria-live", "polite");
+    expect(counts.guard).toBe(1);
+
+    releaseGuard();
+    await expect(dialog.getByText(/Caller Guard: 1 Caller/i)).toBeVisible();
+
+    // Open Audits tab -> approve security finding -> invalidates security file cache
+    await dialog.getByRole("tab", { name: "Audits", exact: true }).click();
+    await expect(dialog.getByRole("tab", { name: /Audits\s*3/i })).toBeVisible();
+    expect(counts.securityByFile["src/payments/webhook.py"]).toBe(1);
+
+    await dialog.getByRole("button", { name: /CWE-345/i }).click();
+    await dialog.getByRole("button", { name: "Approve Exception" }).click();
+    await dialog.getByLabel("Approval rationale").fill("Verified replay window upstream");
+    await dialog.getByRole("button", { name: "Confirm Approval" }).click();
+    await expect(dialog.getByRole("tab", { name: /Audits\s*2/i })).toBeVisible();
+
+    // Switch to another symbol in the same file and open Audits -> invalidated security cache refetches
+    await sidebar.getByRole("button", { name: /parse_webhook_headers\s+L10/i }).click();
+    const secondDialog = page.getByRole("dialog", { name: "payments.parse_webhook_headers" });
+    await secondDialog.getByRole("tab", { name: "Audits", exact: true }).click();
+    await expect.poll(() => counts.securityByFile["src/payments/webhook.py"]).toBe(2);
+    // Quality audit was not invalidated, so it still reuses the cached response
+    expect(counts.qualityByFile["src/payments/webhook.py"]).toBe(1);
   });
 });

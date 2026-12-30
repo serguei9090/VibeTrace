@@ -314,7 +314,7 @@ def test_rest_security_audit_writes_security_report_domain(
 
         rest_client = TestClient(app)
         resp = rest_client.get(
-            "/api/security/audit?skip_deps=true&skip_semgrep=true&skip_trivy=true&scan_all=true"
+            "/api/security/audit?skip_deps=true&skip_semgrep=true&skip_trivy=true&scan_all=true&persist_report=true"
         )
         assert resp.status_code == 200
         assert (vt_dir / "reports" / "security").exists()

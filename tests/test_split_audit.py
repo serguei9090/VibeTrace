@@ -856,3 +856,61 @@ def test_unified_review_scopes_split_audit_and_handles_missing_baseline_paths(
         "new_split": "NEW_UNAPPROVED",
         "risk_split": "RISK",
     }
+
+def test_split_audit_symbol_filter_pushes_down_to_sql_and_hashes_only_matches(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Ensure single-symbol split audits filter in SQL and hash only matching symbol files."""
+    alpha_file = src_dir / "alpha.py"
+    beta_file = src_dir / "beta.py"
+    gamma_file = src_dir / "gamma.py"
+    alpha_file.write_text("def alpha_dispatch():\n    t1()\n    t2()\n", encoding="utf-8")
+    beta_file.write_text("def beta_dispatch():\n    t1()\n    t2()\n", encoding="utf-8")
+    gamma_file.write_text("def gamma_dispatch():\n    t1()\n    t2()\n", encoding="utf-8")
+    (src_dir / "t1.py").write_text("def t1(): pass\n", encoding="utf-8")
+    (src_dir / "t2.py").write_text("def t2(): pass\n", encoding="utf-8")
+    db = IndexerDB(str(temp_project / ".vibetrace_symbol_filter.db"))
+            ('n_alpha', 'alpha_dispatch', 'alpha.alpha_dispatch', 'function', 'src/alpha.py', 1, 3),
+            ('n_beta', 'beta_dispatch', 'beta.beta_dispatch', 'function', 'src/beta.py', 1, 3),
+            ('n_gamma', 'gamma_dispatch', 'gamma.gamma_dispatch', 'function', 'src/gamma.py', 1, 3),
+            ('n_t1', 't1', 't1', 'function', 'src/t1.py', 1, 1),
+            ('n_t2', 't2', 't2', 'function', 'src/t2.py', 1, 1);
+            ('n_alpha', 'n_t1', 'calls', 2),
+            ('n_alpha', 'n_t2', 'calls', 3),
+            ('n_beta', 'n_t1', 'calls', 2),
+            ('n_beta', 'n_t2', 'calls', 3),
+            ('n_gamma', 'n_t1', 'calls', 2),
+            ('n_gamma', 'n_t2', 'calls', 3);
+    full_report = audit_splits(db, temp_project)
+    assert full_report.total_splits == 3
+    expected_alpha = next(s for s in full_report.splits if s.symbol == "alpha_dispatch")
+    expected_beta = next(s for s in full_report.splits if s.symbol == "beta_dispatch")
+    # Filter by short symbol name -> reads/hashes only src/alpha.py
+    alpha_report = audit_splits(db, temp_project, symbol="alpha_dispatch")
+    assert alpha_report.total_splits == 1
+    assert alpha_report.splits[0] == expected_alpha
+    assert read_counts[alpha_file.resolve()] == 1
+    assert read_counts[beta_file.resolve()] == 0
+    assert read_counts[gamma_file.resolve()] == 0
+    # Filter by qualified name -> reads/hashes only src/beta.py
+    read_counts.clear()
+    beta_report = audit_splits(db, temp_project, symbol="beta.beta_dispatch")
+    assert beta_report.total_splits == 1
+    assert beta_report.splits[0] == expected_beta
+    assert read_counts[beta_file.resolve()] == 1
+    assert read_counts[alpha_file.resolve()] == 0
+    assert read_counts[gamma_file.resolve()] == 0
+    # HTTP GET /api/splits/audit?symbol=alpha_dispatch matches and reads only src/alpha.py
+    read_counts.clear()
+    monkeypatch.setattr("vibetrace.server_api.db", db)
+    monkeypatch.setattr("vibetrace.server_api.project_root", temp_project)
+    client = TestClient(app)
+    res = client.get("/api/splits/audit", params={"symbol": "alpha_dispatch"})
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["total_splits"] == 1
+    assert payload["splits"][0]["symbol"] == "alpha_dispatch"
+    assert payload["splits"][0]["code_hash"] == expected_alpha.code_hash
+    assert read_counts[alpha_file.resolve()] == 1
+    assert read_counts[beta_file.resolve()] == 0
+    assert read_counts[gamma_file.resolve()] == 0
